@@ -1,0 +1,138 @@
+suite: "readers of a tenant's own portal: listed"
+templates:
+  - templates/parent-sso.yaml
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        parent-sso-readers: " acme.dev = Audit.Reader:11111111-1111-4111-8111-111111111111 , other.one=zed:22222222-2222-4222-8222-222222222222, acme.dev=audit.reader:33333333-3333-4333-8333-333333333333 , acme.dev=monitor:44444444-4444-4444-8444-444444444444"
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: renders a reader group next to the member group, and one membership per listed account (this tenant's only)
+    template: templates/parent-sso.yaml
+    asserts:
+      # group, client, flow binding, owner membership, reader group, three reader memberships
+      - hasDocuments: {count: 8}
+
+  - it: names the reader group after the tenant, top level, in the same realm and configuration as the member group
+    template: templates/parent-sso.yaml
+    documentSelector: {path: metadata.name, value: child-acme.dev-reader}
+    asserts:
+      - isKind: {of: KeycloakGroup}
+      - equal:
+          path: spec
+          value: {configurationRef: {name: keycloak-admin-groups, namespace: krateo-system}, realm: krateo, name: "child:acme.dev:reader"}
+
+  - it: adds the owner to the member group, as before
+    template: templates/parent-sso.yaml
+    documentSelector: {path: spec.username, value: acme}
+    asserts:
+      - equal: {path: spec.group, value: "child:acme.dev:member"}
+
+  - it: adds each listed account to the reader group only, labelled with its own name
+    template: templates/parent-sso.yaml
+    documentSelector: {path: spec.username, value: Audit.Reader}
+    asserts:
+      - isKind: {of: GroupMembership}
+      - equal: {path: spec.group, value: "child:acme.dev:reader"}
+      - equal: {path: 'metadata.labels["identity.krateo.io/user"]', value: Audit.Reader}
+      - equal: {path: spec.expectedUserId, value: "11111111-1111-4111-8111-111111111111"}
+      - matchRegex: {path: metadata.name, pattern: '^child-acme\.dev-reader-audit-reader-[0-9a-f]{8}$'}
+      - equal:
+          path: spec.identityProvider
+          value:
+            type: keycloak
+            baseURL: https://keycloak-admin.cmp.example.test
+            realm: krateo-hook
+            clientID: identity-lifecycle
+            clientSecretRef: {name: identity-lifecycle-idp, namespace: krateo-system, key: clientSecret}
+
+  - it: keeps two accounts that differ only by case apart (names carry a hash), and lists the third
+    template: templates/parent-sso.yaml
+    documentSelector: {path: spec.username, value: audit.reader}
+    asserts:
+      - equal: {path: spec.group, value: "child:acme.dev:reader"}
+      - equal: {path: spec.expectedUserId, value: "33333333-3333-4333-8333-333333333333"}
+      - matchRegex: {path: metadata.name, pattern: '^child-acme\.dev-reader-audit-reader-[0-9a-f]{8}$'}
+      - notMatchRegex: {path: metadata.name, pattern: 'audit-reader-[0-9a-f]{8}-'}
+
+  - it: lists a plain account
+    template: templates/parent-sso.yaml
+    documentSelector: {path: spec.username, value: monitor}
+    asserts:
+      - equal: {path: spec.group, value: "child:acme.dev:reader"}
+
+  - it: admits the reader group to sign in at the child, as a reader only (never an admin)
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.experimental.deploy.vcluster.helm[6].values
+          value: |-
+            adminGroups:
+            - child:acme.dev:member
+            allowedGroups:
+            - child:acme.dev:member
+            - child:acme.dev:reader
+            clientID: child-acme.dev
+            issuer: https://keycloak.cmp.example.test/realms/krateo
+            onlyAllowedGroups: true
+            readerGroups:
+            - child:acme.dev:reader
+            redirectURI: https://dev.cmp.example.test/auth?kind=oidc
+
+  - it: sets readerGroups for exactly the five pages and the portal shell, in the child installer's componentValues
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  dashboard-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  marketplace-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  blueprints-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  incidents-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  alerts-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  portal:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
+      # the pages a reader never gets
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  (observability|compositions|audit|settings|blueprint-onboarding|reviews|builders|access-requests|resources|search|clusters)-page:\n    readerGroups'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  service-desk-page:\n    readerGroups: .*reader'}
+      - equal: {path: "spec.experimental.deploy.vcluster.helm[6].release.name", value: parent-sso}
+
+  - it: puts the reader group nowhere an admin or a writer is chosen
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[6].values", pattern: 'adminGroups:\n- child:acme.dev:member\n- '}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?i)(editorGroups|approverGroups|requesterGroups|writers|toolWriters)[^\n]*reader'}

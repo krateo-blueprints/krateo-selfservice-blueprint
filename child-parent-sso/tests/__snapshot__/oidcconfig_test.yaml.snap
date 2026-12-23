@@ -20,4 +20,5 @@ renders no stepUp at all when disabled, the rest unchanged:
         icon: ""
         textColor: ""
       issuer: https://keycloak.cmp.example.test/realms/krateo
+      onlyAllowedGroups: true
       redirectURI: https://dev.cmp.example.test/auth?kind=oidc

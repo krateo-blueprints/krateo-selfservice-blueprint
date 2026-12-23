@@ -1,0 +1,59 @@
+suite: "no readers: the agent gateway values are what they were"
+templates:
+  - templates/parent-sso.yaml
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.ingress.clusterIssuer: issuer
+  childKrateo.ssoFederation.enabled: false
+  childKrateo.agents.enabled: true
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: no endpointRules, sessionTrace or mcpTraffic is added when no reader is listed
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'endpointRules|sessionTrace|mcpTraffic'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'toolWriters'

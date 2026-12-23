@@ -1,0 +1,39 @@
+{{/*
+The groups a person can be given in THIS child, for the portal's "share with a group" (a freely typed group would give nobody anything: a
+sign-in admits only allowedGroups). ONE source with the OIDCConfig: the member names are allowedGroups minus readerGroups, the reader names are
+readerGroups, so the list and the admission can never differ (tests/access_groups_test.yaml pins exactly that).
+
+THE CONTRACT (docs/child-portal-readers.md): the ConfigMap krateo-system/krateo-access-groups carries the label krateo.io/access-groups: "true" and
+the key `groups`, a JSON list of {id, names, label}:
+  id     "member" or "reader". These two ids are FIXED for ever and never reused for anything else; a page translates by id.
+  names  every spelling of the group the token can carry (bare, with a leading slash, both while the platform is in the dual form): the strings
+         to put in a share, compared exactly.
+  label  the English name, for a page with no translation.
+"reader" is in the list only when readers are listed (readerGroups). The ConfigMap is ALWAYS rendered, with `[]` when there is nothing to offer,
+never left out. It is readable by the child's administrators (cluster-admin) and by the readers (parent-sso-reader, by name).
+*/}}
+{{- $reader := .Values.readerGroups | default list -}}
+{{- range $reader -}}
+{{-   if not (has . ($.Values.allowedGroups | default list)) -}}
+{{-     fail (printf "readerGroups entry %q is not in allowedGroups: a reader that is not admitted cannot sign in, and the list of groups would offer a group nobody can use" .) -}}
+{{-   end -}}
+{{- end -}}
+{{- $member := list -}}
+{{- range (.Values.allowedGroups | default list) -}}
+{{-   if not (has . $reader) -}}{{- $member = append $member . -}}{{- end -}}
+{{- end -}}
+{{- $out := list -}}
+{{- if $member -}}{{- $out = append $out (dict "id" "member" "names" $member "label" "Members") -}}{{- end -}}
+{{- if $reader -}}{{- $out = append $out (dict "id" "reader" "names" $reader "label" "Readers") -}}{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: krateo-access-groups
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    krateo.io/access-groups: "true"
+data:
+  groups: {{ $out | toJson | quote }}

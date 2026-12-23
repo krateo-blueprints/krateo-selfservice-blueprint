@@ -1,0 +1,66 @@
+suite: "readers of a tenant's own portal: a changed id is another object"
+templates:
+  - templates/parent-sso.yaml
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata: {name: groupmemberships.identity.krateo.io}
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                properties:
+                  spec:
+                    properties:
+                      username: {type: string}
+                      expectedUserId: {type: string}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        parent-sso-readers: "acme.dev=monitor:55555555-5555-4555-8555-555555555555"
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: "the same account under another id is a NEW object (expectedUserId cannot change on an existing one): the name differs from the one for the first id"
+    template: templates/parent-sso.yaml
+    documentSelector: {path: spec.username, value: monitor}
+    asserts:
+      - equal: {path: spec.expectedUserId, value: "55555555-5555-4555-8555-555555555555"}
+      - equal: {path: metadata.name, value: child-acme.dev-reader-monitor-9dee7be5}
+      - notEqual: {path: metadata.name, value: child-acme.dev-reader-monitor-6e5d7d1e}

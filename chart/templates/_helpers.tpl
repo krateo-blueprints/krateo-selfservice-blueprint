@@ -239,6 +239,74 @@ entry or a stray comma is refused. An entry that matches no tenant is not an err
 {{- end -}}
 
 {{/*
+The readers of this tenant's own portal (platform key parent-sso-readers): accounts that may sign in at THIS tenant's child portal
+and only read there. A comma-separated list of <owner>.<instance>=<username>:<keycloak-user-id> entries, <owner>.<instance> being the name
+selfservice-krateo.tenantName forms (the same two DNS labels as selfservice-krateo.tenantList) and <username> the account's name in the
+platform's Keycloak realm (letters, digits, . _ -, at most 63 characters, starting and ending with a letter or a digit: it becomes a
+label value) and <keycloak-user-id> the account's id there, a UUID, REQUIRED: the membership is made only for that id (GroupMembership
+spec.expectedUserId), so whoever takes the name first gets nothing. Called as (list $ $p); returns the JSON object {"users": [{"username",
+"id"}, ...]} holding this tenant's accounts, sorted by username then id, without duplicates; one username with two ids is refused. Key absent, blank, or no entry for this tenant: an empty list, and nothing else in the chart changes. An entry
+for another tenant is not an error (the list is written ahead of the tenants). A malformed entry is refused, whoever it names.
+The platform owns this: no composition value reaches it.
+*/}}
+{{- define "selfservice-krateo.tenantReaders" -}}
+{{- $root := index . 0 -}}
+{{- $raw := include "selfservice-krateo.platformKey" (list $root (index . 1) "parent-sso-readers") | trim -}}
+{{- $tn := include "selfservice-krateo.tenantName" $root -}}
+{{- $users := list -}}
+{{- if $raw -}}
+{{-   range $e := splitList "," $raw -}}
+{{-     $e = trim $e -}}
+{{-     $kv := splitList "=" $e -}}
+{{-     if ne (len $kv) 2 -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q must be <owner>.<instance>=<username>:<keycloak-user-id>" $e) -}}
+{{-     end -}}
+{{-     $parts := splitList "." (trim (index $kv 0)) -}}
+{{-     $uv := splitList ":" (trim (index $kv 1)) -}}
+{{-     if ne (len $uv) 2 -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q must end in <username>:<keycloak-user-id>, the id of the account in the realm (a UUID); an entry with no id is refused, because a name alone can be taken by someone else first" $e) -}}
+{{-     end -}}
+{{-     $user := trim (index $uv 0) -}}
+{{-     $uid := lower (trim (index $uv 1)) -}}
+{{-     if not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" $uid) -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q has an id that is not a UUID (8-4-4-4-12 hexadecimal digits)" $e) -}}
+{{-     end -}}
+{{-     if or (ne (len $parts) 2) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 0))) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 1))) (gt (len (index $parts 0)) 56) (gt (len (index $parts 1)) 40) -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q must name the tenant as <owner>.<instance>: two DNS labels (a-z, 0-9, -) joined by one dot, the owner of at most 56 characters and the instance of at most 40" $e) -}}
+{{-     end -}}
+{{-     if not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$" $user) -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q must end in a username of letters, digits, . _ - (at most 63 characters, starting and ending with a letter or a digit)" $e) -}}
+{{-     end -}}
+{{-     if eq (trim (index $kv 0)) $tn -}}
+{{-       $users = append $users (dict "username" $user "id" $uid) -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- /* one entry per (username, id); a username with two ids is a mistake, refused: the second would never be admitted */ -}}
+{{- $seen := dict -}}
+{{- $uniq := list -}}
+{{- range $users -}}
+{{-   $k := printf "%s:%s" .username .id -}}
+{{-   if not (hasKey $seen $k) -}}
+{{-     $_ := set $seen $k true -}}
+{{-     $uniq = append $uniq . -}}
+{{-   end -}}
+{{- end -}}
+{{- $names := dict -}}
+{{- range $uniq -}}
+{{-   if and (hasKey $names .username) (ne (index $names .username) .id) -}}
+{{-     fail (printf "krateo-system/selfservice-platform parent-sso-readers: the username %q is listed with two different ids for the tenant %s" .username $tn) -}}
+{{-   end -}}
+{{-   $_ := set $names .username .id -}}
+{{- end -}}
+{{- $sorted := list -}}
+{{- range $k := (keys $seen | sortAlpha) -}}
+{{-   range $uniq -}}{{- if eq (printf "%s:%s" .username .id) $k -}}{{- $sorted = append $sorted . -}}{{- end -}}{{- end -}}
+{{- end -}}
+{{- dict "users" $sorted | toJson -}}
+{{- end -}}
+
+{{/*
 The child-side name of the tenant's raw LLM client key Secret (data key apiKey), synced from the host Secret
 <cluster>-llm-client. Fixed on purpose: agents.keySecretName is ignored (deprecated). Every name the key ever had as
 an init-manifest object (the default llm-gateway-key, or a CR's own choice) is deleted by vcluster once the object
@@ -740,6 +808,22 @@ claimGroups: {{ list (trimPrefix "/" $claim) (printf "/%s" (trimPrefix "/" $clai
 {{- else }}
 claimGroups: {{ list $claim | toJson }}
 {{- end }}
+{{- /* The readers of this tenant's own portal (selfservice-krateo.tenantReaders): emitted ONLY when the platform lists at least one
+       for this tenant, so the output without the key is byte-for-byte what it was. readerGroup is the Keycloak group's name,
+       readerClaimGroups what the token's groups claim carries for it (the same forms as claimGroups). */}}
+{{- $readers := (include "selfservice-krateo.tenantReaders" (list $ $p)) | fromJson }}
+{{- if $readers.users }}
+{{- $rClaim := printf "child:%s:reader" $tn }}
+readerGroup: {{ $rClaim | quote }}
+readers: {{ $readers.users | toJson }}
+{{- $rFull := $rClaim -}}
+{{- if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}{{- $rFull = printf "/%s" $rClaim -}}{{- end }}
+{{- if eq (include "selfservice-krateo.groupsDualForm" .) "true" }}
+readerClaimGroups: {{ list $rClaim (printf "/%s" $rClaim) | toJson }}
+{{- else }}
+readerClaimGroups: {{ list $rFull | toJson }}
+{{- end }}
+{{- end }}
 clientId: {{ printf "child-%s" $tn | quote }}
 objectName: {{ printf "child-%s" $tn | quote }}
 redirectURI: {{ printf "%s/auth?kind=oidc" $portal | quote }}
@@ -1152,5 +1236,37 @@ assistants' switch says: no other mode is right on a customer platform. Nothing 
 {{- $mode := dig "componentValues" "kagent" "kagentapp" "controller" "auth" "mode" "" $iv -}}
 {{- if and $mode (ne $mode "trusted-proxy") -}}
 {{-   fail "componentValues.kagent.kagentapp.controller.auth.mode must be trusted-proxy when the assistants' gateway is used" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The first child installer tag that contains authn and authn-crds 0.83.0 (or later) and, for the portal's readers, the core-provider
+version named with it. ONE constant for every check that needs it (the critical actions need the delegated mark, the portal's readers
+need the group path and the core-provider version): a check reads it with
+  {{- $minAuthn := include "selfservice-krateo.minInstallerAuthn" $ -}}
+and refuses a child installer below it. The value is the first tag whose pins carry authn and authn-crds 0.83.0 together; an empty value would refuse nothing.
+*/}}
+{{- define "selfservice-krateo.minInstallerAuthn" -}}
+{{- "0.3.985" -}}
+{{- end -}}
+
+
+{{/*
+Does the cluster's GroupMembership CRD (groupmemberships.identity.krateo.io, identity-lifecycle) declare spec.expectedUserId in a SERVED version?
+Answers "present" (it does), "missing" (a cluster answered, and the CRD is absent or has no such field) or "" (no cluster: helm template, CI).
+An older CRD would prune the field SILENTLY, and a reader named by its Keycloak id would then be matched by name alone, so a render that lists a reader refuses on "missing".
+Reads exactly ONE CRD, by name (chart-inspector's right for a named read of this one object is the same one this chart's other named lookups use; a collection read of
+every CRD would put tens of megabytes of schemas into each render, every 60 seconds). Empty answer: the namespace kube-system tells a cluster that has no such CRD
+("missing") from no cluster at all ("", no check): the chart already reads namespaces by name (the Release namespace above and in _child-admin.tpl).
+*/}}
+{{- define "selfservice-krateo.groupMembershipExpectedUserId" -}}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "groupmemberships.identity.krateo.io" -}}
+{{- if $crd -}}
+{{-   $declares := false -}}
+{{-   range $v := (dig "spec" "versions" list $crd) -}}
+{{-     if and $v.served (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict $v) "expectedUserId") -}}{{- $declares = true -}}{{- end -}}
+{{-   end -}}
+{{-   if $declares -}}present{{- else -}}missing{{- end -}}
+{{- else if (lookup "v1" "Namespace" "" "kube-system") -}}missing
 {{- end -}}
 {{- end -}}

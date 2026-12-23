@@ -91,3 +91,34 @@ tests:
       stepUp: {clientSecret: x}
     asserts:
       - failedTemplate: {errorPattern: "clientSecret"}
+  - it: issues only the admitted groups by default (a platform group the person is also in never reaches this child)
+    asserts:
+      - equal: {path: spec.onlyAllowedGroups, value: true}
+  - it: writes onlyAllowedGroups false explicitly, never leaves it out
+    set:
+      onlyAllowedGroups: false
+    asserts:
+      - equal: {path: spec.onlyAllowedGroups, value: false}
+  - it: refuses an admin group that is not admitted (it would never be issued)
+    set:
+      adminGroups: ["child:acme.dev:other"]
+    asserts:
+      - failedTemplate: {errorPattern: "not in allowedGroups"}
+  - it: refuses a reader group that is not admitted
+    set:
+      readerGroups: ["child:acme.dev:reader"]
+    asserts:
+      - failedTemplate: {errorPattern: "not in allowedGroups"}
+  - it: accepts admin and reader groups that are admitted, in both spellings
+    set:
+      allowedGroups: ["child:acme.dev:member", "/child:acme.dev:member", "child:acme.dev:reader", "/child:acme.dev:reader"]
+      adminGroups: ["child:acme.dev:member", "/child:acme.dev:member"]
+      readerGroups: ["child:acme.dev:reader", "/child:acme.dev:reader"]
+    asserts:
+      - equal: {path: spec.onlyAllowedGroups, value: true}
+  - it: with onlyAllowedGroups off the group check does not apply
+    set:
+      onlyAllowedGroups: false
+      adminGroups: ["child:acme.dev:other"]
+    asserts:
+      - equal: {path: spec.onlyAllowedGroups, value: false}

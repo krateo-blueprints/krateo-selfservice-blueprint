@@ -116,6 +116,58 @@ spec:
       name: {{ $sso.hookSecret | quote }}
       namespace: krateo-system
       key: {{ $sso.hookSecretKey | quote }}
+{{- /* Readers of this tenant's own portal (platform key parent-sso-readers, selfservice-krateo.tenantReaders): a second group,
+       child:<owner>.<instance>:reader, and one membership per listed account. The group is admitted by the child's OIDCConfig and
+       granted READ only inside the child (child-parent-sso readerGroups); on the platform's own portal its members are refused
+       (authn GroupNotAllowed, the platform lists the groups it admits). The accounts are made elsewhere (the realm), never here.
+       No key, or no entry for this tenant: nothing is rendered. */}}
+{{- if $sso.readers }}
+{{- /* The id is checked by the GroupMembership controller only when the CRD declares spec.expectedUserId; an older CRD drops it silently and the reader would be matched by name alone. */}}
+{{- if eq (include "selfservice-krateo.groupMembershipExpectedUserId" .) "missing" }}
+{{- fail "parent-sso-readers lists a reader for this tenant, but the cluster's GroupMembership CRD (groupmemberships.identity.krateo.io) does not declare spec.expectedUserId: an older CRD would drop the account's id silently and the membership would be made by username alone. Upgrade identity-lifecycle and its CRD first." }}
+{{- end }}
+---
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakGroup
+metadata:
+  name: {{ printf "%s-reader" $sso.objectName }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  configurationRef:
+    name: {{ $sso.groupConfiguration | quote }}
+    namespace: krateo-system
+  realm: {{ $sso.realm | quote }}
+  name: {{ $sso.readerGroup | quote }}
+{{- range $r := $sso.readers }}
+---
+apiVersion: identity.krateo.io/v1alpha1
+kind: GroupMembership
+metadata:
+  {{- /* The name carries a hash of the id: expectedUserId cannot be changed on an existing object, so another id is another object. */}}
+  name: {{ printf "%s-reader-%s" $sso.objectName ($r.username | lower | replace "." "-" | replace "_" "-" | trunc 24 | trimSuffix "-") }}-{{ sha256sum (printf "%s:%s" $r.username $r.id) | trunc 8 }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    identity.krateo.io/user: {{ $r.username | quote }}
+    {{- $labels | nindent 4 }}
+spec:
+  username: {{ $r.username | quote }}
+  {{- /* The account's id in the realm. The controller makes the membership only for that id (another id under the name: nobody is joined, nobody is removed at deletion, phase
+         WaitingForUser with the condition reason UserIDMismatch; no account yet: it waits, phase WaitingForUser, reason UserNotFound; at most 255 characters;
+         neither added, removed nor changed afterwards). An older CRD drops this field silently: see the version guard. */}}
+  expectedUserId: {{ $r.id | quote }}
+  group: {{ $sso.readerGroup | quote }}
+  identityProvider:
+    type: keycloak
+    baseURL: {{ $sso.hookURL | quote }}
+    realm: {{ $sso.hookRealm | quote }}
+    clientID: {{ $sso.hookClientID | quote }}
+    clientSecretRef:
+      name: {{ $sso.hookSecret | quote }}
+      namespace: krateo-system
+      key: {{ $sso.hookSecretKey | quote }}
+{{- end }}
+{{- end }}
 {{- $os := include "selfservice-krateo.openstackSso" . | fromYaml }}
 {{- if $os }}
 ---

@@ -424,6 +424,10 @@ jobs:
           helm unittest composition-images
           helm unittest child-platform-status
           helm unittest child-parent-sso
+          # The readers' role: no Secret, no "*", no verb but get, list and watch (planted violations first, then the real render).
+          python3 -I hack/check-reader-role.py --self-test
+          helm template parent-sso child-parent-sso --set issuer=https://k.example.test/realms/r --set clientID=c --set redirectURI=https://p.example.test/auth \
+            --set 'allowedGroups={a,b}' --set 'readerGroups={b}' | python3 -I hack/check-reader-role.py
           helm unittest trial-reaper
           bash trial-reaper/hack/onboarding-mutations.sh
           helm unittest break-glass
