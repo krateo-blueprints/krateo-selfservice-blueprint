@@ -55,7 +55,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: '\n    llm:\n      enabled: false\n    guardrails:\n      enabled: false\n    gateway:\n      parameters:\n        service:\n          type: ClusterIP\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: \["admins"\]\n    cors:'
+          pattern: '\n    llm:\n      enabled: false\n    guardrails:\n      enabled: false\n    gateway:\n      parameters:\n        service:\n          type: ClusterIP\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: \["admins","krateo:alert-provider"\]\n    cors:'
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: 'toolWriters|anyAuthenticated'

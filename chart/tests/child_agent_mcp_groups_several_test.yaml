@@ -67,4 +67,4 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: '\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: \["admins","/admins","ops","child:acme\.acme:member","/child:acme\.acme:member"\]\n    cors:'
+          pattern: '\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: \["admins","/admins","ops","child:acme\.acme:member","/child:acme\.acme:member","krateo:alert-provider"\]\n    cors:'

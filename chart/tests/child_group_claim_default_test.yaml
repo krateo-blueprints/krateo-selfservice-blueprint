@@ -83,6 +83,7 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[7].values', pattern: 'readerGroups:\n- admins\n- child:alpha.dev:member'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[7].values', pattern: 'alert-provider'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'toolWriters:\n      groups: \["child:alpha.dev:member"\]'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'requesterGroups: \["admins","child:alpha.dev:member"\]'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  adminGroup: "child:alpha.dev:member"\nopenstack:'}

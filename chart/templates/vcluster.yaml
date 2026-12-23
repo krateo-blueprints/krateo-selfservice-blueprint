@@ -219,7 +219,11 @@ GONE under vcluster's syncer.
 {{-   if semverCompare "<0.3.800-0" $ck.installer.version -}}
 {{-     fail (printf "childKrateo.installer.version %s is below 0.3.800: with agents on, the child installer must declare agentgateway-policies.mcpServerSubjects, or it prunes the key silently. Raise childKrateo.installer.version to 0.3.800 or later." $ck.installer.version) -}}
 {{-   end -}}
-{{-   $modelRouteYaml = printf "%s\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: %s" $modelRouteYaml (include "selfservice-krateo.childAdminGroups" $) -}}
+{{/* One fixed entry beyond the administrators' groups: krateo:alert-provider, the login the automatic incident analysis runs under (not a
+     person's group; without it the analysis gets no logs). It is added here and not in the helper, so the platform status page's
+     readers stay the administrators' groups only. */}}
+{{-   $dbGroups := append (include "selfservice-krateo.childAdminGroups" $ | fromJsonArray) "krateo:alert-provider" -}}
+{{-   $modelRouteYaml = printf "%s\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: %s" $modelRouteYaml ($dbGroups | toJson) -}}
 {{-   with $ck.ingress.domain -}}
 {{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - https://%s.%s" $modelRouteYaml (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
 {{-   end -}}
