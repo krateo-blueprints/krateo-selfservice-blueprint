@@ -134,6 +134,9 @@ jobs:
       - name: The approvers' create right and the typed-values guard are switched together (hack/check-values-guard-switch.sh)
         run: bash hack/check-values-guard-switch.sh
 
+      - name: The cause shown for a customer's platform names the field and the reason, not the rejected value (hack/check-cause-redact.sh)
+        run: bash hack/check-cause-redact.sh
+
   # A credential must never sit in a CR spec, a values file or a ConfigMap: every published chart is rendered and every object that is not a
   # Secret is scanned for credential-shaped values, including inside the YAML text a Vcluster CR carries (hack/check-rendered-credentials.sh).
   # The planted control proves the scanner finds a literal in a ConfigMap, a CR spec, an init manifest and an installer values string.

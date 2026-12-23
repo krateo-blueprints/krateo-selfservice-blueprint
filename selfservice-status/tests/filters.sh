@@ -244,6 +244,25 @@ check "cause safe: control characters and line breaks become spaces, plain text 
 long=$(printf 'word %.0s' $(seq 1 400))
 check "cause safe: a very long text is cut at 500 characters and says so" "$(cause "$(jq -nc --arg m "$long" '{state:"notReady",message:$m}')" | jq -r '.message | [length, (.[-3:])] | @csv')" '503,"..."'
 check "cause safe: a very long reason and source are cut at 80" "$(cause "$(jq -nc --arg r "$(printf 'ab %.0s' $(seq 1 100))" '{state:"notReady",reason:$r,source:$r,message:"m"}')" | jq -c '[(.reason|length),(.source|length)]')" '[83,83]'
+# The cause never carries a rejected value (an error can repeat the rejected object after "Invalid value:"): the field and the reason stay.
+vals_check() { # description, raw message, a string that must NOT survive, a string that must survive
+  safe_check "$1" "$2" "$3" "$4"
+}
+vals_check "cause values: a base64 value after Invalid value is not shown, the field is" 'Secret "app-creds" is invalid: data[token]: Invalid value: "Y2hhcnQtdGVzdC1pbnZlbnRlZC12YWx1ZS1ub3QtcmVhbC0wMTIzNDU2Nzg5": illegal base64 data' "Y2hhcnQtdGVzdC1pbnZlbnRlZC12YWx1ZS1ub3Q" 'data[token]'
+vals_check "cause values: a plain-text value after Invalid value is not shown" 'Secret "app-creds" is invalid: stringData: Invalid value: {"password":"plain-invented-pw-17"}' "plain-invented-pw-17" 'stringData'
+vals_check "cause values: a pod template after cannot unmarshal is not shown" 'json: cannot unmarshal string into Go struct field PodSpec.spec.template.spec.containers of type []v1.Container, value {"name":"web","env":[{"name":"K","value":"invented-unmarshal-31"}]}' "invented-unmarshal-31" 'PodSpec.spec.template.spec.containers'
+vals_check "cause values: a merge conflict with an object is not shown" 'cannot patch "web" with kind Deployment: conflict with "helm": {"spec":{"template":{"spec":{"containers":[{"env":[{"name":"K","value":"invented-conflict-47"}]}]}}}}' "invented-conflict-47" 'cannot patch "web"'
+for ord in "image can't be pulled: ghcr.io/example/app:1.2.3 not found" "waiting for the installer to become ready" "quota exceeded: requested cpu=2, used cpu=7, limited cpu=8"; do
+  check "cause values: ordinary text stays word for word: ${ord:0:30}" "$(cause "$(jq -nc --arg m "$ord" '{state:"notReady",message:$m}')" | jq -r .message)" "$ord"
+done
+check "cause values: reason and source carry no value either" \
+  "$(cause "$(jq -nc '{state:"notReady",source:"Installer/x {\"a\":\"invented-src-71\"}",reason:"Invalid value: invented-reason-83",message:"m"}')" | jq -c '[.source,.reason]' | grep -c 'invented-' || true)" '0'
+# planted control: without the redaction the old text lets the value through
+planted_v="${cause_filter/'| redact'/}"
+[ "$planted_v" != "$cause_filter" ] || { echo "FAIL planted control: the redact call was not found in the childCause filter"; fail=1; }
+check "planted: without the redaction a value after Invalid value IS shown (control: the values test can fail)" \
+  "$(cause_in "[$(cmap "$(jq -nc '{state:"notReady",message:"x: Invalid value: {\"p\":\"invented-pw-5\"}"}')")]" | jq -c "$planted_v" | jq -r .message | grep -c invented-pw-5 || true)" '1'
+
 # planted control: with the user-info mask cut out of the filter, the secret in an address MUST survive, so the test above can fail.
 planted_c="${cause_filter/'| gsub("://[^/\\s@]+@"; "://***@")'/}"
 [ "$planted_c" != "$cause_filter" ] || { echo "FAIL planted control: the user-info mask text was not found in the childCause filter"; fail=1; }
