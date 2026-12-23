@@ -53,6 +53,8 @@ GONE under vcluster's syncer.
 {{-   $adminPw = include "selfservice-krateo.childAdminPassword" . | fromJson -}}
 {{- end -}}
 {{- $ck := .Values.childKrateo -}}
+{{/* The class of the child's volumes (selfservice-krateo.storageClass, _helpers.tpl): what the platform already runs on, or for a new platform the key childKrateo.storageClass. */}}
+{{- $sc := include "selfservice-krateo.storageClass" . | fromJson -}}
 {{- $childNs := $ck.namespace -}}
 {{/* Per-tenant ingress: when childKrateo.ingress.domain is set, PIN the child frontend config.json
      backend URLs to per-tenant HTTPS hostnames via the installer's
@@ -555,11 +557,23 @@ GONE under vcluster's syncer.
             "instances" 1
             "owner" "keycloak"
             "storage" (dict "size" ($kcSrc.storageSize | default "2Gi")))) -}}
+{{-   if $sc.applied -}}{{- $_ := set (get (get (get $kcNode "db") "cloudnativepg") "storage") "storageClass" $sc.applied -}}{{- end -}}
 {{-   $serviceDeskFeature = printf "%s\n  keycloak: true" $serviceDeskFeature -}}
 {{-   $serviceDeskOwned = printf "%s\n  - keycloak" $serviceDeskOwned -}}
 {{-   $serviceDeskValues = printf "%s\n%s" $serviceDeskValues (dict "keycloak" $kcNode | toYaml | indent 2) -}}
 {{- end -}}
 {{/* HyperDX's usage statistics are switched off on every customer platform: a STRING, as the installer's schema types hyperdx.config as a map of strings. Not a setting; written beside defaultAlerts in componentValues.krateo-observability, so the node merges. */}}
+{{/* The volumes that keep data take the class too, under krateo-observability.clickstack (the installer's schema, from 0.3.982):
+     ClickHouse and its keeper (dataVolumeClaimSpec.storageClassName; the chart's own size stays) and MongoDB behind the dashboard
+     (volumeClaimTemplates). MongoDB's list REPLACES the operator's own two entries, so both are written whole, with the operator's
+     own defaults for access mode and size (data-volume 10G, logs-volume 2G: BuildDefaultStorageRequirements and logsPvc in the
+     community operator's controllers/construct/mongodbstatefulset.go), so that the key changes a class and no size. The krateo-observability
+     chart sets no size for them. Nothing is written without an applied class. */}}
+{{- $obsStorage := "" -}}
+{{- if $sc.applied -}}
+{{-   $q := $sc.applied | quote -}}
+{{-   $obsStorage = printf "\n      clickhouse:\n        cluster:\n          spec:\n            dataVolumeClaimSpec:\n              storageClassName: %s\n        keeper:\n          spec:\n            dataVolumeClaimSpec:\n              storageClassName: %s\n      mongodb:\n        spec:\n          statefulSet:\n            spec:\n              volumeClaimTemplates:\n                - metadata:\n                    name: data-volume\n                  spec:\n                    accessModes: [ReadWriteOnce]\n                    storageClassName: %s\n                    resources:\n                      requests:\n                        storage: 10G\n                - metadata:\n                    name: logs-volume\n                  spec:\n                    accessModes: [ReadWriteOnce]\n                    storageClassName: %s\n                    resources:\n                      requests:\n                        storage: 2G" $q $q $q $q -}}
+{{- end -}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -662,7 +676,7 @@ componentValues:
     clickstack:
       hyperdx:
         config:
-          USAGE_STATS_ENABLED: "false"
+          USAGE_STATS_ENABLED: "false"%s
   # One controller per GitHub kind: all of them take 33 of a tenant's 100 pods, refusing
   # others in start order (frontend, on one child). Publishing needs exactly these two, and
   # the installer refuses to render a list without them.
@@ -697,6 +711,7 @@ componentValues:
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
   $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $cdcOverrides $coreAuditValues
   $telemetryGatewayValues
+  $obsStorage
   $tagPropsKind $tagPropsConfig
   $snowplowCPU $otelValues
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
@@ -1265,6 +1280,15 @@ adminTokenSecret:
 {{/* The child's datastore: selfservice-krateo.etcd (_helpers.tpl), shared with etcd-snapshots.yaml. */}}
 {{- $etcd := eq (include "selfservice-krateo.etcd" .) "true" -}}
 {{- $spec = mergeOverwrite $spec (dict "controlPlane" (dict "backingStore" (dict "etcd" (dict "deploy" (dict "enabled" $etcd))))) -}}
+{{/* The control store's volume claim: its class is what the platform already has (existing) or the key (new), see selfservice-krateo.storageClass. */}}
+{{- if $sc.applied -}}
+{{-   $claim := dict "storageClass" $sc.applied -}}
+{{-   if $etcd -}}
+{{-     $spec = mergeOverwrite $spec (dict "controlPlane" (dict "backingStore" (dict "etcd" (dict "deploy" (dict "statefulSet" (dict "persistence" (dict "volumeClaim" $claim))))))) -}}
+{{-   else -}}
+{{-     $spec = mergeOverwrite $spec (dict "controlPlane" (dict "statefulSet" (dict "persistence" (dict "volumeClaim" $claim)))) -}}
+{{-   end -}}
+{{- end -}}
 {{/* Registry pull credential: sync the host Secret $pullHostSecret (the vcluster's own namespace,
      key prefix "/") into the child as krateo-system/$pullSecret. fromHost syncs one-way and
      read-only; the mapping names one object, so nothing else in the host namespace is exposed.
@@ -1502,6 +1526,10 @@ metadata:
     # The platform parts this child is meant to run, for the status (docs/child-cause.md): childPlatform counts a part that has no pod
     # as not ready, and health names it. They follow the features: all three belong to features.portal; "-" means none expected.
     selfservice.krateo.io/expected-parts: {{ if $ck.features.portal }}"frontend,authn,snowplow"{{ else }}"-"{{ end }}
+    {{- /* Only with a class asked or applied, so a platform without one renders as it always did. */}}
+    {{- if or $sc.asked $sc.applied }}
+    selfservice.krateo.io/storage-class: {{ dict "asked" $sc.asked "applied" $sc.applied "reason" $sc.reason | toJson | quote }}
+    {{- end }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
     # Pin the loft/vcluster Helm RELEASE name to the deterministic composition name (no random

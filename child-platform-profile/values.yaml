@@ -186,6 +186,10 @@ childKrateo:
   # adopt/prune the bootstrap engine's RBAC mid-flight and the release oscillates
   # forever. `installer` mirrors the parent topology the installer chart assumes.
   releaseName: installer
+  # storageClass: the StorageClass that a NEW platform's volumes take (control store, ClickHouse and its keeper, Keycloak's
+  # database when the child has its own). Left out on purpose: no default, empty means the cluster's default class, as before.
+  # A platform that exists keeps the class it was created with; this key never changes it (docs/child-storage-class.md).
+  # storageClass: ""
   namespace: krateo-system
   installer:
     # The SAME installer lineage as the parent platform (krateo-platformops), so a

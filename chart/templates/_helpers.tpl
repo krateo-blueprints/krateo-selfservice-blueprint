@@ -827,6 +827,84 @@ render with no cluster.
 {{- end -}}
 
 {{/*
+The StorageClass of the child's volumes: JSON {state, asked, applied, reason}. `asked` is the platform key
+childKrateo.storageClass ("" = none: the cluster's default class takes every volume, as before). `applied` is the class
+this render writes into the control store's volume claim and into the platform parts that keep data (ClickHouse and its
+keeper). `state` is one of: new, existing, claim-only, no-cluster.
+
+What the namespace holds decides, never the key (a StatefulSet's volumeClaimTemplates cannot change, so a render that
+moved the class of a platform that exists would be refused by the API and the upgrade would fail):
+  - the control store's StatefulSet exists (<child> for SQLite, <child>-etcd for etcd) -> `existing`: applied is the
+    class its `data` claim template names, "" when it names none. The key, changed to another class or removed, changes
+    nothing. A platform created with class A therefore renders A while it exists, and a platform created without a
+    class renders none;
+  - no StatefulSet but its claim (data-<child>-0, data-<child>-etcd-0) is there (the StatefulSet was deleted by hand for a
+    repair) -> `claim-only`: applied is "". The claim carries a class even when none was named (the default is written
+    into it), so what was named can't be read from it, and naming one could differ from the volume's;
+  - neither -> `new`: applied is the key. Only then is the class checked: it must exist in the cluster (a class that does
+    not exist makes vcluster rewrite the name of a volume claim made inside the child, which then sits Pending without a
+    word), and childKrateo.installer.version must be at least the one that accepts the class keys. A render
+    with no cluster can check only the format.
+`no-cluster` is told from `new` by the answer, not by its content: a collection lookup that reached a cluster returns an
+object with `items` (empty when nothing is there), a render with no cluster returns an empty object. A cluster that
+refuses the read fails the render, as for every lookup here; an empty answer is never taken for "new" on a real cluster.
+COLLECTION reads, for the reason given at selfservice-krateo.etcd.
+*/}}
+{{- define "selfservice-krateo.storageClass" -}}
+{{- $ck := .Values.childKrateo -}}
+{{- $asked := $ck.storageClass | default "" -}}
+{{- $cluster := include "selfservice-krateo.clusterName" . -}}
+{{- $sts := lookup "apps/v1" "StatefulSet" .Release.Namespace "" | default dict -}}
+{{- $answered := hasKey $sts "items" -}}
+{{- $exists := false -}}
+{{- $claimClass := "" -}}
+{{- range $sts.items | default list -}}
+{{-   if or (eq .metadata.name $cluster) (eq .metadata.name (printf "%s-etcd" $cluster)) -}}
+{{-     $exists = true -}}
+{{-     range ((.spec | default dict).volumeClaimTemplates | default list) -}}
+{{-       if eq .metadata.name "data" -}}{{- $claimClass = ((.spec | default dict).storageClassName | default "") -}}{{- end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $claimOnly := false -}}
+{{- if and $answered (not $exists) -}}
+{{-   range (lookup "v1" "PersistentVolumeClaim" .Release.Namespace "").items | default list -}}
+{{-     if or (eq .metadata.name (printf "data-%s-0" $cluster)) (eq .metadata.name (printf "data-%s-etcd-0" $cluster)) -}}{{- $claimOnly = true -}}{{- end -}}
+{{-   end -}}
+{{- end -}}
+{{- $state := ternary (ternary "existing" (ternary "claim-only" "new" $claimOnly) $exists) "no-cluster" $answered -}}
+{{- $applied := "" -}}
+{{- $reason := "" -}}
+{{- if eq $state "existing" -}}
+{{-   $applied = $claimClass -}}
+{{-   if and $asked (ne $asked $claimClass) -}}
+{{-     $reason = ternary (printf "the platform exists and its control store was created with class %s; a platform keeps the class it was created with, the key applies to new platforms only" $claimClass) "the platform exists and its control store was created without a class; a platform keeps the class it was created with, the key applies to new platforms only" (ne $claimClass "") -}}
+{{-   end -}}
+{{- else if eq $state "claim-only" -}}
+{{-   if $asked -}}{{- $reason = "the control store's volume claim exists without its StatefulSet (deleted for a repair?); the class it was created with can't be read from the claim, so none is applied" -}}{{- end -}}
+{{- else if $asked -}}
+{{-   if not (regexMatch "^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$" $asked) -}}
+{{-     fail (printf "childKrateo.storageClass %q is not a valid StorageClass name (lower-case letters, digits, '-' and '.', at most 253 characters)" $asked) -}}
+{{-   end -}}
+{{-   if $answered -}}
+{{-     $found := false -}}
+{{-     range (lookup "storage.k8s.io/v1" "StorageClass" "" "").items | default list -}}
+{{-       if eq .metadata.name $asked -}}{{- $found = true -}}{{- end -}}
+{{-     end -}}
+{{-     if not $found -}}
+{{-       fail (printf "childKrateo.storageClass is %q, but the cluster has no StorageClass of that name. A new platform's volumes would not be created (or would take another class unnoticed). Name an existing class, or remove the key to use the cluster's default." $asked) -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $floor := "0.3.982-0" -}}
+{{-   if semverCompare (printf "<%s" $floor) $ck.installer.version -}}
+{{-     fail (printf "childKrateo.storageClass needs childKrateo.installer.version >= %s (the first child installer whose schema accepts the storage class of every volume it creates). It is %s. Raise the installer, or remove the key." $floor $ck.installer.version) -}}
+{{-   end -}}
+{{-   $applied = $asked -}}
+{{- end -}}
+{{- dict "state" $state "asked" $asked "applied" $applied "reason" $reason | toJson -}}
+{{- end -}}
+
+{{/*
 Blueprints exposed by the blueprint-rollout chart (docs/blueprint-rollout.md), as child installer
 `components` entries. Empty unless childKrateo.blueprintRollout.enabled (platform-owned, off by default),
 so the disabled render is byte-identical to a chart without the feature.

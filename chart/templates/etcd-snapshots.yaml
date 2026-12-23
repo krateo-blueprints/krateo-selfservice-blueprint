@@ -36,13 +36,15 @@ deleted, held by the snapshot controller's finalizer. So a mismatch, or no defau
 {{- end -}}
 {{- $default := "" -}}
 {{- $provisioner := "" -}}
+{{- /* The disk takes the class the platform runs on (selfservice-krateo.storageClass) when it names one, else the cluster's default. */ -}}
+{{- $named := (include "selfservice-krateo.storageClass" . | fromJson).applied -}}
 {{- range (lookup "storage.k8s.io/v1" "StorageClass" "" "").items | default list -}}
-{{-   if eq (index (.metadata.annotations | default dict) "storageclass.kubernetes.io/is-default-class" | default "") "true" -}}
+{{-   if ternary (eq .metadata.name $named) (eq (index (.metadata.annotations | default dict) "storageclass.kubernetes.io/is-default-class" | default "") "true") (ne $named "") -}}
 {{-     $default = .metadata.name -}}{{- $provisioner = .provisioner -}}
 {{-   end -}}
 {{- end -}}
 {{- if ne $provisioner $driver -}}
-{{-   fail (printf "selfservice-platform etcd-snapshot-class: VolumeSnapshotClass %q snapshots %s disks, but the etcd disk would take %s; make a %s class the cluster's default, or turn snapshots off" $class $driver (ternary "no StorageClass: the cluster has no default class" (printf "the default StorageClass %q (provisioner %s)" $default $provisioner) (eq $default "")) $driver) -}}
+{{-   fail (printf "selfservice-platform etcd-snapshot-class: VolumeSnapshotClass %q snapshots %s disks, but the etcd disk would take %s; %s, or turn snapshots off" $class $driver (ternary "no StorageClass: the cluster has no default class" (printf "the %s StorageClass %q (provisioner %s)" (ternary "platform's" "default" (ne $named "")) $default $provisioner) (eq $default "")) (ternary (printf "put the platform on a %s class (childKrateo.storageClass, for a new platform)" $driver) (printf "make a %s class the cluster's default" $driver) (ne $named ""))) -}}
 {{- end -}}
 {{- $cluster := include "selfservice-krateo.clusterName" . -}}
 {{- $sts := printf "%s-etcd" $cluster -}}
