@@ -1,0 +1,73 @@
+# Tenancy inside a customer's own platform (platform key child-tenancy-tenants).
+suite: child tenancy, another tenant listed
+templates:
+  - templates/parent-sso.yaml
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: true
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: "0.3.940"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        child-tenancy-tenants: beta.dev
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: no tenant group, no onboarding, the member group is admitted and administers as before
+    template: templates/parent-sso.yaml
+    asserts:
+      - hasDocuments: {count: 4}
+      - equal: {path: spec.name, value: "child:alpha.dev:member"}
+        documentSelector: {path: kind, value: KeycloakGroup}
+  - it: the installer values carry nothing of it
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'tenantOnboarding|tenant-onboarding|tenantGroups'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[6].values', pattern: 'adminGroups:\n- child:alpha.dev:member\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[6].values', pattern: 'allowedGroups:\n- child:alpha.dev:member\n[a-zA-Z]'}
