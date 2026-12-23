@@ -200,22 +200,31 @@ expect "control: with a readable ledger a new person gets the namespace" "$([ -n
 expect "control: with a readable ledger a new person gets the layout binding" "$([ -n "$(lyRb kim)" ] && echo yes)" yes
 K_NS=$(nsUid kim); K_OB=$(obRb kim); K_LY=$(lyRb kim); A_LY=$(lyRb acme); A_OB=$(obRb acme); A_NS=$(nsUid acme)
 # remove every right to read ConfigMaps from the background controller (saved first, restored below)
-mkdir -p "$WORK/roles"; k get clusterrole -l rbac.kyverno.io/aggregate-to-background-controller=true -o json > "$WORK/roles/all.json"
-python3 - "$WORK/roles/all.json" > "$WORK/roles/names" <<'PY'
+mkdir -p "$WORK/roles"
+# the ClusterRoles bound to the controller's service account, and those aggregated into it, that grant reads of ConfigMaps
+{ k get clusterrolebinding -o json | python3 -c "
 import json,sys
-for r in json.load(open(sys.argv[1]))["items"]:
-    if any("configmaps" in (x.get("resources") or []) or "*" in (x.get("resources") or []) for x in r.get("rules") or []): print(r["metadata"]["name"])
-PY
-echo "   roles that grant ConfigMap reads: $(tr '\n' ' ' < "$WORK/roles/names")"
+for b in json.load(sys.stdin)['items']:
+    if any(s.get('kind')=='ServiceAccount' and s.get('name')=='kyverno-background-controller' for s in b.get('subjects') or []) and b['roleRef']['kind']=='ClusterRole': print(b['roleRef']['name'])"
+  k get clusterrole -l rbac.kyverno.io/aggregate-to-background-controller=true -o name | sed 's#.*/##'; } | sort -u > "$WORK/roles/candidates"
+: > "$WORK/roles/names"
 while read -r n; do
-  k get clusterrole "$n" -o json | python3 -c "
+  k get clusterrole "$n" -o json > "$WORK/roles/orig-$n.json" 2>/dev/null || continue
+  python3 - "$WORK/roles/orig-$n.json" "$WORK/roles/new-$n.json" >> "$WORK/roles/names" <<'PY'
 import json,sys
-r=json.load(sys.stdin)
-r['rules']=[x for x in r['rules'] if not ('configmaps' in (x.get('resources') or []) or '*' in (x.get('resources') or []))]
-for f in ('resourceVersion','uid','creationTimestamp','managedFields'): r['metadata'].pop(f,None)
-json.dump(r,open('$WORK/roles/new-$n.json','w'))"
-  k replace -f "$WORK/roles/new-$n.json" >/dev/null
-done < "$WORK/roles/names"
+r=json.load(open(sys.argv[1]))
+if r.get("aggregationRule"): sys.exit(0)
+def reads(x): return "configmaps" in (x.get("resources") or []) and ("get" in (x.get("verbs") or []) or "*" in (x.get("verbs") or []))
+if not any(reads(x) for x in r.get("rules") or []): sys.exit(0)
+for x in r["rules"]:
+    if "configmaps" in (x.get("resources") or []): x["resources"]=[y for y in x["resources"] if y!="configmaps"]
+r["rules"]=[x for x in r["rules"] if x.get("resources") or x.get("nonResourceURLs")]
+for f in ("resourceVersion","uid","creationTimestamp","managedFields"): r["metadata"].pop(f,None)
+json.dump(r,open(sys.argv[2],"w")); print(r["metadata"]["name"])
+PY
+done < "$WORK/roles/candidates"
+echo "   roles that grant ConfigMap reads: $(tr '\n' ' ' < "$WORK/roles/names")"
+while read -r n; do k replace -f "$WORK/roles/new-$n.json" >/dev/null; done < "$WORK/roles/names"
 sleep 5; echo "   the background controller may read ConfigMaps in krateo-system: $(canCm)"
 expect "the read is really gone" "$(canCm)" no
 signinCert jo; sleep 40; echo "   jo (new, ledger unreadable): $(area jo)"
@@ -226,12 +235,13 @@ signin acme; signin kim; sleep 40
 same "unreadable ledger: acme layout binding" "$A_LY" "$(lyRb acme)"; same "unreadable ledger: acme onboarding binding" "$A_OB" "$(obRb acme)"; same "unreadable ledger: acme namespace" "$A_NS" "$(nsUid acme)"
 same "unreadable ledger: kim layout binding" "$K_LY" "$(lyRb kim)"; same "unreadable ledger: kim namespace" "$K_NS" "$(nsUid kim)"
 # restore the roles and write jo's Secret once more: the read works again and jo gets the area
-python3 - "$WORK/roles/all.json" "$WORK/roles" <<'PY'
+while read -r n; do python3 - "$WORK/roles/orig-$n.json" <<'PY'
 import json,sys
-for r in json.load(open(sys.argv[1]))["items"]:
-    for f in ("resourceVersion","uid","creationTimestamp","managedFields"): r["metadata"].pop(f,None)
-    json.dump(r,open("%s/orig-%s.json"%(sys.argv[2],r["metadata"]["name"]),"w"))
+r=json.load(open(sys.argv[1]))
+for f in ("resourceVersion","uid","creationTimestamp","managedFields"): r["metadata"].pop(f,None)
+json.dump(r,open(sys.argv[1],"w"))
 PY
+done < "$WORK/roles/names"
 while read -r n; do k replace -f "$WORK/roles/orig-$n.json" >/dev/null; done < "$WORK/roles/names"
 sleep 5; expect "the read is back" "$(canCm)" yes
 signin jo; echo "   jo, ledger readable again: namespace after $(waitFor 60 "\$(nsUid jo)")"
