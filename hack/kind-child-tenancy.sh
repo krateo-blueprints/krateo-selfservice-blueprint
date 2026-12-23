@@ -70,7 +70,7 @@ if cmp -s "$work/base.n" "$work/off.n"; then pass "A1: OFF (key unset) renders t
 cmp -s "$work/off.n" "$work/on.n" && fail "A1 control: ON renders the same as OFF, the key does nothing" || pass "A1 control: ON differs from OFF"
 step "A2. the difference OFF -> ON"
 diff "$work/off.n" "$work/on.n" | cut -c1-200 | head -80
-python3 -I - "$work/on.yaml" "$work/off.yaml" "$work" <<'PY'
+python3 -I - "$work/on.yaml" "$work/off.yaml" "$work" <<'PY' || fail "A2 helper that reads the rendered values failed"
 import sys, yaml, json
 def load(p):
     spec = [d for d in yaml.safe_load_all(open(p)) if d and d.get("kind") == "Vcluster"][0]["spec"]
@@ -88,11 +88,14 @@ json.dump({"admin": sso["adminGroups"], "allowed": sso["allowedGroups"],
           open(w + "/vals.json", "w"))
 PY
 echo "values: $(cat "$work/vals.json")"
-jqv() { python3 -I -c 'import sys,json;v=json.load(open(sys.argv[1]));x=v[sys.argv[2]];print(x if isinstance(x,str) else json.dumps(x,separators=(",",":")))' "$work/vals.json" "$1"; }
+jqv() { python3 -I -c 'import sys,json
+try: x=json.load(open(sys.argv[1]))[sys.argv[2]]
+except Exception: print("MISSING"); sys.exit(0)
+print(x if isinstance(x,str) else json.dumps(x,separators=(",",":")))' "$work/vals.json" "$1"; }
 expect "$(jqv admin)" '["child:up.up:member"]' "A2: ON administers only the member group"
 expect "$(jqv allowed)" '["child:up.up:member","child:up.up:tenant"]' "A2: ON admits member and tenant"
 expect "$(jqv tenantGroups)" '["child:up.up:tenant"]' "A2: ON onboards the tenant group only"
-expect "$(jqv offHasTenantOnboarding)" "False" "A2: OFF carries no tenant onboarding"
+expect "$(jqv offHasTenantOnboarding)" "false" "A2: OFF carries no tenant onboarding"
 kind delete cluster --name tenancy-render --kubeconfig "$kc" >/dev/null 2>&1
 MEMBER="child:up.up:member"; TENANT="child:up.up:tenant"
 
@@ -109,17 +112,17 @@ can() { # can <user> <group> <verb> <resource> [-n ns] / [--all-namespaces]  -> 
 }
 OWNER=owner-one
 step "B1. before: the child as it is today (OFF): admin binding for the member group, no tenant onboarding"
-admin_binding "$(jqv offAdmin)" | K apply -f - >/dev/null || { cat "$work/ab.err"; fail "admin binding"; exit 1; }
+admin_binding "$(jqv offAdmin)" | K apply -f - >/dev/null || { cat "$work/ab.err"; fail "B1 admin binding"; }
 expect "$(can $OWNER $MEMBER '*' '*')" yes "B1: the owner (group member) may do anything"
 expect "$(can $OWNER $MEMBER get secrets -n kube-system)" yes "B1: the owner reads Secrets (administrator)"
 
 step "B2. switch ON while a probe asks every 0.5 s whether the owner may do anything"
 ( while true; do r=$(K auth can-i '*' '*' --as="$OWNER" --as-group="$MEMBER" 2>/dev/null | head -1); echo "$(date +%s.%N) ${r:-error}"; sleep 0.5; done > "$work/probe.log" ) & probepid=$!
-admin_binding "$(jqv admin)" | K apply -f - >/dev/null || { fail "admin binding (ON)"; exit 1; }
+admin_binding "$(jqv admin)" | K apply -f - >/dev/null || { fail "B2 admin binding (ON)"; }
 ok=0; for _ in $(seq 1 12); do
   H upgrade --install tenant-onboarding "$work/onb" -n krateo-system --set-json "tenantGroups=$(jqv tenantGroups)" --wait --timeout 5m > "$work/onb.log" 2>&1 && { ok=1; break; }; sleep 10; done
-[ "$ok" = 1 ] && pass "B2: tenant-onboarding installed with tenantGroups $(jqv tenantGroups)" || { fail "tenant-onboarding install"; tail -20 "$work/onb.log"; exit 1; }
-waitFor 240 sh -c "[ \"\$(kubectl --kubeconfig '$kc' get generatingpolicies.policies.kyverno.io krateo-tenant-onboarding -o jsonpath='{.status.conditionStatus.ready}' 2>/dev/null)\" = true ]" && pass "B2: policy Ready after ${WAITED}s" || { fail "policy not Ready"; exit 1; }
+[ "$ok" = 1 ] && pass "B2: tenant-onboarding installed with tenantGroups $(jqv tenantGroups)" || { fail "tenant-onboarding install"; tail -20 "$work/onb.log"; }
+waitFor 240 sh -c "[ \"\$(kubectl --kubeconfig '$kc' get generatingpolicies.policies.kyverno.io krateo-tenant-onboarding -o jsonpath='{.status.conditionStatus.ready}' 2>/dev/null)\" = true ]" && pass "B2: policy Ready after ${WAITED}s" || { fail "policy not Ready"; }
 sleep 20
 
 claim='["oidc","https://issuer.example/realms/x","00000000-0000-0000-0000-000000000001"]'
