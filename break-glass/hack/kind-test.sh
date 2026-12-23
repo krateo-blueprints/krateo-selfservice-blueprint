@@ -293,7 +293,7 @@ sa() { echo "system:serviceaccount:$1:$2"; }
 can() { k auth can-i "$@" 2>/dev/null; }
 for spec in "gw-pam-hop get yes" "gw-pam-hop list no" "gw-pam-hop watch no" "gw-pam-hop create no" "gw-pam-hop delete no"; do set -- $spec
   r=$(can "$2" secrets -n $CRED --as="$(sa $REL_NS $1)"); [ "$r" = "$3" ] && pass "pam-hop $2 secrets in $CRED: $r" || fail "pam-hop $2 secrets: got $r want $3"; done
-for spec in "create yes" "delete yes" "get no" "list no" "update no"; do set -- $spec
+for spec in "get yes" "create yes" "delete no" "list no" "watch no" "update no"; do set -- $spec
   r=$(can "$1" secrets -n $CRED --as="$(sa $REL_NS authn)"); [ "$r" = "$2" ] && pass "authn $1 secrets in $CRED: $r" || fail "authn $1 secrets: got $r want $2"; done
 for spec in "get no" "list no" "delete yes"; do set -- $spec
   r=$(can "$1" secrets -n $CRED --as="$(sa $REL_NS break-glass-controller)"); [ "$r" = "$2" ] && pass "controller $1 secrets in $CRED: $r" || fail "controller $1 secrets: got $r want $2"; done
