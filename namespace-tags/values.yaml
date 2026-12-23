@@ -1,0 +1,19 @@
+# Image of the platform-writers module (one image holds several commands; this chart runs /namespace-tags; see docs/namespace-tags.md).
+image: ""
+# Where the program runs (own namespace, own account).
+namespace: namespace-tag-setter
+# Where the requests live. People who may ask for a label get create/get/list/delete here and nowhere else.
+requestNamespace: tag-requests
+requesterGroups: []
+# The label that marks a tenant namespace. Only these namespaces are ever labelled.
+tenantLabel: krateo.io/tenant
+# The program's server-side-apply field manager: the labels it owns are the ones it may remove.
+fieldManager: krateo-tag-setter
+# A request whose key contains one of these is refused (CRD, admission rule and program each check it).
+reservedKeyParts:
+  - kubernetes.io/
+  - k8s.io/
+  - krateo.io/
+# One pass releases at most this many labels; more is treated as a fault and changes nothing.
+maxReleasesPerPass: 50
+interval: 5s

@@ -1,0 +1,62 @@
+{{- include "namespace-tags.requireApis" . -}}
+{{- /*
+Who asked. The creator's user name is written into the request by the API server, not by the person: a value the person
+sends is replaced, and it cannot be changed afterwards. The audit of a label is this annotation plus the API server's own
+audit log; the program only reads the request.
+*/ -}}
+{{- $key := "governance.krateo.io/requested-by" }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: namespace-tag-request-stamp
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [governance.krateo.io]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["namespacetagrequests"]
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{ metadata: Object.metadata{ annotations: {"{{ $key }}": request.userInfo.username} } }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: namespace-tag-request-stamp
+spec:
+  policyName: namespace-tag-request-stamp
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: namespace-tag-request-stamp
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [governance.krateo.io]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespacetagrequests"]
+  validations:
+    - expression: >-
+        request.operation != 'CREATE'
+        || object.metadata.?annotations[?"{{ $key }}"].orValue('') == request.userInfo.username
+      message: "the requester of a request is set by the platform"
+    - expression: >-
+        request.operation != 'UPDATE'
+        || object.metadata.?annotations[?"{{ $key }}"].orValue('') == oldObject.metadata.?annotations[?"{{ $key }}"].orValue('')
+      message: "the requester of a request cannot be changed"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: namespace-tag-request-stamp
+spec:
+  policyName: namespace-tag-request-stamp
+  validationActions: [Deny]

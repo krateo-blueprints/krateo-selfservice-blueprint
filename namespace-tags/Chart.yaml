@@ -1,0 +1,16 @@
+apiVersion: v2
+# Namespace tags: a PLATFORM singleton, installed once on the parent. People never patch a namespace: they create a
+# NamespaceTagRequest ("set this label on this tenant namespace") and one small program, the namespace tag setter,
+# keeps the labels of the live requests on the namespaces. A native admission rule limits that program's account to
+# exactly this job. See docs/namespace-tags.md.
+name: namespace-tags
+description: Namespace label requests and the small program that applies them, with the admission rules that limit it.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - namespaces
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

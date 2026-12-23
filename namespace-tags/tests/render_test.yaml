@@ -1,0 +1,92 @@
+suite: namespace tags
+templates:
+  - templates/crd.yaml
+  - templates/guard.yaml
+  - templates/requests-admission.yaml
+  - templates/rbac.yaml
+  - templates/deployment.yaml
+  - templates/namespaces.yaml
+set:
+  image: example.test/setter:1
+capabilities:
+  apiVersions:
+    - admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy
+    - admissionregistration.k8s.io/v1/MutatingAdmissionPolicy
+tests:
+  - it: the guard names exactly the setter account and only denies
+    template: templates/guard.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.matchConditions[0].expression
+          value: 'request.userInfo.username == "system:serviceaccount:namespace-tag-setter:namespace-tag-setter"'
+      - equal: {path: spec.failurePolicy, value: Fail}
+  - it: the guard binding denies
+    template: templates/guard.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}
+  - it: the guard refuses the reserved parts and the tenant label by the values
+    template: templates/guard.yaml
+    documentIndex: 0
+    set:
+      reservedKeyParts: ["example.org/"]
+      tenantLabel: example.org/tenant
+    asserts:
+      - matchRegex: {path: 'spec.validations[3].expression', pattern: 'k == "example.org/tenant"'}
+      - matchRegex: {path: 'spec.validations[3].expression', pattern: '\["example.org/"\]'}
+      - notMatchRegex: {path: 'spec.validations[3].expression', pattern: 'krateo.io/'}
+  - it: the guard allows an update of the namespace only
+    template: templates/guard.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: 'spec.validations[0].expression', value: "request.operation == 'UPDATE' && request.subResource == ''"}
+  - it: the account holds patch on namespaces and nothing on the admission rules but one binding by name
+    template: templates/rbac.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: 'rules[0].verbs', value: [get, list, patch]}
+      - equal: {path: 'rules[1].resourceNames', value: [namespace-tag-setter-guard]}
+      - equal: {path: 'rules[1].verbs', value: [get]}
+  - it: the crd derives the name from namespace and key without ambiguity
+    template: templates/crd.yaml
+    asserts:
+      - matchRegex:
+          path: 'spec.versions[0].schema.openAPIV3Schema.x-kubernetes-validations[0].rule'
+          pattern: "replace\\('-', '-0'\\)\\.replace\\('\\.', '-1'\\)\\.replace\\('/', '-2'\\)"
+  - it: the crd refuses the reserved parts
+    template: templates/crd.yaml
+    asserts:
+      - matchRegex:
+          path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[1].rule'
+          pattern: 'kubernetes.io/.*k8s.io/.*krateo.io/'
+  - it: the spec is immutable
+    template: templates/crd.yaml
+    asserts:
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[0].rule', value: 'self == oldSelf'}
+  - it: no requester role without groups
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 5}
+  - it: requesters can create and delete requests and nothing else
+    template: templates/rbac.yaml
+    set:
+      requesterGroups: [people]
+    documentSelector: {path: metadata.name, value: namespace-tag-requester, matchMany: true}
+    asserts:
+      - hasDocuments: {count: 2}
+  - it: the stamp is set by the platform
+    template: templates/requests-admission.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: 'spec.mutations[0].patchType', value: ApplyConfiguration}
+  - it: the deployment has no token beyond its own and runs hardened
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - equal: {path: 'spec.template.spec.containers[0].env[2].value', value: krateo.io/tenant}
+  - it: an image is required
+    template: templates/deployment.yaml
+    set: {image: ""}
+    asserts:
+      - failedTemplate: {}

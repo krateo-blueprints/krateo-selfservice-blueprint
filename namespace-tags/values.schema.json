@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["image", "namespace", "requestNamespace", "tenantLabel", "fieldManager", "reservedKeyParts"],
+  "properties": {
+    "image": {"type": "string", "minLength": 1, "description": "Image of the namespace-tag-setter command."},
+    "namespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+    "requestNamespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+    "requesterGroups": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "tenantLabel": {"type": "string", "minLength": 1},
+    "fieldManager": {"type": "string", "minLength": 1},
+    "reservedKeyParts": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1, "pattern": "^[a-z0-9./-]+$"}},
+    "maxReleasesPerPass": {"type": "integer", "minimum": 1},
+    "interval": {"type": "string", "pattern": "^[0-9]+(s|m)$"}
+  }
+}

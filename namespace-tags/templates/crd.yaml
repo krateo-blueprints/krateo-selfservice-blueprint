@@ -1,0 +1,46 @@
+{{- include "namespace-tags.requireApis" . -}}
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: namespacetagrequests.governance.krateo.io
+spec:
+  group: governance.krateo.io
+  scope: Namespaced
+  names: {kind: NamespaceTagRequest, plural: namespacetagrequests, singular: namespacetagrequest}
+  versions:
+  - name: v1
+    served: true
+    storage: true
+    subresources:
+      status: {}
+    additionalPrinterColumns:
+    - {name: Namespace, type: string, jsonPath: .spec.namespace}
+    - {name: Key, type: string, jsonPath: .spec.key}
+    - {name: Value, type: string, jsonPath: .spec.value}
+    - {name: Phase, type: string, jsonPath: .status.phase}
+    schema:
+      openAPIV3Schema:
+        type: object
+        description: A request to set one label on one tenant namespace. The label is there while the request exists.
+        x-kubernetes-validations:
+        # size and startsWith, not ==: the estimated cost of comparing with the unbounded metadata.name would exceed the CRD budget.
+        - rule: "self.metadata.name.size() == (self.spec.namespace + '.' + self.spec.key.replace('-', '-0').replace('.', '-1').replace('/', '-2')).size() && self.metadata.name.startsWith(self.spec.namespace + '.' + self.spec.key.replace('-', '-0').replace('.', '-1').replace('/', '-2'))"
+          message: "the name of the request must be <namespace>.<key> with the key written as: '-' as '-0', '.' as '-1', '/' as '-2'"
+        properties:
+          spec:
+            type: object
+            required: [namespace, key, value]
+            x-kubernetes-validations:
+            - rule: "self == oldSelf"
+              message: "a request cannot be changed; delete it and make a new one"
+            - rule: {{ printf "!%s.exists(p, self.key.contains(p)) && self.key != %s" (include "namespace-tags.reservedCel" .) (.Values.tenantLabel | quote) | quote }}
+              message: "this label key is reserved for the platform"
+            properties:
+              namespace: {type: string, maxLength: 63, pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$', description: The tenant namespace to label.}
+              key: {type: string, maxLength: 63, pattern: '^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[a-z0-9]([-a-z0-9.]*[a-z0-9])?$', description: "The label key: lowercase letters, digits, '-' and '.', one optional '/'."}
+              value: {type: string, maxLength: 63, pattern: '^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$'}
+          status:
+            type: object
+            properties:
+              phase: {type: string, enum: [Applied, Refused]}
+              message: {type: string, maxLength: 512}
