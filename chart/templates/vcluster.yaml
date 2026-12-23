@@ -124,7 +124,7 @@ GONE under vcluster's syncer.
      git-provider-token-secret, set together). The parent's git-provider-token chart mints a one-hour GitHub App
      installation token into Secret <git-provider-token-secret> and serves it through the ClusterSecretStore
      <git-provider-token-store>, which only namespaces labelled krateo.io/tenant=true may use. The ExternalSecret rendered at the
-     end of this file copies the token into the tenant's HOST namespace as $gitHostSecret, refreshed every 50m (under the hour), and
+     end of this file copies the token into the tenant's HOST namespace as $gitHostSecret, re-read every 5m, and
      vcluster syncs that one Secret into the child (sync.fromHost.secrets.mappings.byName, below) as $gitChildSecret in
      the child's namespace, where github-provider-kog-config's Configurations expect it (installer 0.3.806: Secret git-provider-credentials,
      key token, in the release namespace krateo-system). The App's private key never reaches a tenant namespace, and no token enters the
@@ -716,6 +716,9 @@ componentValues:
   $tagPropsKind $tagPropsConfig
   $snowplowCPU $otelValues
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
+{{/* Assistants need the agent gateway: it is what checks the caller's identity. The installer values just built are read back (helper
+     assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
+{{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}
 {{/* incident-provider closedReason.writers (the account the alert pipeline writes closed-reason annotations as). Without it, from
      incident-provider 0.22.0 an incident closed after a failed analysis is recorded as "closed by a person". The child installer's
      schema declares the key from 0.3.980 and refuses it (additionalProperties: false) below, so older installers get nothing rendered. */}}
@@ -1572,7 +1575,10 @@ metadata:
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 spec:
-  refreshInterval: 50m
+  # Much shorter than the parent's own interval, on purpose. The parent mints a token every 50m and GitHub lets it live 60m, and the two
+  # intervals are not aligned: a copy made late in the parent's cycle is already up to 50m old. Copying every 5m keeps the oldest token a tenant
+  # holds at 55m; an interval of 10m or more can hand it an expired one. It reads a Secret in this cluster only, never GitHub.
+  refreshInterval: 5m
   secretStoreRef:
     kind: ClusterSecretStore
     name: {{ $gitStore }}
