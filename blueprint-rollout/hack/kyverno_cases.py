@@ -19,6 +19,22 @@ import json, os, re, subprocess, sys
 
 cases_file, native, previous, work, rec_native, rec_previous = sys.argv[1:7]
 spec = json.load(open(cases_file))
+# The cap on blueprints changed by one write (generated: 202 blueprints are too many for the JSON file). CAP is the chart's default.
+CAP = 200
+if os.path.basename(cases_file) == "cases.json":
+    _old = {}
+    for _i in range(CAP + 2):
+        _old["bp%04d.stage" % _i] = "platform"
+        _old["bp%04d.last-test" % _i] = "Passed;run-1;2026-12-01T10:00:00Z"
+    for _n, _res in ((CAP, "pass"), (CAP + 1, "fail")):
+        _new = dict(_old)
+        for _i in range(_n):
+            _new["bp%04d.last-test" % _i] = "Passed;run-2;2026-12-02T10:00:00Z"
+        _case = {"name": "cap-%s-%d-changed-in-one-write" % ("pass" if _res == "pass" else "fail", _n), "user": "platform", "op": "UPDATE",
+                 "old": _old, "new": _new, "result": _res}
+        if _res == "fail":
+            _case["msg"] = {"kind": "cap", "args": {"n": _n, "cap": CAP}}
+        spec["cases"].append(_case)
 NS, NAME = "krateo-system", "blueprint-rollout"
 BG = "system:serviceaccount:kyverno:kyverno-background-controller"
 USERS = {
@@ -38,6 +54,7 @@ USERS = {
 }
 # The exact messages: a contract with the portal. Copied, not derived from the policy.
 MSG = {
+    "cap": "blueprint-rollout: this write changes {n} blueprints; at most {cap} may change in one write. Split it.",
     "unknown": "blueprint-rollout: {name}: unknown stage {new}; use platform, selected or all.",
     "lower": "blueprint-rollout: {name}: lowering the stage from {old} to {new} is not allowed. Withdrawing a blueprint is not supported yet.",
     "remove": "blueprint-rollout: {name}: removing the stage is not allowed. Withdrawing a blueprint is not supported yet.",

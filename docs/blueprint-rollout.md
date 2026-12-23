@@ -297,6 +297,34 @@ to the record namespace: with Kyverno down, writes to records are refused rather
 nothing else is affected. Kyverno's admission controller needs `get` on ConfigMaps in the guarded
 ConfigMap's namespace (rule 13), in addition to what the rollout guard needs.
 
+## Limits and scale
+
+Kyverno evaluates the policy with a fixed CEL cost budget per request, and a request over it is refused
+with `per-program cost limit exceeded` whatever it asked for. The policy is written to stay far under it:
+it works out which blueprints a write changes (it does not look at the others), and reads a key only by
+index, never with `in` over the whole ConfigMap (that costs the size of the map on every use and made
+every write fail at about 50 blueprints before this was fixed).
+
+Measured on kind with Kyverno v1.19.2 and 50 tenants (each figure one write, wall time of the request):
+
+| Blueprints (keys) | Ordinary key, one blueprint, add a blueprint, raise a stage with 1, 10, 50 tenants | Many blueprints in one write |
+|---|---|---|
+| 500 (1500) | all admitted, 0.12 to 0.19 s | 200 admitted; 201 refused by the limit below |
+| 1500 (4500) | all admitted, 0.25 to 0.34 s | 320 admitted; 640, 1000 and 1500 refused by the evaluator's cost limit |
+| 2800 (8400, near the 1 MiB ConfigMap limit) | all admitted, 0.54 to 0.60 s | 200 admitted; 201 refused by the limit below |
+
+So the number of blueprints changed by one write is what costs, and it is bounded here, with room: a
+write that changes more than `maxChangedBlueprints` (default 200; one blueprint counts once however many
+of its keys change) is refused with `this write changes N blueprints; at most 200 may change in one write.
+Split it.` The platform's own writers change one blueprint per write (a test run stamps its blueprint's
+`last-test` and `tested-digest`). The largest permitted record (`chart.usage` 200 entries, `chart.groups`
+100 names) is approved in 0.14 s. CI runs this (`blueprint-rollout-scale-kind`): 500 blueprints, 50
+tenants, a write at the limit admitted, one above it refused by this message and never by the cost limit.
+
+The sandbox guards were not measured the same way. Their `in` tests are over a request's own small
+record (a fixed set of keys), and `values-guard` refuses values over 4800 bytes before it parses
+anything, so their cost is bounded by the object, not by how many blueprints exist.
+
 ## Withdraw is deliberately unsupported
 
 Nothing here lets a stage go down, a stage key go away, a tenant leave a rollout, or the ConfigMap

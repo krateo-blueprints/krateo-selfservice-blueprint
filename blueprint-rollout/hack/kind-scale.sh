@@ -64,7 +64,7 @@ K -n "$ns" create rolebinding harness --role=harness --user=admin-b --user=reg-u
 PLAT() { K --as="$bg" --as-group=system:serviceaccounts --as-group=system:serviceaccounts:kyverno "$@"; }
 ADM() { K --as=admin-b --as-group=admins --as-group=krateo:loa:2 "$@"; }
 D="sha256:$(printf 'c%.0s' $(seq 64))"
-helm_install() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" upgrade --install blueprint-rollout "$work/chart" --set createRecordNamespace=false "$@" >/dev/null; }
+helm_install() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" upgrade --install blueprint-rollout "$work/chart" --set createRecordNamespace=false ${SCALE_CAP:+--set maxChangedBlueprints=$SCALE_CAP} "$@" >/dev/null; }
 helm_remove() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" uninstall blueprint-rollout >/dev/null 2>&1 || true; }
 ready() { # the rollout and the record guards enforce: a platform-only key written by an administrator is refused by a message of the guard
   for i in $(seq 90); do
@@ -81,6 +81,7 @@ tm() { # <label> <identity function> <kubectl args...>: prints "label result sec
   local t0 t1 out rc
   t0=$(date +%s.%N); out="$("$who" "$@" 2>&1)"; rc=$?; t1=$(date +%s.%N)
   printf 'SCALE %-44s %-14s %6.2fs\n' "$label" "$(verdict $rc "$out" | cut -c1-14)" "$(python3 -c "print($t1 - $t0)")"
+  printf '%s\t%s\t%s\n' "$label" "$(verdict $rc "$out" | cut -c1-14)" "$(tr '\n\t' '  ' <<<"$out" | head -c 700)" >> "$work/results.tsv"
   [ "$rc" = 0 ] || printf 'SCALE      detail: %s\n' "$(head -c 700 <<<"$out" | tr '\n' ' ')"
 }
 mkcm() { # <blueprints> <file>: a rollout ConfigMap of that many blueprints, 3 keys each (the guard's own keys)
@@ -94,18 +95,33 @@ for i in range(n):
 json.dump({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "blueprint-rollout", "namespace": "krateo-system", "labels": {"app.kubernetes.io/part-of": "krateo-blueprint-rollout"}}, "data": d}, sys.stdout)
 PY
 }
-echo "SCALE == rollout guard: the ConfigMap holds N blueprints (3 keys each); one blueprint is added, as one write"
-for N in ${SCALE_N:-1 2 3 5 8 12 20 30}; do
+echo "SCALE == rollout guard: the ConfigMap holds N blueprints (3 keys each) and 50 tenants exist"
+for t in $(seq 1 50); do
+  K create namespace "tn$t" >/dev/null; K label namespace "tn$t" "krateo.io/tenant-user=t$t" >/dev/null
+done
+tenants() { python3 -c "print(','.join('t%d' % i for i in range(1, $1 + 1)))"; }
+for N in ${SCALE_N:-30 500}; do
   helm_remove; K -n krateo-system delete configmap blueprint-rollout --ignore-not-found >/dev/null
-  mkcm "$N" "$work/cm.json"; K apply -f "$work/cm.json" >/dev/null
+  for b in 1 2 3; do K -n "$ns" delete configmap blueprint-record-bp000$b --ignore-not-found >/dev/null; done
+  mkcm "$N" "$work/cm.json"; K create -f "$work/cm.json" >/dev/null || echo "SCALE setup: the ConfigMap was not created"  # create, not apply: apply's last-applied annotation would exceed 256 KiB
+  # bp0001 has an approval (the rule that raises a stage reads it)
+  for b in 1 2 3; do printf '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"blueprint-record-bp000%s","namespace":"%s"},"data":{"approved.digest":"%s"}}' "$b" "$ns" "$D" | K apply -f - >/dev/null; done
   helm_install --set createConfig=false
   ready || continue
-  echo "SCALE -- blueprints=$N keys=$((N*3))"
-  tm "N=$N platform adds one blueprint (3 keys)" PLAT -n krateo-system patch configmap blueprint-rollout --type merge -p "{\"data\":{\"new.stage\":\"platform\",\"new.last-test\":\"Passed;run-2;2026-12-02T12:00:00Z\",\"new.tested-digest\":\"$D\"}}"
+  echo "SCALE -- blueprints=$N keys=$((N*3)) tenants=50"
   tm "N=$N administrator adds an ordinary key" ADM -n krateo-system patch configmap blueprint-rollout --type merge -p '{"data":{"note":"x"}}'
-  tm "N=$N platform changes ONE existing key" PLAT -n krateo-system patch configmap blueprint-rollout --type merge -p '{"data":{"bp0000.last-test":"Passed;run-3;2026-12-03T12:00:00Z"}}'
-  python3 -c "import json;print(json.dumps({'data':{'bp%04d.last-test'%i:'Passed;run-4;2026-12-04T12:00:00Z' for i in range(min($N,100))}}))" > "$work/bulk.json"
-  tm "N=$N platform changes $( [ "$N" -lt 100 ] && echo "$N" || echo 100) existing keys in one write" PLAT -n krateo-system patch configmap blueprint-rollout --type merge --patch-file "$work/bulk.json"
+  tm "N=$N platform changes ONE last-test" PLAT -n krateo-system patch configmap blueprint-rollout --type merge -p '{"data":{"bp0000.last-test":"Passed;run-3;2026-12-03T12:00:00Z"}}'
+  tm "N=$N administrator adds a blueprint (stage platform)" ADM -n krateo-system patch configmap blueprint-rollout --type merge -p '{"data":{"newbp.stage":"platform"}}'
+  for M in ${SCALE_M:-5 10 20 40 80 160 320}; do
+    [ "$M" -le "$N" ] || continue
+    python3 -c "import json;print(json.dumps({'data':{'bp%04d.last-test'%i:'Passed;run-4-$M;2026-12-04T12:00:00Z' for i in range($M)}}))" > "$work/bulk.json"
+    tm "N=$N platform changes $M last-tests in ONE write" PLAT -n krateo-system patch configmap blueprint-rollout --type merge --patch-file "$work/bulk.json"
+  done
+  i=0
+  for T in 1 10 50; do
+    i=$((i+1))
+    tm "N=$N approver raises bp000$i to selected with $T tenants" ADM -n krateo-system patch configmap blueprint-rollout --type merge -p "{\"data\":{\"bp000$i.stage\":\"selected\",\"bp000$i.tenants\":\"$(tenants $T)\"}}"
+  done
 done
 echo "SCALE == record guard: the largest permitted record, then an approval of it"
 helm_remove; K -n krateo-system delete configmap blueprint-rollout --ignore-not-found >/dev/null
@@ -139,4 +155,23 @@ PY
 echo "SCALE record: chart.usage $(wc -c <<<"$usage" | tr -d ' ') bytes (200 entries), chart.groups 100 names"
 tm "record: an approval of the largest record" ADM -n "$ns" patch configmap blueprint-record-big --type merge --patch-file "$work/approve.json"
 tm "record: an ordinary extra key on it (administrator)" ADM -n "$ns" patch configmap blueprint-record-big --type merge -p '{"data":{"note":"x"}}'
+# SCALE_STRICT=<cap>: the run is a test. Every write must be admitted, except the one that changes cap+1 blueprints, which must be refused
+# by the cap's own message (never by the evaluator's cost limit).
+if [ -n "${SCALE_STRICT:-}" ]; then
+  python3 - "$work/results.tsv" "$SCALE_STRICT" <<'PY' || { echo "SCALE FAIL: see the lines above"; exit 1; }
+import sys
+cap = int(sys.argv[2]); bad = 0
+for line in open(sys.argv[1]):
+    label, verdict, out = (line.rstrip("\n").split("\t") + ["", ""])[:3]
+    over = ("changes %d last-tests" % (cap + 1)) in label
+    if over:
+        ok = verdict.startswith("refused") and ("at most %d may change in one write" % cap) in out
+    else:
+        ok = verdict == "ok"
+    if not ok:
+        bad += 1; print("SCALE FAIL: %s -> %s %s" % (label, verdict, out[:200]))
+sys.exit(1 if bad else 0)
+PY
+  echo "SCALE strict: every write behaved as expected (cap $SCALE_STRICT)"
+fi
 echo "SCALE done"
