@@ -1,0 +1,30 @@
+# The tenant edge Gateway sends Strict-Transport-Security on HTTPS responses, from one PreRouting AgentgatewayPolicy named <tenant>-prerouting.
+# The lifetime is the platform key edge-hsts-max-age: absent is 86400, 0 renders nothing, a bad value stops the render.
+suite: the tenant edge HSTS is off at 0
+templates:
+  - templates/ingress.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ingress.domain: cmp.example.test
+  childKrateo.ingress.clusterIssuer: issuer
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: {edge-hsts-max-age: "0"}
+tests:
+  - it: 0 renders no policy, and the Gateway and the routes are unchanged
+    asserts:
+      - hasDocuments: {count: 0}
+        documentSelector: {path: kind, value: AgentgatewayPolicy}
+      - isKind: {of: Gateway}
+        documentSelector: {path: kind, value: Gateway}

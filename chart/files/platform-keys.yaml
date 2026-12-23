@@ -47,6 +47,7 @@ keys:
   tenant-log-shipper: {type: boolean}
   telemetry-gateway: {type: boolean}
   telemetry-gateway-dns-ip: {type: ipv4}
+  edge-hsts-max-age: {type: integer}
 patterns:
   # One per plan, e.g. llm-budget-daily-usd-trial. Once any exists, a plan without one is refused.
   - prefix: llm-budget-daily-usd-
