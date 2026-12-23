@@ -47,6 +47,26 @@ the namespace's metadata on every sync: an annotation another policy adds is str
 on Kyverno 1.13). Its generate rules are also immutable once created, and deleting that policy
 deletes every tenant namespace it generated, so it must not be edited or recreated to carry them.
 
+## Access state
+
+tenant-onboarding and user-layouts generate nothing new for a person with no access. Two sources say so:
+
+1. **The trial ledger**, ConfigMap `krateo-system/trial-ledger`, key = the session Secret's name without `-clientconfig` (the key the
+   `tenant-trial-relogin` policy reads). The trial-reaper writes it (a merge patch per key, `create` only if the ConfigMap is missing); an
+   administrator can remove an entry by hand. A person whose `authn.krateo.io/groups` annotation lists one of `noAccess.ledger.adminGroups` is
+   exempt; that list must equal trial-reaper's `adminGroups` (`hack/check-access-state-admin-groups.py` checks the three presets).
+2. **The label `identity.krateo.io/access: none`** (exact value) on the person's tenant namespace, written by whoever deactivates the person.
+
+What happens: nothing new is generated (namespace, onboarding binding, layout binding, layout ConfigMap), also when the session Secret is
+updated after the namespace was deleted. Removed at once: the person's right to their own dashboard layout (the layout Role and RoleBinding,
+whose policy has synchronize on). Stays: the namespace, the onboarding binding (until the writer deletes it once; after that it stays deleted)
+and the saved layout ConfigMap. Any other label value, a missing ledger or an entry removed gives access back at the next sign-in or
+scan (the namespace-triggered policies in `krateo-capability-roles` react at once). Until the identity component sets this label itself, a platform administrator sets it when deactivating a person, before deleting the person's bindings. Signing in treats a ledger that cannot be read as "allowed", generating treats it as "nothing new"; both are on purpose. A ledger that exists but cannot be read changes nothing
+on that run.
+
+Concurrent writers: patching a key is a merge patch and safe in parallel; replacing the whole ConfigMap drops other entries and with them
+access restrictions, so write single keys only.
+
 ## Expiry: derived, reconciled
 
 `expiresAt = namespace creationTimestamp + duration-hours` (the trial length above). The apiserver sets

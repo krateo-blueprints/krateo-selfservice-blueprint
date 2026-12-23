@@ -135,3 +135,35 @@ resources in tenantRole.compositionResources (the read verbs on every compositio
 {{- define "tenant-onboarding.say" -}}
 {{- if include "tenant-onboarding.org" (first .) }}{{ index . 2 }}{{ else }}{{ index . 1 }}{{ end -}}
 {{- end -}}
+
+{{- /*
+The one place that says "this person gets nothing new". Variables for the policy, in order; needs `user` (the username) and
+`existing` (the person's namespace, null when it does not exist) defined before it, and the person's session Secret as `object`.
+Two sources, either one is enough:
+  - ledger: an entry for the person in <noAccess.ledger.namespace>/<noAccess.ledger.configMap> (the trial ledger). The key is the
+    same expression tenant-trial-relogin uses: the Secret's name without "-clientconfig", which for a canonical Secret (the only
+    kind this policy matches) is the username. Administrators (the groups of the annotation, with or without the slash) are exempt,
+    by the same expression as the trial clean-up. A missing ledger allows. A ledger that cannot be read, or that is garbled,
+    fails the evaluation: Kyverno then generates and changes NOTHING on that run (a person who has it keeps it; nobody new gets it)
+    and the next sign-in or scan retries.
+  - mark: label identity.krateo.io/access=none on the person's namespace.
+    Any other value, or no label, is access.
+A third source later (authn's Person object, state Blocked) is one more variable and one more `||` in `noAccess`, here only.
+*/ -}}
+{{- define "tenant-onboarding.noAccessVariables" -}}
+- name: ledger
+  expression: dyn(resource.Get("v1", "configmaps", {{ .Values.noAccess.ledger.namespace | toJson }}, {{ .Values.noAccess.ledger.configMap | toJson }}))
+- name: ledgered
+  expression: >-
+    dyn(variables.ledger).?data[?object.metadata.name.substring(0, size(object.metadata.name) - size("-clientconfig"))].orValue("") != ""
+- name: ledgerExempt
+  expression: >-
+    object.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n")
+    .exists(g, (g.startsWith("/") ? g.substring(1) : g) in {{ $ag := list }}{{ range .Values.noAccess.ledger.adminGroups }}{{ $ag = append $ag (trimPrefix "/" .) }}{{ end }}{{ $ag | toJson }})
+- name: marked
+  expression: >-
+    variables.existing != null &&
+    dyn(variables.existing).?metadata.labels[?"identity.krateo.io/access"].orValue("") == "none"
+- name: noAccess
+  expression: (variables.ledgered && !variables.ledgerExempt) || variables.marked
+{{- end -}}

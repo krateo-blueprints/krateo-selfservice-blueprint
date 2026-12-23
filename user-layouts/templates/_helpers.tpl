@@ -61,3 +61,35 @@ variables:
   - name: name
     expression: '"dashboard-" + variables.hex'
 {{- end -}}
+
+{{- /*
+The one place that says "this person gets nothing new" (same two sources as tenant-onboarding, kept in step with it).
+  - ledger: an entry for the person in <noAccess.ledger.namespace>/<noAccess.ledger.configMap> (the trial ledger); key = the
+    Secret's name without "-clientconfig" (the expression tenant-trial-relogin uses); administrators exempt, by the groups
+    annotation with or without the slash. A missing ledger allows. A ledger that cannot be read or is garbled fails the
+    evaluation: nothing is generated or changed on that run, the next sign-in or scan retries.
+  - mark: label identity.krateo.io/access=none on the person's namespace tenant-<username label> (a person without that
+    label or without the namespace is not marked). Any other value or no label is access.
+A third source later (authn's Person object) is one more variable and one more `||` in `noAccess`, here only.
+With no access the access policy (synchronize on) applies an empty list, which deletes the person's Role and RoleBinding;
+the layout ConfigMap policy (synchronize off) never deletes, so the person's saved layout stays.
+*/ -}}
+{{- define "user-layouts.noAccessVariables" -}}
+- name: ledger
+  expression: dyn(resource.Get("v1", "configmaps", {{ .Values.noAccess.ledger.namespace | toJson }}, {{ .Values.noAccess.ledger.configMap | toJson }}))
+- name: ledgered
+  expression: >-
+    dyn(variables.ledger).?data[?object.metadata.name.substring(0, size(object.metadata.name) - size("-clientconfig"))].orValue("") != ""
+- name: ledgerExempt
+  expression: >-
+    object.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n")
+    .exists(g, (g.startsWith("/") ? g.substring(1) : g) in {{ $ag := list }}{{ range .Values.noAccess.ledger.adminGroups }}{{ $ag = append $ag (trimPrefix "/" .) }}{{ end }}{{ $ag | toJson }})
+- name: personNamespace
+  expression: dyn(resource.Get("v1", "namespaces", "", "tenant-" + object.metadata.?labels[?"authn.krateo.io/username-label"].orValue(variables.user)))
+- name: marked
+  expression: >-
+    variables.personNamespace != null &&
+    dyn(variables.personNamespace).?metadata.labels[?"identity.krateo.io/access"].orValue("") == "none"
+- name: noAccess
+  expression: (variables.ledgered && !variables.ledgerExempt) || variables.marked
+{{- end -}}

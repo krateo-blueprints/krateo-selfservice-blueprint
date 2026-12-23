@@ -116,6 +116,17 @@ resourceQuota:
       cpu: 2250m
       memory: 3136Mi
 
+# Who gets nothing new. Two sources, either is enough (docs: the policy's header and tenant-onboarding.noAccessVariables):
+#   the trial ledger  an entry for the person in the ConfigMap below (written by the trial clean-up when a trial ends);
+#                     administrators are exempt, listed as the clean-up lists them. A missing ConfigMap allows.
+#   the mark          label identity.krateo.io/access=none on the person's namespace (fixed, not a value here).
+noAccess:
+  ledger:
+    namespace: krateo-system
+    configMap: trial-ledger
+    adminGroups:
+      - admins
+
 kyvernoRbac:
   # Kyverno 1.19.2 reports a GeneratingPolicy ready only if its REPORTS controller can read the
   # trigger kind (kyverno/kyverno#18351, open). Grants it get/list/watch on Secrets. Turn off
