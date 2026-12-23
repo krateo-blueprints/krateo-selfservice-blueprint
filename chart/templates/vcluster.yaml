@@ -559,6 +559,9 @@ GONE under vcluster's syncer.
 {{-   $serviceDeskOwned = printf "%s\n  - keycloak" $serviceDeskOwned -}}
 {{-   $serviceDeskValues = printf "%s\n%s" $serviceDeskValues (dict "keycloak" $kcNode | toYaml | indent 2) -}}
 {{- end -}}
+{{/* HyperDX's own usage statistics are off on every customer platform, whatever the program's default is: with the switch on it
+     sends usage figures to its maker and loads a script from outside in the browser of whoever opens it. A STRING, as the
+     installer's schema types hyperdx.config as a map of strings. Not a setting; written beside defaultAlerts in componentValues.krateo-observability, so the node merges. */}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -658,9 +661,6 @@ componentValues:
   krateo-observability:
     defaultAlerts:
       containerLogs: false
-    # HyperDX's own usage statistics are off on every customer platform, whatever the program's default is: with the switch on it
-    # sends usage figures to its maker and loads a script from outside in the browser of whoever opens it. A STRING, as the
-    # installer's schema types hyperdx.config as a map of strings. Not a setting. Beside defaultAlerts, so the node merges.
     clickstack:
       hyperdx:
         config:
