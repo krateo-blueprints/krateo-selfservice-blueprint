@@ -34,13 +34,13 @@ USERS = {
 }
 # The exact messages: a contract with the portal. Copied, not derived from the policy.
 MSG = {
-    "unknown": "blueprint-rollout: {name}: unknown stage {new}; use platform, selected or all.",
+    "unknown": "blueprint-rollout: {name}: unknown stage; use platform, selected or all.",
     "lower": "blueprint-rollout: {name}: lowering the stage from {old} to {new} is not allowed. Withdrawing a blueprint is not supported yet.",
     "remove": "blueprint-rollout: {name}: removing the stage is not allowed. Withdrawing a blueprint is not supported yet.",
     "raise": "blueprint-rollout: {name}: the stage can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).",
     "empty": "blueprint-rollout: {name}: stage selected needs at least one tenant.",
-    "missing": "blueprint-rollout: {name}: these tenants do not exist: {names}.",
-    "dropped": "blueprint-rollout: {name}: removing tenants from a rollout is not allowed: {names}. Withdrawing a blueprint is not supported yet.",
+    "missing": "blueprint-rollout: {name}: {count} of the listed tenants do not exist.",
+    "dropped": "blueprint-rollout: {name}: removing tenants from a rollout is not allowed ({count} removed). Withdrawing a blueprint is not supported yet.",
     "platform-only-values": "blueprint-rollout: {name}: tested-values-typed and tested-values-chart are written by the platform only.",
     "platform-only": "blueprint-rollout: {name}: last-test, tested-digest and tested-contract are written by the platform only.",
     "approvers": "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.",
@@ -174,6 +174,8 @@ for c in spec["cases"]:
         expected = (RMSG if is_rec else MSG)[c["msg"]["kind"]].format(**c["msg"]["args"])
         if message != expected:
             problems.append("message\n   want: %r\n   got:  %r" % (expected, message))
+        if message and "planted-" in message:  # a refusal names the field and the reason, never the value that was entered
+            problems.append("a planted value is in the message: %r" % message)
     elif want == "pass" and message != "success":
         problems.append("an admitted request did not report success: %r" % message)
     print("%s %-48s %s%s" % ("FAIL" if problems else "ok  ", c["name"], want.upper().replace("PASS", "allow").replace("FAIL", "deny "),

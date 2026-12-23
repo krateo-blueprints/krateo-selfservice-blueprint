@@ -114,7 +114,7 @@ tests:
           pattern: '"blueprint-rollout: " \+ r\.name \+ ": lowering the stage from " \+ r\.oS \+ " to " \+ r\.nS \+ " is not allowed\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": unknown stage " \+ r\.nS \+ "; use platform, selected or all\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": unknown stage; use platform, selected or all\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: '"blueprint-rollout: " \+ r\.name \+ ": removing the stage is not allowed\. Withdrawing a blueprint is not supported yet\."'
@@ -126,10 +126,10 @@ tests:
           pattern: '"blueprint-rollout: " \+ r\.name \+ ": stage selected needs at least one tenant\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": these tenants do not exist: " \+ r\.missing\.join\(", "\) \+ "\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": " \+ string\(r\.missing\.size\(\)\) \+ " of the listed tenants do not exist\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": removing tenants from a rollout is not allowed: " \+ r\.removed\.join\(", "\) \+ "\. Withdrawing a blueprint is not supported yet\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": removing tenants from a rollout is not allowed \(" \+ string\(r\.removed\.size\(\)\) \+ " removed\)\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: '"blueprint-rollout: " \+ r\.name \+ ": last-test, tested-digest and tested-contract are written by the platform only\."'

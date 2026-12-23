@@ -700,10 +700,10 @@ Used by parent-sso.yaml (parent side) and vcluster.yaml (the child's OIDCConfig)
 {{-   end -}}
 {{-   $issuer := trimSuffix "/" (index $get "issuer") -}}
 {{-   if not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%-]+)*$" $issuer) -}}
-{{-     fail (printf "krateo-system/selfservice-platform parent-sso-issuer must be an https URL, got %q" $issuer) -}}
+{{-     fail "krateo-system/selfservice-platform parent-sso-issuer must be an https URL" -}}
 {{-   end -}}
 {{-   if not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%-]+)*/?$" (index $get "hook-url")) -}}
-{{-     fail (printf "krateo-system/selfservice-platform parent-sso-hook-url must be an http(s) URL, got %q" (index $get "hook-url")) -}}
+{{-     fail "krateo-system/selfservice-platform parent-sso-hook-url must be an http(s) URL" -}}
 {{-   end -}}
 {{-   range $k := list "realm" "hook-realm" "hook-client-id" "hook-secret-key" -}}
 {{-     if not (regexMatch "^[A-Za-z0-9._-]+$" (index $get $k)) -}}

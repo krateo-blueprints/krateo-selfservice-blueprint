@@ -477,7 +477,10 @@ GONE under vcluster's syncer.
 {{/*  An unset llm-gateway-url is already refused above for any child with agents on ("childKrateo.agents.llmGatewayUrl is required"), and the voice UI needs agents. */}}
 {{-   $gw := urlParse $agents.llmGatewayUrl -}}
 {{-   if or (ne (toString $gw.scheme) "https") (not $gw.host) -}}
-{{-     fail (printf "llm-gateway-url must be an https:// URL with a host to derive the voice relay from, got %q" $agents.llmGatewayUrl) -}}
+{{-     fail "llm-gateway-url must be an https:// URL with a host to derive the voice relay from" -}}
+{{-   end -}}
+{{-   if $gw.userinfo -}}
+{{-     fail "llm-gateway-url must not contain a user or password, the gateway key is the tenant's client key" -}}
 {{-   end -}}
 {{-   if not $ck.ingress.domain -}}
 {{-     fail "childKrateo.voiceUi.enabled needs the tenant edge: the voice UI is served under the portal host (<instanceName>.<ingress.domain>), and childKrateo.ingress.domain (platform key ingress-domain) is unset." -}}

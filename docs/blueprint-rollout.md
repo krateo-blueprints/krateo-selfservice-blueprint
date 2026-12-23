@@ -93,17 +93,18 @@ alone, so an upgrade keeps the stages that approvers and the platform wrote.
 ## What a requester sees
 
 A refusal carries exactly one message. They are a contract with the portal, which shows them
-unchanged. `<name>`, `<old>`, `<new>` and `<names>` are substituted; `<names>` is the offending
-tenants in the order the list gives them, joined with `, `.
+unchanged. `<name>`, `<old>`, `<new>` and `<count>` are substituted; `<count>` is how many tenants are
+offending. A message names the field and the reason, not the value that was entered: no stage
+value that was refused and no tenant name appears in it.
 
 ```text
-blueprint-rollout: <name>: unknown stage <new>; use platform, selected or all.
+blueprint-rollout: <name>: unknown stage; use platform, selected or all.
 blueprint-rollout: <name>: lowering the stage from <old> to <new> is not allowed. Withdrawing a blueprint is not supported yet.
 blueprint-rollout: <name>: removing the stage is not allowed. Withdrawing a blueprint is not supported yet.
 blueprint-rollout: <name>: the stage can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).
 blueprint-rollout: <name>: stage selected needs at least one tenant.
-blueprint-rollout: <name>: these tenants do not exist: <names>.
-blueprint-rollout: <name>: removing tenants from a rollout is not allowed: <names>. Withdrawing a blueprint is not supported yet.
+blueprint-rollout: <name>: <count> of the listed tenants do not exist.
+blueprint-rollout: <name>: removing tenants from a rollout is not allowed (<count> removed). Withdrawing a blueprint is not supported yet.
 blueprint-rollout: <name>: last-test, tested-digest and tested-contract are written by the platform only.
 blueprint-rollout: <name>: tested-values-typed and tested-values-chart are written by the platform only.
 blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.
