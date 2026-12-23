@@ -180,6 +180,14 @@ built-in object of that name. A scope removed from values while a grant still us
 controller: remove scopes only when no grant of that scope is active (the ownerReference still removes the binding if the grant is
 deleted, and the orphan sweep covers only scopes still declared).
 
+**Memory, and a restart.** The controller holds no cache of cluster objects: each read is its own `kubectl` process, and the only things the script
+keeps between passes are three small maps (`SEEN`, `SEEND`, `SEENT`) that remember, per grant, the last line it logged so that it logs only a change.
+What the container's memory shows is therefore the `kubectl` process of the moment (a Go binary, about 100 MiB at its peak), not a store that grows with
+customers; the two cluster-wide reads are `get rolebindings -A -l <grant label>` (filtered by the server to the bindings the controller made) and the
+list of grants. A restart loses only those maps (a log line may repeat). Whether a grant is active, and when it ends, is in the Grant's status
+(`expiresAt`), written with the resourceVersion that was read, and every pass decides from a live read, so a new process carries on; a grant that
+has run out while the controller was down is torn down on its first pass.
+
 ## The credential namespace
 
 `krateo-pam-credentials` holds `pam-<grant>` Secrets. Access, and only this:

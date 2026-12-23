@@ -649,7 +649,21 @@ renders the Vcluster as before:
                               fi
                               # An API error (anything else) leaves the ConfigMap as it is: no news is not a change.
                               if [ -n "$out" ]; then
-                                out=$(printf '%s' "$out" | jq -c '.message |= ((. // "") | gsub("[\\x00-\\x1f\\x7f]+"; " ") | gsub("://[^/\\s@]+@"; "://***@") | .[:1500])')
+                                # The cause is shown to the customer: it keeps the field and the reason, never the rejected value (hack/cause-redact.jq, one text in three charts).
+                                out=$(printf '%s' "$out" | jq -c '
+                                # redact: begin
+                                def redact:
+                                  ((. // "") | tostring | gsub("[\\x00-\\x1f\\x7f]+"; " ") | gsub("://[^/\\s@]+@"; "://***@")) as $t
+                                  | ([$t | match("(invalid|unsupported|duplicate) value:|cannot unmarshal|\\bpatch:|unable to decode|conflict[^{]*\\{"; "i")] | .[0]) as $m
+                                  | (if $m == null then $t
+                                     else (($t[:$m.offset] | sub("[\\s:,;-]+$"; "")) + " (rejected value not shown)") end)
+                                  | sub("^ "; "")
+                                  | sub("\\{.*$"; " (rejected value not shown)") | gsub("[A-Za-z0-9+/=]{41,}"; "(rejected value not shown)");
+                                # redact: end
+                                (.message, .reason, .source) |= redact
+                                | .message |= .[:1500] | .reason |= .[:200] | .source |= .[:200]
+                                # cause-program: end
+                                ')
                                 key=$(printf '%s' "$out" | cksum)
                                 now=$(date +%s)
                                 if [ "$key" != "$last" ] || [ $((now - lastw)) -ge 120 ]; then
@@ -1183,3 +1197,26 @@ renders the edge as before:
                   - name: X-Forwarded-Proto
                     value: https
               type: RequestHeaderModifier
+  21: |
+    apiVersion: agentgateway.dev/v1alpha1
+    kind: AgentgatewayPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-0.0.0
+      name: dev-prerouting
+      namespace: tenant-acme
+    spec:
+      targetRefs:
+        - group: gateway.networking.k8s.io
+          kind: Gateway
+          name: dev-edge
+      traffic:
+        phase: PreRouting
+        transformation:
+          response:
+            set:
+              - name: strict-transport-security
+                value: 'request.scheme == ''https'' ? ''max-age=86400'' : null'

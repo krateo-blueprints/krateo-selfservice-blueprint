@@ -261,4 +261,30 @@ spec:
         - name: {{ $tenant }}-voice
           port: 8080
 {{- end }}
+{{- /* The edge's one early-phase (PreRouting) transformation: agentgateway applies ONE per Gateway, so anything else that must run in that phase
+       on this Gateway goes into this object (same name, same namespace). It sets Strict-Transport-Security on HTTPS responses only (a `set` whose
+       expression gives no value drops the header), replacing a value a backend sent, so the header arrives once. No includeSubDomains, no
+       preload. The lifetime is the platform key edge-hsts-max-age; 0 renders nothing. */}}
+{{- $hsts := include "selfservice-krateo.edgeHstsMaxAge" $ | int -}}
+{{- if gt $hsts 0 }}
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: {{ $tenant }}-prerouting
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ include "selfservice-krateo.edgeGateway" $ }}
+  traffic:
+    phase: PreRouting
+    transformation:
+      response:
+        set:
+          - name: strict-transport-security
+            value: {{ printf "request.scheme == 'https' ? 'max-age=%d' : null" $hsts | quote }}
+{{- end }}
 {{- end }}
