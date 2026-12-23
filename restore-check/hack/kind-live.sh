@@ -349,7 +349,7 @@ step "3i. integrity: data_checksums is read from the copy, and a flipped byte in
 SRC_DCS=$(psqlx src src-1 postgres "show data_checksums")
 check "the result line's data_checksums is what the source has ($SRC_DCS)" "$(jq1 "$S/rc1.log" .data_checksums)" "\"$SRC_DCS\""
 has "stderr states the integrity result" "$L1" "integrity ok"
-PY_IMAGE=mirror.gcr.io/library/python:3.13-slim
+PY_IMAGE=mirror.gcr.io/library/python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 k apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
