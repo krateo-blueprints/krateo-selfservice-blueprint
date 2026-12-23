@@ -66,7 +66,7 @@ job_done() { # <job> : Complete or Failed
 run_job() { # <job> <cronjob> <timeout in 5 s units>: starts it, waits, leaves its log in $S/<job>.log
   k -n restore-check-system create job "$1" --from="cronjob/$2" >/dev/null || { fail "the job $1 could not be created"; exit 1; }
   waitFor "$3" job_done "$1" || { echo "job $1 did not finish"; k -n restore-check-system get pods -o wide; }
-  k -n restore-check-system logs "job/$1" --tail=-1 > "$S/$1.log" 2>&1 || true
+  k -n restore-check-system logs "job/$1" -c restore-check --tail=-1 > "$S/$1.log" 2>/dev/null || true
 }
 job_state() { k -n restore-check-system get job "$1" -o jsonpath='{.status.succeeded}/{.status.failed}'; }
 scratch_left() { # what is left of any copy in the scratch namespace
@@ -453,13 +453,13 @@ psqlx src src2-1 app "$SQL" >/dev/null && pass "schema and rows written to the s
 k apply -f - >/dev/null <<EOF
 apiVersion: postgresql.cnpg.io/v1
 kind: Backup
-metadata: {name: base2, namespace: src}
+metadata: {name: base-src2, namespace: src}
 spec:
   method: plugin
   cluster: {name: src2}
   pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
 EOF
-bk3_done() { [ "$(k -n src get backup base2 -o jsonpath='{.status.phase}' 2>/dev/null)" = completed ]; }
+bk3_done() { [ "$(k -n src get backup base-src2 -o jsonpath='{.status.phase}' 2>/dev/null)" = completed ]; }
 waitFor 150 bk3_done || { fail "base backup of the second source did not complete"; exit 1; }
 WAL2=$(psqlx src src2-1 app "select pg_walfile_name(pg_switch_wal())")
 archived2() { local last; last=$(psqlx src src2-1 postgres "select last_archived_wal from pg_stat_archiver" 2>/dev/null); [[ "$last" > "$WAL2" || "$last" == "$WAL2" ]]; }
