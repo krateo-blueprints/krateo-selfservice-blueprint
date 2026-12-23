@@ -398,6 +398,8 @@ jobs:
           bash hack/unittest-chart.sh
           # The vcluster config (what vClusterConfigHash covers) must not depend on runtime state; has its own planted controls.
           bash hack/vcluster-config-determinism.sh
+          # The age of a stored time is the same in every time zone of the renderer (hack/check-child-access-timezone.sh).
+          bash hack/check-child-access-timezone.sh
           helm unittest child-platform-profile
           helm unittest child-platform-profile-crd
           helm unittest test/charts/host-name-test
