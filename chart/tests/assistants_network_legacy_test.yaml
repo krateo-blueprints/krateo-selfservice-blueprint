@@ -1,6 +1,6 @@
 # The assistants' tool servers and their database, with legacy isolation (podCIDRs empty): ingress only, egress open, so no egress copy.
 # docs/child-assistants-network.md. Documents of networkpolicy-assistants.yaml, in the order they are applied:
-# 0 the rest of kagent (controller, UI), 1 kagent-tools, 2 clickhouse-mcp-server, 3 kagent database.
+# 0 the rest of kagent (controller, UI), 1-8 the tool servers, 9 the kagent database.
 suite: assistants network rules, legacy isolation
 templates:
   - templates/networkpolicy-assistants.yaml
@@ -41,7 +41,7 @@ tests:
   - it: no egress copy in legacy mode (egress is open there)
     template: templates/networkpolicy-assistants.yaml
     asserts:
-      - hasDocuments: {count: 4}
+      - hasDocuments: {count: 10}
   - it: the controller and the UI of kagent keep exactly the every-pod ingress rules
     template: templates/networkpolicy-assistants.yaml
     documentIndex: 0
@@ -83,9 +83,81 @@ tests:
       - equal: {path: "spec.ingress[0].ports", value: [{protocol: TCP, port: 8000}]}
       - equal: {path: "spec.ingress[0].from[0].podSelector.matchLabels", value: {gateway.networking.k8s.io/gateway-name: krateo-agent-gateway, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
       - equal: {path: "spec.ingress[0].from[1].podSelector.matchLabels", value: {app.kubernetes.io/name: kagentapp, app.kubernetes.io/component: controller, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
-  - it: kagent-database admits only its callers, on its one port
+  - it: repo-mcp-server admits only its callers, on port 8080
     template: templates/networkpolicy-assistants.yaml
     documentIndex: 3
+    asserts:
+      - equal: {path: metadata.name, value: acme-repo-mcp-server-ingress}
+      - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: repo-mcp-server}}
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+      - lengthEqual: {path: spec.ingress, count: 1}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 2}
+      - equal: {path: "spec.ingress[0].ports", value: [{protocol: TCP, port: 8080}]}
+      - equal: {path: "spec.ingress[0].from[0].podSelector.matchLabels", value: {gateway.networking.k8s.io/gateway-name: krateo-agent-gateway, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
+      - equal: {path: "spec.ingress[0].from[1].podSelector.matchLabels", value: {app.kubernetes.io/name: kagentapp, app.kubernetes.io/component: controller, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
+  - it: config-refs-mcp-server admits only its callers, on port 8080
+    template: templates/networkpolicy-assistants.yaml
+    documentIndex: 4
+    asserts:
+      - equal: {path: metadata.name, value: acme-config-refs-mcp-server-ingress}
+      - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: config-refs-mcp-server}}
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+      - lengthEqual: {path: spec.ingress, count: 1}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 2}
+      - equal: {path: "spec.ingress[0].ports", value: [{protocol: TCP, port: 8080}]}
+      - equal: {path: "spec.ingress[0].from[0].podSelector.matchLabels", value: {gateway.networking.k8s.io/gateway-name: krateo-agent-gateway, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
+      - equal: {path: "spec.ingress[0].from[1].podSelector.matchLabels", value: {app.kubernetes.io/name: kagentapp, app.kubernetes.io/component: controller, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
+  - it: agentiko-portal admits only its callers, on port 8080
+    template: templates/networkpolicy-assistants.yaml
+    documentIndex: 5
+    asserts:
+      - equal: {path: metadata.name, value: acme-agentiko-portal-ingress}
+      - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: agentiko-portal}}
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+      - lengthEqual: {path: spec.ingress, count: 1}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 2}
+      - equal: {path: "spec.ingress[0].ports", value: [{protocol: TCP, port: 8080}]}
+      - equal: {path: "spec.ingress[0].from[0].podSelector.matchLabels", value: {gateway.networking.k8s.io/gateway-name: krateo-agent-gateway, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
+      - equal: {path: "spec.ingress[0].from[1].podSelector.matchLabels", value: {app.kubernetes.io/name: kagentapp, app.kubernetes.io/component: controller, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
+  - it: core-provider-chart-gate-mcp-server admits only its callers, on port 8080
+    template: templates/networkpolicy-assistants.yaml
+    documentIndex: 6
+    asserts:
+      - equal: {path: metadata.name, value: acme-core-provider-chart-gate-mcp-server-ingress}
+      - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: core-provider-chart-gate-mcp-server}}
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+      - lengthEqual: {path: spec.ingress, count: 1}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 2}
+      - equal: {path: "spec.ingress[0].ports", value: [{protocol: TCP, port: 8080}]}
+      - equal: {path: "spec.ingress[0].from[0].podSelector.matchLabels", value: {gateway.networking.k8s.io/gateway-name: krateo-agent-gateway, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
+      - equal: {path: "spec.ingress[0].from[1].podSelector.matchLabels", value: {app.kubernetes.io/name: kagentapp, app.kubernetes.io/component: controller, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
+  - it: structure-graph-mcp-server admits only its callers, on port 8080
+    template: templates/networkpolicy-assistants.yaml
+    documentIndex: 7
+    asserts:
+      - equal: {path: metadata.name, value: acme-structure-graph-mcp-server-ingress}
+      - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: structure-graph-mcp-server}}
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+      - lengthEqual: {path: spec.ingress, count: 1}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 2}
+      - equal: {path: "spec.ingress[0].ports", value: [{protocol: TCP, port: 8080}]}
+      - equal: {path: "spec.ingress[0].from[0].podSelector.matchLabels", value: {gateway.networking.k8s.io/gateway-name: krateo-agent-gateway, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
+      - equal: {path: "spec.ingress[0].from[1].podSelector.matchLabels", value: {app.kubernetes.io/name: kagentapp, app.kubernetes.io/component: controller, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
+  - it: web-search-mcp-server admits only its callers, on port 8080
+    template: templates/networkpolicy-assistants.yaml
+    documentIndex: 8
+    asserts:
+      - equal: {path: metadata.name, value: acme-web-search-mcp-server-ingress}
+      - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: web-search-mcp-server}}
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+      - lengthEqual: {path: spec.ingress, count: 1}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 2}
+      - equal: {path: "spec.ingress[0].ports", value: [{protocol: TCP, port: 8080}]}
+      - equal: {path: "spec.ingress[0].from[0].podSelector.matchLabels", value: {gateway.networking.k8s.io/gateway-name: krateo-agent-gateway, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
+      - equal: {path: "spec.ingress[0].from[1].podSelector.matchLabels", value: {app.kubernetes.io/name: kagentapp, app.kubernetes.io/component: controller, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
+  - it: kagent-database admits only its callers, on its one port
+    template: templates/networkpolicy-assistants.yaml
+    documentIndex: 9
     asserts:
       - equal: {path: metadata.name, value: acme-kagent-database-ingress}
       - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: kagentapp, app.kubernetes.io/component: database}}
@@ -105,7 +177,7 @@ tests:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: NotIn
-                values: [kagent-tools, clickhouse-mcp-server, kagentapp]
+                values: [kagent-tools, clickhouse-mcp-server, repo-mcp-server, config-refs-mcp-server, agentiko-portal, core-provider-chart-gate-mcp-server, structure-graph-mcp-server, web-search-mcp-server, kagentapp]
       - equal: {path: spec.policyTypes, value: [Ingress]}
       - notExists: {path: spec.egress}
       - equal:

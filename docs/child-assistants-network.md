@@ -19,14 +19,19 @@ kagent controller, and for the database the controller alone.
 Only when the assistants are on (`childKrateo.agents.enabled`). One policy per target, in the child's host namespace
 (`networkpolicy-assistants.yaml`):
 
-| Target | Pod labels | Port | May connect |
+| Target | Pod labels (`app.kubernetes.io/name`) | Port | May connect |
 |---|---|---|---|
-| Kubernetes tool server | `app.kubernetes.io/name=kagent-tools` | 8084 | the agent gateway's proxy pods, the kagent controller |
-| ClickHouse tool server | `app.kubernetes.io/name=clickhouse-mcp-server` | 8000 | the agent gateway's proxy pods, the kagent controller |
-| the assistants' database | `app.kubernetes.io/name=kagentapp`, `app.kubernetes.io/component=database` | 5432 | the kagent controller |
+| Kubernetes tool server | `kagent-tools` | 8084 | the agent gateway's proxy pods, the kagent controller |
+| ClickHouse tool server | `clickhouse-mcp-server` | 8000 | the same |
+| repository tool server | `repo-mcp-server` | 8080 | the same |
+| configuration references tool server | `config-refs-mcp-server` | 8080 | the same |
+| portal tool server | `agentiko-portal` | 8080 | the same |
+| chart-gate tool server of the core-provider agent | `core-provider-chart-gate-mcp-server` | 8080 | the same |
+| structure-graph tool server | `structure-graph-mcp-server` | 8080 | the same |
+| web-search tool server | `web-search-mcp-server` | 8080 | the same |
+| the assistants' database | `kagentapp` with `app.kubernetes.io/component=database` | 5432 | the kagent controller |
 
-The labels are those of the charts the child installer pins (kagent 0.1.32 over upstream kagent 0.10.7; clickhouse-mcp-server
-0.1.18). The controller discovers the tools by dialling each server directly, and the agents reach them through the gateway,
+The labels and ports are those of the charts the child installer pins; `chart/ci/assistants-tool-servers.yaml` records them. The controller discovers the tools by dialling each server directly, and the agents reach them through the gateway,
 which is why both are sources. Sources are selected by their labels together with `vcluster.loft.sh/managed-by` and
 `vcluster.loft.sh/namespace`, which the syncer writes on every pod it creates, so a tenant cannot set them.
 
@@ -71,11 +76,21 @@ does a target admit more than before, and at no moment is a pod selected by no i
 - Needs a cluster that enforces NetworkPolicy (the same as the tenant isolation policy).
 - The database rule follows its labels. When the database moves to its own cluster operator, its pods carry other labels and the rule
   is written again for them; that is a follow-up and not done here.
-- The ClickHouse tool server is only present where the specialist assistants are on; the rule selects nothing otherwise.
+- Some tool servers are only present with their own feature (ClickHouse with the specialist assistants, structure-graph, web-search); the rule selects nothing where they are absent.
+- A tool server that a component adds later is open until it is in the list. `hack/check-assistants-tool-servers.sh` (CI) fails when the installer's pins bring one the inventory does not know, and when a server of the inventory has no rule.
 
 ## Tests
 
-`tests/assistants_network_full_test.yaml`, `..._legacy_test.yaml` and `..._off_test.yaml` render every document. A live check
-(`hack/check-assistants-network.sh`) runs on a kind cluster with Cilium: the controller-labelled and gateway-labelled pods
+`tests/assistants_network_full_test.yaml`, `..._legacy_test.yaml` and `..._off_test.yaml` render every document.
+
+`hack/check-assistants-tool-servers.sh` (CI, no credential) holds three things together. The inventory `chart/ci/assistants-tool-servers.yaml`
+lists every tool server and the database with their pod labels and port; the component charts are private, so a script run locally
+with authenticated git writes it from the charts the child installer pins (`hack/gen-assistants-tool-servers.py`). The check fails when the
+installer's pins (the installer chart is public) carry an MCP backend or a version the inventory does not, when a server of the inventory
+is not covered by exactly its rule or not left out of the every-pod policy, and when a rule or an exclusion names something that is not in
+the inventory. Planted controls (a rule removed, an exclusion removed or added, a port changed, a caller added, a server or a pin that
+moved) must each make it fail.
+
+A live check (`hack/check-assistants-network.sh`) runs on a kind cluster with Cilium: the controller-labelled and gateway-labelled pods
 connect, a foreign pod of the same customer and a pod of another customer are refused, a control without the rules connects, a
 target keeps its egress, and the upgrade is applied document by document while a probe watches.

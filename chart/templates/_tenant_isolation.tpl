@@ -105,7 +105,8 @@ inExcept, outExcept.
 
 {{/*
 The assistants' tool servers and their database: the pods that only the agent gateway and the kagent controller may
-reach (chart sources of the pinned versions: kagent 0.1.32 with kagent 0.10.7, clickhouse-mcp-server 0.1.18). ONE list
+reach. Their labels and ports are those of the charts the child installer pins, recorded in chart/ci/assistants-tool-servers.yaml
+(hack/gen-assistants-tool-servers.py); hack/check-assistants-tool-servers.sh fails when one is not in this list. ONE list
 drives the carve-out of the every-pod policy AND the policy of each target, so a target cannot be left out of the first
 without having the second. tests/assistants_network_test.yaml pins the list.
   policy     the policy's name (<cluster>-<policy>-ingress)
@@ -130,6 +131,36 @@ targets:
     podLabels:
       app.kubernetes.io/name: clickhouse-mcp-server
     port: 8000
+    from: [gateway, controller]
+  - policy: repo-mcp-server
+    podLabels:
+      app.kubernetes.io/name: repo-mcp-server
+    port: 8080
+    from: [gateway, controller]
+  - policy: config-refs-mcp-server
+    podLabels:
+      app.kubernetes.io/name: config-refs-mcp-server
+    port: 8080
+    from: [gateway, controller]
+  - policy: agentiko-portal
+    podLabels:
+      app.kubernetes.io/name: agentiko-portal
+    port: 8080
+    from: [gateway, controller]
+  - policy: core-provider-chart-gate-mcp-server
+    podLabels:
+      app.kubernetes.io/name: core-provider-chart-gate-mcp-server
+    port: 8080
+    from: [gateway, controller]
+  - policy: structure-graph-mcp-server
+    podLabels:
+      app.kubernetes.io/name: structure-graph-mcp-server
+    port: 8080
+    from: [gateway, controller]
+  - policy: web-search-mcp-server
+    podLabels:
+      app.kubernetes.io/name: web-search-mcp-server
+    port: 8080
     from: [gateway, controller]
   - policy: kagent-database
     podLabels:

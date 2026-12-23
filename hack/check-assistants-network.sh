@@ -98,6 +98,15 @@ manifest() {
   pod ch 8000 role=ch $N=clickhouse-mcp-server $SYNC
   pod db 5432 role=db $N=kagentapp $C=database $SYNC
   pod controller 8083 role=controller $N=kagentapp $C=controller $SYNC
+  # the other tool servers the core assistants bring: pod name, label value of app.kubernetes.io/name, Service name
+  local x
+  for x in "repo-mcp:repo-mcp-server:repo-mcp-server" "cfgrefs:config-refs-mcp-server:config-refs" "portal:agentiko-portal:agentiko-portal" \
+           "chartgate:core-provider-chart-gate-mcp-server:core-provider-chart-gate-mcp-server" "graph:structure-graph-mcp-server:structure-graph-mcp-server" \
+           "websearch:web-search-mcp-server:web-search-mcp-server"; do
+    IFS=: read -r pn lab sv <<<"$x"
+    pod "$pn" 8080 role="$pn" $N="$lab" $SYNC
+    svc "$sv" 8080 role="$pn"
+  done
   pod ui 8080 role=ui $N=kagentapp $C=ui $SYNC
   pod gateway 8080 role=gateway gateway.networking.k8s.io/gateway-name=krateo-agent-gateway $SYNC
   pod foreign 8081 app=workload vcluster.loft.sh/managed-by=acme vcluster.loft.sh/namespace=default
@@ -157,6 +166,7 @@ control() { # the assistants off: nothing but the every-pod policy
   want "$t control: foreign pod -> kagent-tools:8084 (no rule, same customer)" $A foreign kagent-tools.$A 8084 ok
   want "$t control: foreign pod -> clickhouse-mcp-server:8000 (no rule)" $A foreign clickhouse-mcp-server.$A 8000 ok
   want "$t control: foreign pod -> kagent-postgresql:5432 (no rule)" $A foreign kagent-postgresql.$A 5432 ok
+  want "$t control: foreign pod -> config-refs:8080 (no rule)" $A foreign config-refs.$A 8080 ok
   want "$t control: foreign pod -> controller:8083" $A foreign kagent-controller.$A 8083 ok
   want "$t control: another customer -> kagent-tools:8084 (the tenant isolation holds)" $G other kagent-tools.$A 8084 refused
 }
@@ -179,6 +189,13 @@ rules() {
   want "$t tenant pod with the controller's labels, wrong namespace label -> kagent-postgresql:5432" $A spoofctl kagent-postgresql.$A 5432 refused
   want "$t gateway -> kagent-tools-metrics:8085 (closed)" $A gateway kagent-tools-metrics.$A 8085 refused
   want "$t controller -> kagent-tools-metrics:8085 (closed)" $A controller kagent-tools-metrics.$A 8085 refused
+  local x sv
+  for sv in repo-mcp-server config-refs agentiko-portal core-provider-chart-gate-mcp-server structure-graph-mcp-server web-search-mcp-server; do
+    want "$t gateway -> $sv:8080" $A gateway $sv.$A 8080 ok
+    want "$t controller -> $sv:8080" $A controller $sv.$A 8080 ok
+    want "$t foreign pod, same customer -> $sv:8080" $A foreign $sv.$A 8080 refused
+    want "$t pod of another customer -> $sv:8080" $G other $sv.$A 8080 refused
+  done
   # what the carve-out must leave alone: the controller and the UI keep today's rules
   want "$t foreign pod -> controller:8083 (as before)" $A foreign kagent-controller.$A 8083 ok
   want "$t foreign pod -> UI:8080 (as before)" $A foreign kagent-ui.$A 8080 ok
