@@ -30,7 +30,7 @@ tests:
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.variables
-          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["admins"])'}
+          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["admins"]) && !(variables.groups.exists(g, g == "krateo:principal:delegated"))'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.variables
@@ -173,7 +173,7 @@ tests:
     asserts:
       - contains:
           path: spec.variables
-          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["ops"])'}
+          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["ops"]) && !(variables.groups.exists(g, g == "krateo:principal:delegated"))'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.variables
@@ -215,7 +215,7 @@ tests:
     asserts:
       - contains:
           path: spec.variables
-          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["admins","/admins"])'}
+          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["admins","/admins"]) && !(variables.groups.exists(g, g == "krateo:principal:delegated"))'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations

@@ -27,7 +27,9 @@ organization token.
   `kinds: [CustomProperty]`, `secretName: github-property-definitions-token`, `secretKey: token`, and `configurationName` equal to this
   chart's. That release only renders when the parent's `github-provider-kog` also serves `CustomProperty` in its `kinds`; both are the
   installer's to configure on the parent, not this chart's.
-- **`publishToChildren`** (default off) also keeps ConfigMap `cmp-tag-properties`, which turns on the child side
-  (see child-tag-properties.md once it lands). Turn it on only after the child installer carries github-provider-kog 0.24.0 or later.
+- **`publishToChildren`** (default off) also keeps ConfigMap `cmp-tag-properties`, the key list each child at or above the installer floor
+  receives as a host ConfigMap (see [child-tag-properties.md](./child-tag-properties.md)). The child's kind and its mapping do not depend on it: they
+  are rendered for every child installer at or above the floor, so turning `publishToChildren` on or off never changes a tenant's vcluster
+  configuration and restarts nothing. The installer floor already requires github-provider-kog 0.24.0 or later.
 
 Prerequisite: the parent runs github-provider-kog (0.24.0 or later on oasgen 1.14.0 or later) serving `CustomProperty`, and the config release above.

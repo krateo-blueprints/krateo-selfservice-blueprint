@@ -26,6 +26,7 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 cp -R chart "$tmp/chart"; cp -R child-platform-profile "$tmp/profile"
 find "$tmp" -name Chart.yaml -exec sed -i.bak 's/CHART_VERSION/0.0.0-ci/g' {} + ; find "$tmp" -name '*.bak' -delete
 helm template child-platform-profile "$tmp/profile" -s templates/profile.yaml > "$tmp/profile-cr.yaml"
+cp "$tmp"/chart/tests/fixtures/*.yaml "$tmp/chart/templates/"   # test-only templates (chart/tests is not part of the package)
 python3 -I "$root/hack/unittest-chart-profile.py" "$tmp/profile-cr.yaml" "$tmp/chart/tests"
 python3 -I "$root/hack/check-snapshots.py" pre "$root/chart/tests"
 python3 -I "$root/hack/check-managed-by-selectors.py" --self-test && python3 -I "$root/hack/check-managed-by-selectors.py" "$root/chart/templates"
