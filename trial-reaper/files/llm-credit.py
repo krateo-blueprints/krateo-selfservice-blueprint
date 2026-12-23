@@ -347,6 +347,20 @@ def evaluate(row, prior, now, allowance, spend, overrides=None):
         "spentUsd": round(usd, 6), "allowanceUsd": amount, "allowanceSource": source,
         "owner": row["owner"], "checkedAt": iso(now),
     }
+    # What the portal shows: the amount with two decimals, and when it was last published. usedAt is NOT the time of the pass: it moves
+    # when the shown amount or the state changes, or when the last value is an hour old, so the copy in the customer's namespace is not
+    # rewritten on every pass just for a clock.
+    ent["usedUsd"] = "%.2f" % usd
+    p_at = prior.get("usedAt")
+    p_at_ts = None
+    if isinstance(p_at, str) and p_at:
+        try:
+            p_at_ts = parse_ts(p_at)
+        except ValueError:
+            p_at_ts = None
+    fresh = (p_at_ts is not None and prior.get("usedUsd") == ent["usedUsd"] and prior.get("state") == state
+             and 0 <= (now - p_at_ts).total_seconds() < USED_REFRESH_SECONDS)
+    ent["usedAt"] = p_at if fresh else iso(now)
     if suspended:
         ent["reason"] = "trial_exhausted" if plan == "trial" else "monthly_limit"
         if end:
@@ -358,6 +372,8 @@ def evaluate(row, prior, now, allowance, spend, overrides=None):
                 ent[f] = prior[f]
     return ent
 
+
+USED_REFRESH_SECONDS = 3600   # usedAt moves with a change of the shown amount or of the state, and otherwise at most once an hour
 
 NOTICE_FIELDS = {80: "notice80At", 100: "notice100At"}
 NOTICE_REASONS = {80: "LLMCreditNotice80", 100: "LLMCreditNotice100"}

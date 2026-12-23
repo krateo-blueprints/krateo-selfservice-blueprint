@@ -84,9 +84,9 @@ ok "the rendered vcluster config carries fromHost.configMaps /tenant-credit -> k
 echo "== 1 each tenant gets only its own entry"
 wait_for 90 '[ "$(field tenant-acme state)" = suspended ] && [ "$(field tenant-globex state)" = active ] && [ "$(field tenant-none metered)" = false ] && [ "$(field tenant-prefixonly metered)" = false ]'
 for ns in tenant-acme tenant-globex tenant-none tenant-prefixonly; do echo "  $ns tenant-credit: $(cmdata $ns)"; done
-[ "$(cmdata tenant-acme)" = '{"allowanceUsd":"7.5","metered":"true","notice":"","reason":"trial_exhausted","state":"suspended","suspendedUntil":"","windowEnd":""}' ] || die "acme's data is not exactly its own entry: $(cmdata tenant-acme)"
-[ "$(cmdata tenant-globex)" = '{"allowanceUsd":"40","metered":"true","notice":"","reason":"","state":"active","suspendedUntil":"","windowEnd":"2026-12-12T09:30:00Z"}' ] || die "globex's data is not exactly its own entry: $(cmdata tenant-globex)"
-[ "$(cmdata tenant-none)" = '{"allowanceUsd":"","metered":"false","notice":"","reason":"","state":"active","suspendedUntil":"","windowEnd":""}' ] || die "a tenant with no entry: $(cmdata tenant-none)"
+[ "$(cmdata tenant-acme)" = '{"allowanceUsd":"7.5","metered":"true","notice":"","reason":"trial_exhausted","state":"suspended","suspendedUntil":"","usedAt":"","usedUsd":"","windowEnd":""}' ] || die "acme's data is not exactly its own entry: $(cmdata tenant-acme)"
+[ "$(cmdata tenant-globex)" = '{"allowanceUsd":"40","metered":"true","notice":"","reason":"","state":"active","suspendedUntil":"","usedAt":"","usedUsd":"","windowEnd":"2026-12-12T09:30:00Z"}' ] || die "globex's data is not exactly its own entry: $(cmdata tenant-globex)"
+[ "$(cmdata tenant-none)" = '{"allowanceUsd":"","metered":"false","notice":"","reason":"","state":"active","suspendedUntil":"","usedAt":"","usedUsd":"","windowEnd":""}' ] || die "a tenant with no entry: $(cmdata tenant-none)"
 [ "$(cmdata tenant-prefixonly)" = "$(cmdata tenant-none)" ] || die "the prefix-only tenant differs from an unmetered one"
 ok "acme (suspended, trial_exhausted, 7.5) and globex (active, 40, window end) hold only their own entry; a tenant without an entry is metered=false, active"
 if cmdata tenant-acme | grep -q '2026-12-12\|"40"'; then die "acme's ConfigMap carries globex's values"; fi
@@ -102,7 +102,7 @@ H_ACME="$(hash_of "$SYNC_ACME_0")"
 K -n krateo-system patch configmap llm-credit-state --type merge -p "{\"data\":{\"tenant-globex\":\"{\\\"plan\\\":\\\"standard\\\",\\\"state\\\":\\\"suspended\\\",\\\"reason\\\":\\\"monthly_limit\\\",\\\"spentUsd\\\":41,\\\"allowanceUsd\\\":40,\\\"windowEnd\\\":\\\"2026-12-12T09:30:00Z\\\",\\\"suspendedUntil\\\":\\\"2026-12-12T09:30:00Z\\\"}\"}}" >/dev/null
 wait_for 90 '[ "$(field tenant-globex state)" = suspended ]'
 echo "  tenant-globex tenant-credit: $(cmdata tenant-globex)"
-[ "$(cmdata tenant-globex)" = '{"allowanceUsd":"40","metered":"true","notice":"","reason":"monthly_limit","state":"suspended","suspendedUntil":"2026-12-12T09:30:00Z","windowEnd":"2026-12-12T09:30:00Z"}' ] || die "globex after the change: $(cmdata tenant-globex)"
+[ "$(cmdata tenant-globex)" = '{"allowanceUsd":"40","metered":"true","notice":"","reason":"monthly_limit","state":"suspended","suspendedUntil":"2026-12-12T09:30:00Z","usedAt":"","usedUsd":"","windowEnd":"2026-12-12T09:30:00Z"}' ] || die "globex after the change: $(cmdata tenant-globex)"
 [ "$(field tenant-acme state)" = suspended ] && [ "$(field tenant-acme reason)" = trial_exhausted ] || die "acme changed while only globex's entry did"
 ok "globex suspended with monthly_limit and suspendedUntil; acme untouched"
 [ "$(syncjson tenant-globex globex)" = "$SYNC_GLOBEX_0" ] || die "the vcluster sync section of globex CHANGED with its credit state"
@@ -114,7 +114,7 @@ echo "== 3 a removed entry: back to metered=false, active, with no stale value"
 K -n krateo-system patch configmap llm-credit-state --type json -p '[{"op":"remove","path":"/data/tenant-acme"}]' >/dev/null
 wait_for 90 '[ "$(field tenant-acme metered)" = false ]'
 echo "  tenant-acme tenant-credit: $(cmdata tenant-acme)"
-[ "$(cmdata tenant-acme)" = '{"allowanceUsd":"","metered":"false","notice":"","reason":"","state":"active","suspendedUntil":"","windowEnd":""}' ] || die "acme after its entry was removed: $(cmdata tenant-acme)"
+[ "$(cmdata tenant-acme)" = '{"allowanceUsd":"","metered":"false","notice":"","reason":"","state":"active","suspendedUntil":"","usedAt":"","usedUsd":"","windowEnd":""}' ] || die "acme after its entry was removed: $(cmdata tenant-acme)"
 [ "$(field tenant-globex reason)" = monthly_limit ] || die "globex changed when acme's entry was removed"
 ok "acme's removed entry renders metered=false, state=active, every other key empty; globex untouched"
 [ "$(syncjson tenant-acme acme)" = "$SYNC_ACME_0" ] || die "the vcluster sync section of acme changed when its entry was removed"
@@ -123,7 +123,7 @@ ok "the vcluster sync section is unchanged after the removal"
 echo "== 4 an entry that is not a JSON object is suspended (the consumer rule)"
 K -n krateo-system patch configmap llm-credit-state --type merge -p '{"data":{"tenant-acme":"[]"}}' >/dev/null
 wait_for 90 '[ "$(field tenant-acme metered)" = true ]'
-[ "$(cmdata tenant-acme)" = '{"allowanceUsd":"","metered":"true","notice":"","reason":"","state":"suspended","suspendedUntil":"","windowEnd":""}' ] || die "acme with a non-object entry: $(cmdata tenant-acme)"
+[ "$(cmdata tenant-acme)" = '{"allowanceUsd":"","metered":"true","notice":"","reason":"","state":"suspended","suspendedUntil":"","usedAt":"","usedUsd":"","windowEnd":""}' ] || die "acme with a non-object entry: $(cmdata tenant-acme)"
 ok "a non-object entry renders state=suspended, reason empty"
 
 echo "== 5 the sync never deletes: removing the policy leaves the copies"

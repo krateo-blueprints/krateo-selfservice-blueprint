@@ -105,8 +105,11 @@ helm install trial-reaper oci://ghcr.io/krateo-blueprints/charts/trial-reaper \
 README, "The trial rules"). It starts in **practice mode**: it logs `EXPIRED … DRY_RUN (would tear down)` and deletes nothing, and blocks nobody. Blocking customers over their
 USD allowance and tearing down expired trials are two switches (`blockOverLimit`, `tearDownExpired`; with both unset `dryRun` decides both, see
 [llm-credits](./llm-credits.md#two-switches-blocking-and-tearing-down)). While tearing down is in practice mode an expired trial stays a normal
-customer: nothing is deleted, no key is revoked, nothing is written to the ledger, sign-in works, and the portal keeps showing the end date it computes
-from the namespace's creation time. Read a practice pass, or preview another length with `TRIAL_PREVIEW_HOURS` (README), then turn tearing down on
+customer: nothing is deleted, no key is revoked, nothing is written to the ledger, sign-in works, and the portal shows the end date it reads from `tenant-trial-info` (`expiresAt`).
+From the portal's dashboard-page chart (read on 2026-12-23, `restaction.tenant-trial` and `list.dashboard-trial`; read from its source, not run): the browser compares that
+instant with its own clock, so past it the card turns red and says "Your trial has ended" and "It ended on <date>", and before it the card says "When it ends, this
+environment and its data are deleted". With tearing down in practice mode that sentence is not true and the card says "ended" over an environment that still works;
+the portal does not know about the switch. Read a practice pass, or preview another length with `TRIAL_PREVIEW_HOURS` (README), then turn tearing down on
 (`tearDownExpired: true`, or `dryRun: false` with the switches unset). A render that would start to end tenants needs `trial.acceptEndingAtHours`
 equal to `trial.durationHours`.
 
@@ -205,9 +208,11 @@ string (an empty string means not applicable):
 | `allowanceUsd` | the allowance as text (`7.5`, `40`, `0`), `""` when none |
 | `windowEnd` | RFC 3339 UTC end of the standard window, `""` for a trial |
 | `suspendedUntil` | RFC 3339 UTC, only while suspended with `monthly_limit`, else `""` |
+| `usedUsd` | the amount spent in the window as text with two decimals (`"3.20"`), `""` when there is no entry. For display; `state` is the only truth for "used up" (a spend of 7.499 of 7.5 shows `7.50` and is still active) |
+| `usedAt` | RFC 3339 UTC, when that amount was last published; `""` when there is no entry. It moves when the amount or the state changes, or once an hour, so the ConfigMap is not rewritten on every pass |
 | `notice` | `"100"` when the 100 % notice of the window was sent, `"80"` when only the 80 % one was, else `""`. For a banner: `"80"` nearly used up, `"100"` used up. It changes at most twice per window |
 
-The amount spent is deliberately not copied: it changes on every reaper pass.
+The unrounded amount is deliberately not copied: it changes on every reaper pass.
 
 **Absent entry.** A tenant without an entry in `llm-credit-state` (an unmetered plan, a namespace without an owner, or an entry the reaper removed)
 gets `metered: "false"`, `state: "active"` and empty strings, never its previous values. A missing ConfigMap in the child (credit sync off, or the

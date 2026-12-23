@@ -34,7 +34,12 @@ Data keys, all always present, all strings (an empty string means "not applicabl
   notice          "100" when the entry records the 100 % notice of its window, "80" when it records only the 80 % one, otherwise "". It changes at
                   most twice a window, so it can travel as data: the portal shows a banner from it ("80": nearly used up; "100": used up).
 
-The amount spent is deliberately not copied: it moves on every reaper pass. The notice is a mark, not an amount.
+  usedUsd         the entry's usedUsd, the amount spent in the window as text with two decimals ("3.20"); "" when absent. The amount the block is
+                  evaluated with is the unrounded spentUsd: `state` is the only truth for "used up", never this text.
+  usedAt          the entry's usedAt (RFC 3339 UTC), when that amount was last published; "" when absent. It moves only when usedUsd or the
+                  state changes, or when the last value is an hour old, so the ConfigMap is not rewritten on every pass for a clock.
+
+The unrounded amount is deliberately not copied: it moves on every reaper pass. The notice is a mark, not an amount.
 
 Not covered. A tenant namespace that appears after the last write of llm-credit-state has no ConfigMap until the next write. The reaper writes
 the key of a metered tenant on its first pass (within intervalSeconds), so that is the metered case; an unmetered tenant never gets one, and a
@@ -126,6 +131,8 @@ spec:
             "windowEnd": [x.o.?windowEnd.orValue("")].map(v, type(v) == string ? v : "")[0],
             "suspendedUntil": (x.suspended && x.o.?reason.orValue("") == "monthly_limit") ?
               [x.o.?suspendedUntil.orValue("")].map(v, type(v) == string ? v : "")[0] : "",
+            "usedUsd": [x.o.?usedUsd.orValue("")].map(v, type(v) == string ? v : "")[0],
+            "usedAt": [x.o.?usedAt.orValue("")].map(v, type(v) == string ? v : "")[0],
             "notice": [x.o.?notice100At.orValue("")].map(v, type(v) == string && v != "")[0] ? "100" :
               ([x.o.?notice80At.orValue("")].map(v, type(v) == string && v != "")[0] ? "80" : "")
           })

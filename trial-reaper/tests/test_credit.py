@@ -619,6 +619,50 @@ class Notices(unittest.TestCase):
         self.assertEqual([e for e in events if e.startswith("LLMCreditNotice")], [])
 
 
+class UsedAmount(unittest.TestCase):
+    """usedUsd and usedAt in the entry (what the portal shows): two decimals, and a clock that moves only when something shown moves."""
+    row = {"namespace": "tenant-a", "plan": "trial", "created": "2026-03-12T09:32:00Z", "owner": "alice"}
+
+    def ev(self, spend, prior, now):
+        return c.evaluate(self.row, prior, T(now), ALLOW, spender(spend))
+
+    def test_the_amount_has_two_decimals_and_the_block_does_not_use_them(self):
+        e = self.ev(3.2, None, "2026-12-05T10:00:00Z")
+        self.assertEqual(e["usedUsd"], "3.20")
+        e = self.ev(7.499, None, "2026-12-05T10:00:00Z")
+        self.assertEqual((e["usedUsd"], e["state"]), ("7.50", "active"))     # shown as 7.50, still under 7.5: state is the truth
+
+    def test_the_first_pass_stamps_the_time(self):
+        e = self.ev(1.0, None, "2026-12-05T10:00:00Z")
+        self.assertEqual(e["usedAt"], "2026-12-05T10:00:00Z")
+
+    def test_an_unchanged_amount_keeps_its_time_for_an_hour(self):
+        e1 = self.ev(1.001, None, "2026-12-05T10:00:00Z")
+        e2 = self.ev(1.004, e1, "2026-12-05T10:30:00Z")        # the same two decimals, half an hour later
+        self.assertEqual((e2["usedUsd"], e2["usedAt"]), ("1.00", "2026-12-05T10:00:00Z"))
+        self.assertNotEqual(e2["checkedAt"], e1["checkedAt"])    # the pass time does move
+        e3 = self.ev(1.004, e2, "2026-12-05T11:00:00Z")        # an hour old: refreshed
+        self.assertEqual(e3["usedAt"], "2026-12-05T11:00:00Z")
+
+    def test_a_changed_amount_or_state_moves_the_time(self):
+        e1 = self.ev(1.0, None, "2026-12-05T10:00:00Z")
+        e2 = self.ev(1.5, e1, "2026-12-05T10:05:00Z")
+        self.assertEqual(e2["usedAt"], "2026-12-05T10:05:00Z")
+        e3 = self.ev(7.5, e2, "2026-12-05T10:10:00Z")
+        self.assertEqual((e3["state"], e3["usedAt"]), ("suspended", "2026-12-05T10:10:00Z"))
+        e4 = self.ev(7.5, dict(e3, usedUsd="7.50", state="active"), "2026-12-05T10:15:00Z")   # same amount, state differs
+        self.assertEqual(e4["usedAt"], "2026-12-05T10:15:00Z")
+
+    def test_an_entry_from_before_this_version_is_stamped_at_the_first_pass(self):
+        old = {"plan": "trial", "planSince": None, "state": "active", "windowStart": "2026-03-12T09:30:00Z", "since": "2026-03-12T09:30:00Z"}
+        e = self.ev(1.0, old, "2026-12-05T10:00:00Z")
+        self.assertEqual((e["usedUsd"], e["usedAt"]), ("1.00", "2026-12-05T10:00:00Z"))
+
+    def test_a_damaged_usedAt_is_replaced(self):
+        e = self.ev(1.0, {"state": "active", "plan": "trial", "usedUsd": "1.00", "usedAt": "not a time"}, "2026-12-05T10:00:00Z")
+        self.assertEqual(e["usedAt"], "2026-12-05T10:00:00Z")
+
+
 class Counts(unittest.TestCase):
     """The preview of who is over the limit: counts, no names, in the log, and as gauges."""
     def test_the_gauges_are_rendered_from_the_last_pass(self):

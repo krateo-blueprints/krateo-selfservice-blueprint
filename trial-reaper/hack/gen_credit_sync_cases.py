@@ -24,7 +24,7 @@ NAMESPACES = [
 
 def expect(raw):
     """The ConfigMap data for one namespace from its raw llm-credit-state value (None = no key)."""
-    d = {"metered": "false", "state": "active", "reason": "", "allowanceUsd": "", "windowEnd": "", "suspendedUntil": "", "notice": ""}
+    d = {"metered": "false", "state": "active", "reason": "", "allowanceUsd": "", "windowEnd": "", "suspendedUntil": "", "notice": "", "usedUsd": "", "usedAt": ""}
     if raw in (None, ""):
         return d
     d["metered"] = "true"
@@ -41,6 +41,9 @@ def expect(raw):
         d["windowEnd"] = obj["windowEnd"]
     if suspended and obj.get("reason") == "monthly_limit" and isinstance(obj.get("suspendedUntil"), str):
         d["suspendedUntil"] = obj["suspendedUntil"]
+    for f in ("usedUsd", "usedAt"):
+        if isinstance(obj.get(f), str):
+            d[f] = obj[f]
     # the notice mark: the 100 % one wins over the 80 % one; a field that is not a non-empty string counts for nothing
     for mark, f in (("80", "notice80At"), ("100", "notice100At")):
         if isinstance(obj.get(f), str) and obj[f] != "":
@@ -50,7 +53,7 @@ def expect(raw):
 CASES = {
     # Two tenants, each with its own entry, plus a labelled tenant and a prefix-only tenant with none.
     "two-tenants": {
-        "tenant-acme": json.dumps({"plan": "trial", "state": "suspended", "reason": "trial_exhausted", "spentUsd": 7.6, "allowanceUsd": 7.5, "windowEnd": None, "owner": "alice", "notice80At": "2026-12-11T10:00:00Z", "notice100At": "2026-12-11T11:00:00Z"}, sort_keys=True),
+        "tenant-acme": json.dumps({"plan": "trial", "state": "suspended", "reason": "trial_exhausted", "spentUsd": 7.6, "allowanceUsd": 7.5, "windowEnd": None, "owner": "alice", "usedUsd": "7.60", "usedAt": "2026-12-11T11:00:00Z", "notice80At": "2026-12-11T10:00:00Z", "notice100At": "2026-12-11T11:00:00Z"}, sort_keys=True),
         "tenant-globex": json.dumps({"plan": "standard", "state": "active", "spentUsd": 33, "allowanceUsd": 40, "windowEnd": "2026-12-12T09:30:00Z", "owner": "bob", "notice80At": "2026-12-10T10:00:00Z"}, sort_keys=True),
         "tenant-gone": json.dumps({"plan": "trial", "state": "suspended", "reason": "trial_exhausted", "allowanceUsd": 7.5}, sort_keys=True),
         "tenant-nowhere": json.dumps({"plan": "trial", "state": "suspended", "reason": "trial_exhausted", "allowanceUsd": 7.5}, sort_keys=True),

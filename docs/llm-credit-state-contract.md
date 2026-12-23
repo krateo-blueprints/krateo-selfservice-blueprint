@@ -56,6 +56,8 @@ mode it writes nothing, so nothing is removed.
 | `allowanceUsd` | number | required | The allowance in USD that was compared against `spentUsd` (the plan's, or the admin override). |
 | `allowanceSource` | string | required | `plan` or `override`: where `allowanceUsd` came from. |
 | `checkedAt` | string | required | When the reaper last evaluated this tenant successfully. |
+| `usedUsd` | string | required | `spentUsd` as text with two decimals (`"3.20"`), for display. The block is evaluated with the unrounded `spentUsd`; `state` is the only truth for "used up". |
+| `usedAt` | string | required | When `usedUsd` was last published: it moves when `usedUsd` or `state` changes, or when the last value is an hour old, never on every pass. |
 | `reason` | string | optional | Only when `state` is `suspended`: `trial_exhausted` (plan `trial`) or `monthly_limit` (any other metered plan). |
 | `suspendedUntil` | string | optional | Only when `state` is `suspended` and the window has an end (`monthly_limit`): the window end, when the allowance renews. Absent for `trial_exhausted`. |
 | `notice80At` | string | optional | When the 80 % notice of the CURRENT window was recorded (the Event `LLMCreditNotice80`, or only the record when the spend passed 100 % at once). Absent until then and in a new window. A reader may show it as "nearly used up". |
