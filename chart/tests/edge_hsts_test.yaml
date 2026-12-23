@@ -35,10 +35,13 @@ tests:
       - equal: {path: "spec.traffic.transformation.response.set[0].name", value: strict-transport-security}
       - equal: {path: "spec.traffic.transformation.response.set[0].value", value: "request.scheme == 'https' ? 'max-age=86400' : null"}
       - notExists: {path: spec.traffic.transformation.request}
-  - it: exactly one policy renders per edge Gateway
-    documentSelector: {path: kind, value: AgentgatewayPolicy}
+  - it: exactly one policy renders per edge Gateway, after the last route
     asserts:
-      - hasDocuments: {count: 1}
+      - hasDocuments: {count: 21}
+      - isKind: {of: AgentgatewayPolicy}
+        documentIndex: 20
+      - isKind: {of: HTTPRoute}
+        documentIndex: 19
   - it: no includeSubDomains and no preload
     documentSelector: {path: kind, value: AgentgatewayPolicy}
     asserts:

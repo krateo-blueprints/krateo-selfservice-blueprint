@@ -26,7 +26,8 @@ kubernetesProvider:
 tests:
   - it: 0 renders no policy, and the Gateway and the routes are unchanged
     asserts:
-      - hasDocuments: {count: 0}
-        documentSelector: {path: kind, value: AgentgatewayPolicy}
+      - hasDocuments: {count: 20}
       - isKind: {of: Gateway}
-        documentSelector: {path: kind, value: Gateway}
+        documentIndex: 1
+      - isKind: {of: HTTPRoute}
+        documentIndex: 19
