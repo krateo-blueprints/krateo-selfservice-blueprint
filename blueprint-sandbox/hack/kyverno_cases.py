@@ -23,6 +23,8 @@ CLEANUP = "system:serviceaccount:kyverno:kyverno-cleanup-controller"
 USERS = {
     "approver": {"username": "admin-a", "groups": ["admins", "system:authenticated"]},
     "tenant": {"username": "alice", "groups": ["tenants", "system:authenticated"]},
+    "approver-agent": {"username": "admin-a", "groups": ["admins", "krateo:principal:delegated", "system:authenticated"]},
+    "approver-gold-agent": {"username": "admin-a", "groups": ["admins", "krateo:loa:2", "krateo:principal:delegated", "system:authenticated"]},
     "nogroups": {"username": "alice"},
     # The typed-values guard asks for the step-up group (the installer maps acr gold to it) on top of approverGroups.
     "approver-gold": {"username": "admin-a", "groups": ["admins", "krateo:loa:2", "system:authenticated"]},

@@ -98,7 +98,7 @@ expect allow "registrant submits web with chart.metering host (pending)" -- K -n
 # Approver RBAC (templates/approver-rbac.yaml): a user in an approver group, as the portal's Approve step runs. The record guard
 # still evaluates every write, and the approver can reach nothing that could widen the approver list.
 appr=admins; me=approver-u
-asU() { K --as "$me" --as-group "$appr" "$@"; }
+asU() { K --as "$me" --as-group "$appr" --as-group krateo:loa:2 "$@"; }
 # expect_can <yes|no> <description> -- <kubectl auth can-i args>; decided by the API server's SelfSubjectAccessReview.
 expect_can() {
   local want="$1" what="$2"; shift 3
@@ -155,6 +155,9 @@ if [ "$out" = no ]; then pass=$((pass+1)); echo "ok   a user outside the approve
 # Real requests as the approver. The settings read returns the groups.
 got="$(asU -n krateo-system get configmap blueprint-rollout-settings -o jsonpath='{.data.approverGroups}' 2>&1 || true)"
 if [ "$got" = '["admins"]' ]; then pass=$((pass+1)); echo "ok   approver reads the settings"; else fail=$((fail+1)); echo "FAIL approver read of the settings: $got"; fi
+got="$(asU -n krateo-system get configmap blueprint-rollout-settings -o jsonpath='{.data.decide\.reject}' 2>&1 || true)"
+if [ "$got" = true ]; then pass=$((pass+1)); echo "ok   approver reads decide.reject"; else fail=$((fail+1)); echo "FAIL approver read of decide.reject: $got"; fi
+expect "deny:forbidden" "approver cannot change decide.reject (RBAC)" -- asU -n krateo-system patch configmap blueprint-rollout-settings --type merge -p '{"data":{"decide.reject":"false"}}'
 expect "deny:forbidden" "approver cannot patch the settings (RBAC)" -- asU -n krateo-system patch configmap blueprint-rollout-settings --type merge -p '{"data":{"approverGroups":"[\"admins\",\"tenants\"]"}}'
 expect "deny:forbidden" "approver cannot patch the rollout ConfigMap (RBAC)" -- asU -n krateo-system patch configmap blueprint-rollout --type merge -p '{"data":{"web.stage":"all"}}'
 expect "deny:forbidden" "approver cannot create a ConfigMap in the record namespace (RBAC)" -- asU -n "$ns" create configmap sneaky --from-literal=approverGroups='["tenants"]'

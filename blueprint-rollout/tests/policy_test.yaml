@@ -84,7 +84,7 @@ tests:
     asserts:
       - equal:
           path: spec.variables[?(@.name == "isApprover")].expression
-          value: has(request.userInfo.groups) && ["admins"].exists(g, g in request.userInfo.groups)
+          value: has(request.userInfo.groups) && ["admins"].exists(g, g in request.userInfo.groups) && !("krateo:principal:delegated" in request.userInfo.groups)
 
   - it: reads the blueprint record and the tenant namespaces through the resource library
     asserts:
@@ -160,7 +160,7 @@ tests:
           value: request.userInfo.username == "system:serviceaccount:policy-engine:bg"
       - equal:
           path: spec.variables[?(@.name == "isApprover")].expression
-          value: has(request.userInfo.groups) && ["ops","platform:admins"].exists(g, g in request.userInfo.groups)
+          value: has(request.userInfo.groups) && ["ops","platform:admins"].exists(g, g in request.userInfo.groups) && !("krateo:principal:delegated" in request.userInfo.groups)
       - matchRegex:
           path: spec.variables[?(@.name == "state")].expression
           pattern: 'resource\.Get\("v1", "configmaps", "records-ns", "svc-" \+ s\)'
@@ -201,3 +201,23 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "state")].expression
           pattern: '"tvtChg": dyn\(hasNVT && \(!hasOVT \|\| oVT != nVT\)\)'
+
+  - it: refuses a write that changes more blueprints than the configured number, with a message that names the number
+    set:
+      maxChangedBlueprints: 7
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'at most 7 may change in one write'
+
+  - it: the number defaults to a bounded value and the schema refuses zero or an absurd one
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'size\(variables\.names\) > 200'
+
+  - it: refuses a limit of zero
+    set:
+      maxChangedBlueprints: 0
+    asserts:
+      - failedTemplate: {}
