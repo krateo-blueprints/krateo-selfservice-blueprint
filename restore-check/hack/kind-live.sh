@@ -408,7 +408,7 @@ out=$(flip src "$REALM_PATH" lp) && pass "a byte of the first line pointer of re
 run_job rca restore-check 360
 check "the recovery itself succeeded (the copy was created and came up): the reason is not restore/timeout" "$(jq1 "$S/rca.log" '.reason | IN("restore","timeout","verify_failed") | not')" true
 check "the run is red with data_corrupt, data_checksums off" "$(jq1 "$S/rca.log" '[.result,.reason,.data_checksums]')" '["failed","data_corrupt","off"]'
-has "the log names the database" "$(cat "$S/rca.log")" "database app"
+has "the log names the database, schema and relation (pg_amcheck's own words, no values)" "$(cat "$S/rca.log")" 'heap table "app.public.realm"'
 hasnt "the log holds no row text" "$(cat "$S/rca.log")" "master"
 check "nothing of the copy is left" "$(scratch_left)" ""
 out=$(flip src "$REALM_PATH" lp) && pass "the byte is put back ($out)" || fail "flip back: $out"
