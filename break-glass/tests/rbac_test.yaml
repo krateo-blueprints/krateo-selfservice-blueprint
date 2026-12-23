@@ -26,7 +26,7 @@ tests:
       - equal: {path: subjects, value: [{kind: ServiceAccount, name: x-agp-pam-hop, namespace: gw}]}
         documentIndex: 2
 
-  - it: the three Roles of the credentials namespace carry exactly these verbs: the gateway gets, authn gets and creates (never deletes), the controller deletes
+  - it: "the three Roles of the credentials namespace carry exactly these verbs (the gateway gets, authn gets and creates, the controller deletes)"
     template: templates/credentials.yaml
     asserts:
       - equal: {path: rules, value: [{apiGroups: [""], resources: [secrets], verbs: [get, create]}]}
