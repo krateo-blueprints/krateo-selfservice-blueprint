@@ -1183,6 +1183,29 @@ renders the edge as before:
                   - name: X-Forwarded-Proto
                     value: https
               type: RequestHeaderModifier
+  21: |
+    apiVersion: agentgateway.dev/v1alpha1
+    kind: AgentgatewayPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-0.0.0
+      name: dev-prerouting
+      namespace: tenant-acme
+    spec:
+      targetRefs:
+        - group: gateway.networking.k8s.io
+          kind: Gateway
+          name: dev-edge
+      traffic:
+        phase: PreRouting
+        transformation:
+          response:
+            set:
+              - name: strict-transport-security
+                value: 'request.scheme == ''https'' ? ''max-age=86400'' : null'
 renders the tenant isolation policy as before:
   1: |
     apiVersion: networking.k8s.io/v1
