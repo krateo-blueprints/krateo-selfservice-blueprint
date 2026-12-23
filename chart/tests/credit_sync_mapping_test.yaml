@@ -45,6 +45,7 @@ tests:
               byName:
                 "/tenant-credit": "krateo-system/tenant-credit"
                 "/acme-trial-info": "krateo-system/tenant-trial-info"
+                "/acme-tag-properties": "krateo-system/cmp-tag-properties"
 
   - it: an active tenant has the same mapping (the trial-info name carries the tenant's own cluster name, nothing else differs)
     release: {name: globex, namespace: tenant-globex}
@@ -59,6 +60,7 @@ tests:
               byName:
                 "/tenant-credit": "krateo-system/tenant-credit"
                 "/globex-trial-info": "krateo-system/tenant-trial-info"
+                "/globex-tag-properties": "krateo-system/cmp-tag-properties"
 
   - it: a tenant with no entry has the same mapping (the trial-info name carries the tenant's own cluster name, nothing else differs)
     release: {name: none, namespace: tenant-none}
@@ -73,3 +75,4 @@ tests:
               byName:
                 "/tenant-credit": "krateo-system/tenant-credit"
                 "/none-trial-info": "krateo-system/tenant-trial-info"
+                "/none-tag-properties": "krateo-system/cmp-tag-properties"

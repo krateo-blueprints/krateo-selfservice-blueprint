@@ -131,8 +131,19 @@ jobs:
       - name: Every chart renders from its default values
         run: bash hack/check-default-render.sh
 
+      - name: The administrator groups exempt from the ledger are equal in three charts (hack/check-access-state-admin-groups.py)
+        run: python3 -I hack/check-access-state-admin-groups.py
+
       - name: The approvers' create right and the typed-values guard are switched together (hack/check-values-guard-switch.sh)
         run: bash hack/check-values-guard-switch.sh
+
+      - name: The cause shown for a customer's platform names the field and the reason, not the rejected value (hack/check-cause-redact.sh)
+        run: bash hack/check-cause-redact.sh
+
+      - name: Error messages are fixed text (hack/check-error-message-text.py)
+        run: |
+          python3 -I hack/check-error-message-text.py --self-test
+          python3 -I hack/check-error-message-text.py
 
   # A credential must never sit in a CR spec, a values file or a ConfigMap: every published chart is rendered and every object that is not a
   # Secret is scanned for credential-shaped values, including inside the YAML text a Vcluster CR carries (hack/check-rendered-credentials.sh).
@@ -392,6 +403,8 @@ jobs:
           bash hack/unittest-chart.sh
           # The vcluster config (what vClusterConfigHash covers) must not depend on runtime state; has its own planted controls.
           bash hack/vcluster-config-determinism.sh
+          # The age of a stored time is the same in every time zone of the renderer (hack/check-child-access-timezone.sh).
+          bash hack/check-child-access-timezone.sh
           helm unittest child-platform-profile
           helm unittest child-platform-profile-crd
           helm unittest test/charts/host-name-test
@@ -487,7 +500,8 @@ jobs:
       - name: child installer values satisfy the pinned installer schema
         run: bash hack/check-child-installer-schema.sh
       # Authoritative. The tag-properties constant ($minInstallerTagProps in chart/templates/vcluster.yaml) must name an installer tag that pins
-      # github-provider-kog-config >= 0.26.0 and a github-provider-kog serving RepoCustomPropertyValue on a valid oasgen pair; empty = closed.
+      # github-provider-kog-config >= 0.26.0 and a github-provider-kog serving RepoCustomPropertyValue on a valid oasgen pair (every installer at or above it
+      # gets the wiring, with or without a published list); empty = nothing rendered.
       - name: the tag-properties constant is a real pin
         run: |
           bash hack/check-child-tag-properties-pin.sh --self-test
@@ -593,12 +607,14 @@ jobs:
           set -euo pipefail
           helm lint --strict blueprint-rollout
           helm template blueprint-rollout blueprint-rollout > "$RUNNER_TEMP/blueprint-rollout.yaml"
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 9 ]
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 11 ]
           [ "$(grep -cx 'kind: ConfigMap' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           [ "$(grep -cx 'kind: Role' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           [ "$(grep -cx 'kind: RoleBinding' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           if grep -qE '^kind: ClusterRole(Binding)?$' "$RUNNER_TEMP/blueprint-rollout.yaml"; then echo "::error::blueprint-rollout must not render a ClusterRole or ClusterRoleBinding"; exit 1; fi
           [ "$(grep -cx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
+          [ "$(grep -cx 'kind: ValidatingAdmissionPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 1 ]
+          [ "$(grep -cx 'kind: ValidatingAdmissionPolicyBinding' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 1 ]
           grep -qx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml"
           grep -qx 'kind: Namespace' "$RUNNER_TEMP/blueprint-rollout.yaml"
       # Authoritative. blueprint-rollout's ValidatingPolicy, as rendered, against the same kyverno CLI: one case
@@ -804,6 +820,13 @@ jobs:
       # docs/configuration.md documents. A platform installer reads that file as the contract.
       - name: platform keys declared and documented
         run: python3 hack/check-platform-keys.py
+
+      # Authoritative. The statusDataTemplate the child's OpenStack component is registered with (chart/files/openstack-status-data.yaml) equals the one in the release it
+      # names (compositiondefinition-openstack.yaml), and that release is the registered OpenStack version. The self-test plants a wrong version and a wrong entry.
+      - name: openstack status data equals its release (hack/check-openstack-status-data.py)
+        run: |
+          python3 hack/check-openstack-status-data.py
+          python3 hack/selftest-openstack-status-data.py
 
       # Authoritative. The two fixture charts the portal's blueprint onboarding pages are tested against.
       # The valid one must lint strictly and render. The invalid one is a NEGATIVE test: its defaults violate

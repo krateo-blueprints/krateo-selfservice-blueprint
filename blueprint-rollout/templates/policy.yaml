@@ -109,15 +109,18 @@ spec:
         request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" $bg.namespace $bg.name | quote }}
     - name: isApprover
       expression: >-
-        has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups)
-    # Every blueprint named by a key of the old or the new object, once each (the order comes from the final
+        has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups) && !({{ .Values.delegatedGroup | quote }} in request.userInfo.groups)
+    # Every blueprint named by a key that CHANGED (added, removed or with another value), once each: an unchanged key costs only
+    # the comparison, so the cost of a write follows what it changes, not the size of the object (each data map is bound once, and a key is looked up with the optional index, never with `in`: `in` on a map costs the size of the map on every call) (the order comes from the final
     # sort in `violations`; distinct only saves repeated record reads).
     - name: names
       expression: >-
-        (variables.oldData.map(k, k) + variables.newData.map(k, k))
+        cel.bind(od, variables.oldData, cel.bind(nd, variables.newData,
+        (nd.map(k, k).filter(k, !od[?k].hasValue() || nd[k] != od[k])
+        + od.map(k, k).filter(k, !nd[?k].hasValue()))
         .filter(k, k.endsWith(".stage") || k.endsWith(".tenants") || k.endsWith(".last-test") || k.endsWith(".tested-digest") || k.endsWith(".tested-contract") || k.endsWith(".tested-values-chart") || k.endsWith(".tested-values-typed"))
         .map(k, k.substring(0, k.lastIndexOf(".")))
-        .distinct()
+        .distinct()))
     # One record per blueprint. Ranks: platform 0, selected 1, all 2, anything else -1.
     # proven is true when no raise is asked for, else when last-test starts with Passed and tested-digest
     # equals the record's approved.digest (a missing record, or one with no approval, never matches; the
@@ -126,39 +129,40 @@ spec:
     # tenants ADDED by this request (in the new list and not already listed while the stage was selected).
     - name: state
       expression: >-
-        variables.names.map(s,
-        cel.bind(hasO, (s + ".stage") in variables.oldData,
-        cel.bind(hasN, (s + ".stage") in variables.newData,
-        cel.bind(oS, hasO ? string(variables.oldData[s + ".stage"]) : "",
-        cel.bind(nS, hasN ? string(variables.newData[s + ".stage"]) : "",
+        cel.bind(od, variables.oldData, cel.bind(nd, variables.newData,
+        size(variables.names) > {{ .Values.maxChangedBlueprints }} ? [] : variables.names.map(s,
+        cel.bind(hasO, od[?s + ".stage"].hasValue(),
+        cel.bind(hasN, nd[?s + ".stage"].hasValue(),
+        cel.bind(oS, hasO ? string(od[s + ".stage"]) : "",
+        cel.bind(nS, hasN ? string(nd[s + ".stage"]) : "",
         cel.bind(oR, oS == "platform" ? 0 : oS == "selected" ? 1 : oS == "all" ? 2 : -1,
         cel.bind(nR, nS == "platform" ? 0 : nS == "selected" ? 1 : nS == "all" ? 2 : -1,
-        cel.bind(hasOT, (s + ".tenants") in variables.oldData,
-        cel.bind(hasNT, (s + ".tenants") in variables.newData,
-        cel.bind(oTs, hasOT ? string(variables.oldData[s + ".tenants"]) : "",
-        cel.bind(nTs, hasNT ? string(variables.newData[s + ".tenants"]) : "",
+        cel.bind(hasOT, od[?s + ".tenants"].hasValue(),
+        cel.bind(hasNT, nd[?s + ".tenants"].hasValue(),
+        cel.bind(oTs, hasOT ? string(od[s + ".tenants"]) : "",
+        cel.bind(nTs, hasNT ? string(nd[s + ".tenants"]) : "",
         cel.bind(oT, oTs.split(",").map(t, t.trim()).filter(t, t != ""),
         cel.bind(nT, nTs.split(",").map(t, t.trim()).filter(t, t != ""),
-        cel.bind(hasOL, (s + ".last-test") in variables.oldData,
-        cel.bind(hasNL, (s + ".last-test") in variables.newData,
-        cel.bind(oL, hasOL ? string(variables.oldData[s + ".last-test"]) : "",
-        cel.bind(nL, hasNL ? string(variables.newData[s + ".last-test"]) : "",
-        cel.bind(hasOV, (s + ".tested-digest") in variables.oldData,
-        cel.bind(hasNV, (s + ".tested-digest") in variables.newData,
-        cel.bind(oV, hasOV ? string(variables.oldData[s + ".tested-digest"]) : "",
-        cel.bind(nV, hasNV ? string(variables.newData[s + ".tested-digest"]) : "",
-        cel.bind(hasOC, (s + ".tested-contract") in variables.oldData,
-        cel.bind(hasNC, (s + ".tested-contract") in variables.newData,
-        cel.bind(oC, hasOC ? string(variables.oldData[s + ".tested-contract"]) : "",
-        cel.bind(nC, hasNC ? string(variables.newData[s + ".tested-contract"]) : "",
-        cel.bind(hasOVC, (s + ".tested-values-chart") in variables.oldData,
-        cel.bind(hasNVC, (s + ".tested-values-chart") in variables.newData,
-        cel.bind(oVC, hasOVC ? string(variables.oldData[s + ".tested-values-chart"]) : "",
-        cel.bind(nVC, hasNVC ? string(variables.newData[s + ".tested-values-chart"]) : "",
-        cel.bind(hasOVT, (s + ".tested-values-typed") in variables.oldData,
-        cel.bind(hasNVT, (s + ".tested-values-typed") in variables.newData,
-        cel.bind(oVT, hasOVT ? string(variables.oldData[s + ".tested-values-typed"]) : "",
-        cel.bind(nVT, hasNVT ? string(variables.newData[s + ".tested-values-typed"]) : "",
+        cel.bind(hasOL, od[?s + ".last-test"].hasValue(),
+        cel.bind(hasNL, nd[?s + ".last-test"].hasValue(),
+        cel.bind(oL, hasOL ? string(od[s + ".last-test"]) : "",
+        cel.bind(nL, hasNL ? string(nd[s + ".last-test"]) : "",
+        cel.bind(hasOV, od[?s + ".tested-digest"].hasValue(),
+        cel.bind(hasNV, nd[?s + ".tested-digest"].hasValue(),
+        cel.bind(oV, hasOV ? string(od[s + ".tested-digest"]) : "",
+        cel.bind(nV, hasNV ? string(nd[s + ".tested-digest"]) : "",
+        cel.bind(hasOC, od[?s + ".tested-contract"].hasValue(),
+        cel.bind(hasNC, nd[?s + ".tested-contract"].hasValue(),
+        cel.bind(oC, hasOC ? string(od[s + ".tested-contract"]) : "",
+        cel.bind(nC, hasNC ? string(nd[s + ".tested-contract"]) : "",
+        cel.bind(hasOVC, od[?s + ".tested-values-chart"].hasValue(),
+        cel.bind(hasNVC, nd[?s + ".tested-values-chart"].hasValue(),
+        cel.bind(oVC, hasOVC ? string(od[s + ".tested-values-chart"]) : "",
+        cel.bind(nVC, hasNVC ? string(nd[s + ".tested-values-chart"]) : "",
+        cel.bind(hasOVT, od[?s + ".tested-values-typed"].hasValue(),
+        cel.bind(hasNVT, nd[?s + ".tested-values-typed"].hasValue(),
+        cel.bind(oVT, hasOVT ? string(od[s + ".tested-values-typed"]) : "",
+        cel.bind(nVT, hasNVT ? string(nd[s + ".tested-values-typed"]) : "",
         cel.bind(raising, hasN && nR > (hasO ? oR : 0),
         {
         "name": dyn(s),
@@ -186,18 +190,20 @@ spec:
         "missing": dyn(nS == "selected" ? nT.filter(t, !(oS == "selected" && t in oT) && !dyn(resource.List("v1", "namespaces", "", {"krateo.io/tenant-user": t}).items)
           .exists(n, has(n.metadata.labels) && "krateo.io/tenant-user" in n.metadata.labels
           && n.metadata.labels["krateo.io/tenant-user"] == t)) : [])
-        }))))))))))))))))))))))))))))))))))
+        }))))))))))))))))))))))))))))))))))))
     - name: violations
       expression: >-
         (
-        variables.state.filter(r, !variables.isPlatform && (r.ltChg || r.tdChg || r.tcChg))
+        (size(variables.names) > {{ .Values.maxChangedBlueprints }}
+        ? ["\u00010\u0001blueprint-rollout: this write changes " + string(size(variables.names)) + " blueprints; at most {{ .Values.maxChangedBlueprints }} may change in one write. Split it."] : [])
+        + variables.state.filter(r, !variables.isPlatform && (r.ltChg || r.tdChg || r.tcChg))
         .map(r, r.name + "\u0001" + "1" + "\u0001" + "blueprint-rollout: " + r.name + ": last-test, tested-digest and tested-contract are written by the platform only.")
         + variables.state.filter(r, !variables.isPlatform && !(r.ltChg || r.tdChg || r.tcChg) && (r.tvcChg || r.tvtChg))
         .map(r, r.name + "\u0001" + "1" + "\u0001" + "blueprint-rollout: " + r.name + ": tested-values-typed and tested-values-chart are written by the platform only.")
         + variables.state.filter(r, !variables.isApprover && (r.stageChg || r.tenChg))
         .map(r, r.name + "\u0001" + "2" + "\u0001" + "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.")
         + variables.state.filter(r, r.hasN && r.nR < 0)
-        .map(r, r.name + "\u0001" + "3" + "\u0001" + "blueprint-rollout: " + r.name + ": unknown stage " + r.nS + "; use platform, selected or all.")
+        .map(r, r.name + "\u0001" + "3" + "\u0001" + "blueprint-rollout: " + r.name + ": unknown stage; use platform, selected or all.")
         + variables.state.filter(r, r.hasO && !r.hasN && (!variables.isDelete || r.oR > 0))
         .map(r, r.name + "\u0001" + "4" + "\u0001" + "blueprint-rollout: " + r.name + ": removing the stage is not allowed. Withdrawing a blueprint is not supported yet.")
         + variables.state.filter(r, r.hasO && r.hasN && r.nR < r.oR)
@@ -207,11 +213,11 @@ spec:
         + variables.state.filter(r, r.nS == "selected" && r.nT.size() == 0)
         .map(r, r.name + "\u0001" + "6" + "\u0001" + "blueprint-rollout: " + r.name + ": stage selected needs at least one tenant.")
         + variables.state.filter(r, r.missing.size() > 0)
-        .map(r, r.name + "\u0001" + "7" + "\u0001" + "blueprint-rollout: " + r.name + ": these tenants do not exist: " + r.missing.join(", ") + ".")
+        .map(r, r.name + "\u0001" + "7" + "\u0001" + "blueprint-rollout: " + r.name + ": " + string(r.missing.size()) + " of the listed tenants do not exist.")
         + variables.state.filter(r, r.removed.size() > 0)
-        .map(r, r.name + "\u0001" + "8" + "\u0001" + "blueprint-rollout: " + r.name + ": removing tenants from a rollout is not allowed: " + r.removed.join(", ") + ". Withdrawing a blueprint is not supported yet.")
+        .map(r, r.name + "\u0001" + "8" + "\u0001" + "blueprint-rollout: " + r.name + ": removing tenants from a rollout is not allowed (" + string(r.removed.size()) + " removed). Withdrawing a blueprint is not supported yet.")
         ).sort()
   validations:
     - expression: "size(variables.violations) == 0"
       messageExpression: >-
-        variables.violations[0].split("\u0001")[2]
+        variables.violations[0].split("\u0001", 3)[2]

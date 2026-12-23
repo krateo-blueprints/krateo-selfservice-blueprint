@@ -141,7 +141,7 @@ spec:
        every host pod after the tenant's own labels, so a pod in any other namespace of the child cannot carry the component's labels
        and become one of its endpoints. A component without a namespace stops the render. */}}
 {{- range $c := $components }}
-{{- if not $c.ns }}{{ fail (printf "ingress component %q has no namespace: every alias Service must select the pods of the platform's own namespace in the child" $c.name) }}{{ end }}
+{{- if not $c.ns }}{{ fail "an ingress component has no namespace: every alias Service must select the pods of the platform's own namespace in the child" }}{{ end }}
 ---
 apiVersion: v1
 kind: Service
@@ -260,5 +260,43 @@ spec:
       backendRefs:
         - name: {{ $tenant }}-voice
           port: 8080
+{{- end }}
+{{- /* The edge's one early-phase (PreRouting) transformation: agentgateway applies ONE per Gateway, so anything else that must run in that phase
+       on this Gateway goes into this object (same name, same namespace). It sets Strict-Transport-Security on HTTPS responses only (a `set` whose
+       expression gives no value drops the header), replacing a value a backend sent, so the header arrives once. No includeSubDomains, no
+       preload. The lifetime is the platform key edge-hsts-max-age; 0 renders nothing. */}}
+{{- $hstsKey := include "selfservice-krateo.edgeHstsMaxAge" $ -}}
+{{- $hsts := ternary 86400 ($hstsKey | int) (eq $hstsKey "") -}}
+{{- /* The object needs a cluster that serves AgentgatewayPolicy (another gateway class does not): without it nothing is rendered for an absent,
+       empty or 0 key, and an explicit lifetime stops the render, so the header is never silently missing and a release is never held on an unserved kind. */ -}}
+{{- /* Read from the CRD itself (an unanswered or refused lookup stops the pass; an empty answer means the kind is not there), and only when it serves v1alpha1. */ -}}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "agentgatewaypolicies.agentgateway.dev" -}}
+{{- $served := false -}}
+{{- range (dig "spec" "versions" (list) $crd) -}}
+{{-   if and (eq .name "v1alpha1") .served -}}{{- $served = true -}}{{- end -}}
+{{- end -}}
+{{- if and (not $served) (gt ($hstsKey | int) 0) -}}
+{{-   fail "selfservice-platform key edge-hsts-max-age is not 0, but this cluster does not serve agentgateway.dev/v1alpha1 AgentgatewayPolicy: this gateway can't set the header from here; set it at the gateway itself, or set edge-hsts-max-age to 0" -}}
+{{- end -}}
+{{- if and $served (gt $hsts 0) }}
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: {{ $tenant }}-prerouting
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ include "selfservice-krateo.edgeGateway" $ }}
+  traffic:
+    phase: PreRouting
+    transformation:
+      response:
+        set:
+          - name: strict-transport-security
+            value: {{ printf "request.scheme == 'https' ? 'max-age=%d' : null" $hsts | quote }}
 {{- end }}
 {{- end }}

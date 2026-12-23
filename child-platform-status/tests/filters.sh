@@ -58,5 +58,15 @@ check "the list is cut at maxNotReady and the counts are not" \
 check "the stage keeps kind, name, namespace, chart version and conditions only" \
   "$(jq -c "$stage" "$here/fixtures/raw-list.json")" \
   '[{"kind":"Alpha","name":"a","ns":"team","version":"1.0.0","conditions":[{"type":"Ready","status":"True"}]},{"kind":"Beta","name":"nostatus","ns":"team","version":"","conditions":[]}]'
+# A Ready message can repeat the object that was rejected; the page shows the field and the reason, not the value.
+rej=$(jq -nc '{allCompositions: [{kind:"App", name:"a", ns:"team", version:"1", conditions:[{type:"Ready",status:"False",reason:"Failed",message:"Secret \"app-creds\" is invalid: data[token]: Invalid value: {\"token\":\"invented-page-value-3\"}"}]}, {kind:"App", name:"b", ns:"team", version:"1", conditions:[{type:"Ready",status:"False",reason:"Waiting",message:"waiting for the installer to become ready"}]}]}')
+check "a rejected value in a Ready message is not shown, the field is, an ordinary message stays" \
+  "$(echo "$rej" | jq -c "$final" | jq -c '.notReady | map(.message)')" '["Secret \"app-creds\" is invalid: data[token] (rejected value not shown)","waiting for the installer to become ready"]'
+check "a rejected value in a read error is not shown" \
+  "$(jq -nc '{crdsError:{message:"cannot unmarshal string into Go struct field X of type Y, value {\"k\":\"invented-err-9\"}"}}' | jq -c "$final" | jq -r .error | grep -c invented-err-9 || true)" '0'
+planted_p="${final/'| redact | cap(120)'/'| cap(120)'}"
+[ "$planted_p" != "$final" ] || { echo "FAIL planted control: the redact call was not found in the final filter"; fail=1; }
+check "planted: without the redaction the value IS shown (control: the test can fail)" \
+  "$(echo "$rej" | jq -c "$planted_p" | jq -c '.notReady[0].message' | grep -c invented-page-value-3 || true)" '1'
 check "the stage never reads a spec" "$(printf '%s' "$stage" | grep -c '\.spec')" '0'
 exit $fail

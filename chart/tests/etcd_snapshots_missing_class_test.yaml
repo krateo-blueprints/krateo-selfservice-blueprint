@@ -37,4 +37,4 @@ kubernetesProvider:
 tests:
   - it: refuses, naming the class
     asserts:
-      - failedTemplate: {errorPattern: 'VolumeSnapshotClass "etcd-delete" does not exist'}
+      - failedTemplate: {errorPattern: 'does not exist or does not have deletionPolicy Delete'}

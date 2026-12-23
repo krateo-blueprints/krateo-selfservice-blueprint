@@ -153,7 +153,7 @@ tests:
       childAdmin.password: not-a-credential
     asserts:
       - failedTemplate:
-          errorPattern: 'childAdmin\.password must not be set: parent SSO is on, so the child admin signs in through the parent Keycloak \(group child:acme\.dev:member\), and the child generates its own break-glass admin password inside the child\. Remove childAdmin\.password from the SelfserviceKrateo\.'
+          errorPattern: 'childAdmin\.password must not be set: parent SSO is on, so the child admin signs in through the parent Keycloak \(the tenant.s own group\), and the child generates its own break-glass admin password inside the child\. Remove childAdmin\.password from the SelfserviceKrateo\.'
 
   - it: refuses a password even without a username
     template: templates/vcluster.yaml

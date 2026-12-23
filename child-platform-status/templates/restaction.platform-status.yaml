@@ -66,14 +66,23 @@ spec:
       continueOnError: true
       errorKey: allCompositionsError
   filter: |
+    # redact: begin
+    def redact:
+      ((. // "") | tostring | gsub("[\\x00-\\x1f\\x7f]+"; " ") | gsub("://[^/\\s@]+@"; "://***@")) as $t
+      | ([$t | match("(invalid|unsupported|duplicate) value:|cannot unmarshal|\\bpatch:|unable to decode|conflict[^{]*\\{"; "i")] | .[0]) as $m
+      | (if $m == null then $t
+         else (($t[:$m.offset] | sub("[\\s:,;-]+$"; "")) + " (rejected value not shown)") end)
+      | sub("^ "; "")
+      | sub("\\{.*$"; " (rejected value not shown)") | gsub("[A-Za-z0-9+/=]{41,}"; "(rejected value not shown)");
+    # redact: end
     def cap($n): if length > $n then (.[0:($n - 1)] + "…") else . end;
     def errmsg: (if type == "array" then .[0] else . end) | if type == "object" then (.message // .reason // tojson) elif type == "string" then . else tojson end;
     def readyOf: ((.conditions // []) | if type == "array" then . else [] end | map(select(.type == "Ready")) | .[0]);
     def isReady: ((readyOf // {}) | .status) == "True";
     def reasonOf: readyOf as $r | if $r == null then "NoReadyCondition" else (($r.reason // "") | if . == "" then "Unspecified" else . end) end;
-    def msgOf: ((readyOf // {}) | .message // "") | cap(120);
+    def msgOf: ((readyOf // {}) | .message // "") | redact | cap(120);
     ((.allCompositions // []) | if type == "array" then . else [] end) as $all
-    | ((first([.crdsError, .allCompositionsError][] | select(. != null and . != [] and . != "") | errmsg | cap(300)) // "")) as $error
+    | ((first([.crdsError, .allCompositionsError][] | select(. != null and . != [] and . != "") | errmsg | redact | cap(300)) // "")) as $error
     | ($all | map(select(.kind == "Installer")) | sort_by([.ns, .name]) | .[0]) as $inst
     | ($all | map(select(isReady | not)) | sort_by([.kind, .ns, .name])) as $bad
     | ($all | length) as $total

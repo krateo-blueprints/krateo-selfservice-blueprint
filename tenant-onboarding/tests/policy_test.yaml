@@ -110,8 +110,8 @@ tests:
       - equal:
           path: spec.generate
           value:
-            - expression: 'generator.Apply("", variables.owned ? variables.namespace : [])'
-            - expression: 'generator.Apply(variables.ns, variables.owned ? variables.inNamespace : [])'
+            - expression: 'generator.Apply("", variables.owned && !variables.noAccess ? variables.namespace : [])'
+            - expression: 'generator.Apply(variables.ns, variables.owned && !variables.noAccess ? variables.inNamespace : [])'
 
   - it: the default Role writes composition.krateo.io for selfservicekrateoes only, and only reads the rest
     asserts:
@@ -305,3 +305,17 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
           pattern: '"persistentvolumeclaims": "10"'
+
+  - it: the administrator groups of the ledger exemption are compared without a leading slash
+    set:
+      enabled: true
+      noAccess:
+        ledger:
+          adminGroups: ["/admins", "ops"]
+    asserts:
+      - equal:
+          path: spec.variables[14].name
+          value: ledgerExempt
+      - matchRegex:
+          path: spec.variables[14].expression
+          pattern: 'in \["admins","ops"\]\)$'

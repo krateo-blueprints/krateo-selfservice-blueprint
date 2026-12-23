@@ -97,13 +97,26 @@ spec:
         object.?spec.chart.repo.orValue('') != '' ? variables.chartUrl + '/' + object.?spec.chart.repo.orValue('') : variables.chartUrl
     - name: version
       expression: object.?spec.chart.version.orValue('')
+    # Only the host of each chart URL goes into a message: a URL can carry a user and a password (user:password@host).
+    - name: chartRefParts
+      expression: variables.chartRef.split('://')
+    - name: chartRefAuth
+      expression: variables.chartRefParts[variables.chartRefParts.size() - 1].split('/')[0].split('@')
+    - name: chartRefHost
+      expression: variables.chartRefAuth[variables.chartRefAuth.size() - 1]
+    - name: recordUrlParts
+      expression: variables.record[?'chart.url'].orValue('').split('://')
+    - name: recordUrlAuth
+      expression: variables.recordUrlParts[variables.recordUrlParts.size() - 1].split('/')[0].split('@')
+    - name: recordUrlHost
+      expression: variables.recordUrlAuth[variables.recordUrlAuth.size() - 1]
   validations:
     - expression: variables.records.size() == 1
       messageExpression: >-
         'blueprint-contract: the blueprint record {{ .Values.record.namespace }}/' + variables.recordName + ' does not exist.'
     - expression: variables.records.size() != 1 || variables.record[?'chart.url'].orValue('') == variables.chartRef
       messageExpression: >-
-        'blueprint-contract: the record names chart ' + variables.record[?'chart.url'].orValue('(none)') + ', not the ' + variables.chartRef + ' this CompositionDefinition installs.'
+        'blueprint-contract: the record\'s chart URL is not the chart this CompositionDefinition installs (hosts: ' + variables.recordUrlHost + ' and ' + variables.chartRefHost + ').'
     - expression: variables.records.size() != 1 || variables.record[?'chart.version'].orValue('') == variables.version
       messageExpression: >-
         'blueprint-contract: the record names chart version ' + variables.record[?'chart.version'].orValue('(none)') + ', not the ' + variables.version + ' this CompositionDefinition installs.'

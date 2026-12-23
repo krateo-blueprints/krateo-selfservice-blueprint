@@ -21,6 +21,11 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get, list, watch]
+  # The trial ledger, read by name only (tenant-onboarding.noAccessVariables).
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ .Values.noAccess.ledger.configMap | quote }}]
+    verbs: [get]
 {{- if include "tenant-onboarding.surge" . }}
   # Read-only: the quota counts a tenant's etcd children from its Deployments and StatefulSets.
   - apiGroups: [apps]

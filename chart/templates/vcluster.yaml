@@ -46,7 +46,7 @@ GONE under vcluster's syncer.
 {{- $adminPw := dict -}}
 {{- if $parentSSO -}}
 {{-   if $childAdmin.password -}}
-{{-     fail (printf "childAdmin.password must not be set: parent SSO is on, so the child admin signs in through the parent Keycloak (group %s), and the child generates its own break-glass admin password inside the child. Remove childAdmin.password from the SelfserviceKrateo." $parentSSO.group) -}}
+{{-     fail "childAdmin.password must not be set: parent SSO is on, so the child admin signs in through the parent Keycloak (the tenant's own group), and the child generates its own break-glass admin password inside the child. Remove childAdmin.password from the SelfserviceKrateo." -}}
 {{-   end -}}
 {{- else -}}
 {{-   $childUser = required "childAdmin.username is required" $childAdmin.username -}}
@@ -124,7 +124,7 @@ GONE under vcluster's syncer.
      git-provider-token-secret, set together). The parent's git-provider-token chart mints a one-hour GitHub App
      installation token into Secret <git-provider-token-secret> and serves it through the ClusterSecretStore
      <git-provider-token-store>, which only namespaces labelled krateo.io/tenant=true may use. The ExternalSecret rendered at the
-     end of this file copies the token into the tenant's HOST namespace as $gitHostSecret, refreshed every 50m (under the hour), and
+     end of this file copies the token into the tenant's HOST namespace as $gitHostSecret, re-read every 5m, and
      vcluster syncs that one Secret into the child (sync.fromHost.secrets.mappings.byName, below) as $gitChildSecret in
      the child's namespace, where github-provider-kog-config's Configurations expect it (installer 0.3.806: Secret git-provider-credentials,
      key token, in the release namespace krateo-system). The App's private key never reaches a tenant namespace, and no token enters the
@@ -139,25 +139,31 @@ GONE under vcluster's syncer.
 {{- if and (or $gitStore $gitSecret) (not (and $gitStore $gitSecret)) -}}
 {{-   fail "selfservice-platform keys git-provider-token-store (the ClusterSecretStore) and git-provider-token-secret (the Secret it serves) must be set together: one is set without the other" -}}
 {{- end -}}
-{{/* Tags as GitHub custom properties. The parent's github-property-definitions chart keeps ConfigMap cmp-tag-properties (key `keys`: the
-     tag keys the platform mirrors, one source with the tag policy) in the broker namespace. While it exists, each child gets a host copy
-     <cluster>-tag-properties, which vcluster syncs (the static fromHost mapping below) to krateo-system/cmp-tag-properties, where the
-     app-with-repo blueprint reads it, its github-provider-kog serves RepoCustomPropertyValue, and the child's existing
-     github-provider-kog-config release renders its Configuration (componentValues kinds below). All of it is per child: it needs the
-     ConfigMap AND a child installer at or above $minInstallerTagProps, the first installer tag that pins github-provider-kog-config >= 0.26.0
-     (the `kinds` value) on a valid oasgen pair; hack/check-child-tag-properties-pin.py proves the constant against that tag's pins in CI.
-     An older installer gets nothing even with the ConfigMap present. Absent ConfigMap: nothing here renders and the output is unchanged. */}}
+{{/* Tags as GitHub custom properties. The parent's github-property-definitions chart can keep ConfigMap cmp-tag-properties (key `keys`: the
+     tag keys the platform mirrors, one source with the tag policy) in the broker namespace. The child side has two halves with
+     different reach. WIRING, part of the vcluster configuration (which vcluster hashes, so a change re-rolls the tenant's control plane):
+     the static fromHost mapping /<cluster>-tag-properties -> krateo-system/cmp-tag-properties (below), RepoCustomPropertyValue in the
+     child's github-provider-kog kinds, and the child's github-provider-kog-config release rendering its Configuration (componentValues
+     kinds). DATA, outside that configuration: the host ConfigMap <cluster>-tag-properties and its content.
+     The wiring is rendered ALWAYS for a child installer at or above $minInstallerTagProps, the first installer tag that pins
+     github-provider-kog-config >= 0.26.0 (the `kinds` value) on a valid oasgen pair (hack/check-child-tag-properties-pin.py proves the
+     constant against that tag's pins in CI), whether or not the parent has published the list: publishing it or taking it back
+     never changes the vcluster configuration, and a mapping whose host ConfigMap does not exist syncs nothing (as for <cluster>-trial-info).
+     Only the DATA follows the published list. An older installer gets nothing of either, even with the ConfigMap present. */}}
 {{- $minInstallerTagProps := "0.3.927" -}}
-{{- $tagPropsKeys := "" -}}
-{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "cmp-tag-properties") -}}
-{{-   $tagPropsKeys = (.data | default dict).keys | default "" | trim -}}
-{{- end -}}
+{{- $tagPropsWiring := true -}}
 {{- if or (not $minInstallerTagProps) (semverCompare (printf "<%s" $minInstallerTagProps) $ck.installer.version) -}}
-{{-   $tagPropsKeys = "" -}}
+{{-   $tagPropsWiring = false -}}
+{{- end -}}
+{{- $tagPropsKeys := "" -}}
+{{- if $tagPropsWiring -}}
+{{-   with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "cmp-tag-properties") -}}
+{{-     $tagPropsKeys = (.data | default dict).keys | default "" | trim -}}
+{{-   end -}}
 {{- end -}}
 {{- $tagPropsKind := "" -}}
 {{- $tagPropsConfig := "" -}}
-{{- if $tagPropsKeys -}}
+{{- if $tagPropsWiring -}}
 {{-   $tagPropsKind = ", RepoCustomPropertyValue" -}}
 {{-   $tagPropsConfig = "\n  github-provider-kog-config:\n    kinds: [Repository, PullRequest, RepoCustomPropertyValue]" -}}
 {{- end -}}
@@ -170,7 +176,7 @@ GONE under vcluster's syncer.
 {{-   $src := lookup "v1" "Secret" $pullNs $pull.secretName -}}
 {{-   $pullToken = index (($src | default dict).data | default dict) $pullKey | default "" -}}
 {{-   if not $pullToken -}}
-{{-     fail (printf "childKrateo.agents.registryPull: Secret %s/%s has no data key %q" $pullNs $pull.secretName $pullKey) -}}
+{{-     fail "childKrateo.agents.registryPull: the Secret it names has no data key of the name registryPull asks for" -}}
 {{-   end -}}
 {{-   $registryAuthYaml = printf "\nregistryAuth:\n  registries:\n  - repo: %s\n    username: %s\n    passwordRef:\n      name: %s\n      namespace: %s\n      key: token" ($pull.repo | default "oci://ghcr.io/krateo-agentiko/charts") ($pull.username | default "krateo") $pullSecret $childNs -}}
 {{- end -}}
@@ -203,7 +209,7 @@ GONE under vcluster's syncer.
      installer pin refuses the render instead of dropping the grant. */}}
 {{-   if $parentSSO -}}
 {{-     if semverCompare "<0.3.800-0" $ck.installer.version -}}
-{{-       fail (printf "childKrateo.installer.version %s is below 0.3.800: with agents and parent SSO on, the child installer must declare agentgateway-policies.toolWriters.groups, or it prunes the key silently. Raise childKrateo.installer.version to 0.3.800 or later." $ck.installer.version) -}}
+{{-       fail "childKrateo.installer.version is below 0.3.800: with agents and parent SSO on, the child installer must declare agentgateway-policies.toolWriters.groups, or it prunes the key silently. Raise childKrateo.installer.version to 0.3.800 or later." -}}
 {{-     end -}}
 {{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml ($parentSSO.claimGroups | toJson) -}}
 {{/* Readers (platform key parent-sso-readers) and agents on: REFUSED. The child's agent gateway admits "any request with a token this gateway
@@ -232,6 +238,16 @@ GONE under vcluster's syncer.
 {{- $serviceDeskFeature := "" -}}
 {{- $serviceDeskOwned := "" -}}
 {{- $serviceDeskValues := "" -}}
+{{- /* The OpenStack component is registered with the statusDataTemplate of its release (chart/files/openstack-status-data.yaml, one copy, vendored
+       from the release's compositiondefinition-openstack.yaml): it projects status.url and status.urlLabel, which the portal's "open" button reads,
+       and the health, credentialDrift and credentialRotation fields. The copy names the release it came from and is passed only when that is the
+       version the platform registers (childKrateo.openstack.version); any other version is registered as it always was, because its release may not
+       write these fields. hack/check-openstack-status-data.py (CI) holds the copy equal to its release and to the registered default. */ -}}
+{{- $osData := .Files.Get "files/openstack-status-data.yaml" | fromYaml -}}
+{{- $osStatusData := "" -}}
+{{- if eq ($osData.version | toString) ($ck.openstack.version | toString) -}}
+{{-   $osStatusData = printf "\n    statusDataTemplate:%s" (toYaml $osData.statusDataTemplate | nindent 4) -}}
+{{- end -}}
 {{- $serviceDeskComponent := "" -}}
 {{- $sdVerifyId := "" -}}
 {{- $sdHist := false -}}
@@ -242,7 +258,7 @@ GONE under vcluster's syncer.
 {{-   $sdName = required "instanceName is required for childKrateo.serviceDesk" $.Values.instanceName -}}
 {{-   $sdNs = printf "%s%s" ($sdp.namespacePrefix | default "zendesk-") $sdName -}}
 {{-   if or (gt (len $sdNs) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $sdName)) -}}
-{{-     fail (printf "childKrateo.serviceDesk: instanceName %q must be a DNS label and %q at most 63 characters, it names the organisation and its namespace in the child" $sdName $sdNs) -}}
+{{-     fail "childKrateo.serviceDesk: instanceName must be a DNS label and the namespace formed from it at most 63 characters, it names the organisation and its namespace in the child" -}}
 {{-   end -}}
 {{-   $sdRotate := ne (toString $sd.tokenRotation) "false" -}}
 {{-   $sdClient := $sd.oauthClientId | default "" -}}
@@ -268,7 +284,7 @@ GONE under vcluster's syncer.
      (zendesk-kog and zendesk-organisations) at 0.5.0. */}}
 {{-   $minInstallerDeskHistory := "0.3.875" -}}
 {{-   if and $sdHist (semverCompare (printf "<%s" $minInstallerDeskHistory) $ck.installer.version) -}}
-{{-     fail (printf "childKrateo.serviceDesk.history needs childKrateo.installer.version >= %s (the first child installer that pins zendesk-kog and zendesk-organisations 0.5.0; on an older one the organisation chart refuses the history key and the child's install fails). It is %s." $minInstallerDeskHistory $ck.installer.version) -}}
+{{-     fail (printf "childKrateo.serviceDesk.history needs childKrateo.installer.version >= %s (the first child installer that pins zendesk-kog and zendesk-organisations 0.5.0; on an older one the organisation chart refuses the history key and the child's install fails)." $minInstallerDeskHistory) -}}
 {{-   end -}}
 {{/* Version floor for the withheld-until-CRDs guard: installer 0.3.921 is the first release that reads components[].requiresKinds (the
      component is withheld until every named CRD exists, and is listed in the child's krateo-withheld-report ConfigMap (child installer
@@ -277,7 +293,7 @@ GONE under vcluster's syncer.
      zendesk-organisations render before the kinds it needs exist, so the render fails. */}}
 {{-   $minInstallerDeskKinds := "0.3.921" -}}
 {{-   if semverCompare (printf "<%s" $minInstallerDeskKinds) $ck.installer.version -}}
-{{-     fail (printf "childKrateo.serviceDesk needs childKrateo.installer.version >= %s (the first child installer with components[].requiresKinds, which withholds zendesk-organisations until the zendesk-kog kinds exist). It is %s." $minInstallerDeskKinds $ck.installer.version) -}}
+{{-     fail (printf "childKrateo.serviceDesk needs childKrateo.installer.version >= %s (the first child installer with components[].requiresKinds, which withholds zendesk-organisations until the zendesk-kog kinds exist)." $minInstallerDeskKinds) -}}
 {{-   end -}}
 {{-   $serviceDeskComponent = "\n  - name: zendesk-organisations\n    requiresKinds:\n    - zendeskrequestconversations.zendesk.ogen.krateo.io\n    - zendeskrequestreplies.zendesk.ogen.krateo.io\n    - zendeskrequesthistories.zendesk.ogen.krateo.io" -}}
 {{-   $sdVerifyId = toString ((($sd.verifyRequest | default dict).id) | default "") -}}
@@ -391,11 +407,11 @@ GONE under vcluster's syncer.
 {{- range $poolName, $pool := $cdcPools -}}
 {{-   if eq $cdcOverrides " {}" -}}{{- $cdcOverrides = "" -}}{{- end -}}
 {{-   if or (gt (len $poolName) 54) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $poolName)) -}}
-{{-     fail (printf "childKrateo.coreProvider.cdcPool: %q is not a pool name (a DNS label of at most 54 characters)" $poolName) -}}
+{{-     fail "childKrateo.coreProvider.cdcPool: a key is not a pool name (a DNS label of at most 54 characters)" -}}
 {{-   end -}}
-{{-   $poolWorkers := int (required (printf "childKrateo.coreProvider.cdcPool.%s.workers is required" $poolName) $pool.workers) -}}
-{{-   $poolMemReq := required (printf "childKrateo.coreProvider.cdcPool.%s.requests.memory is required" $poolName) (($pool.requests | default dict).memory) -}}
-{{-   $poolMemLim := required (printf "childKrateo.coreProvider.cdcPool.%s.limits.memory is required" $poolName) (($pool.limits | default dict).memory) -}}
+{{-   $poolWorkers := int (required "childKrateo.coreProvider.cdcPool.<pool>.workers is required" $pool.workers) -}}
+{{-   $poolMemReq := required "childKrateo.coreProvider.cdcPool.<pool>.requests.memory is required" (($pool.requests | default dict).memory) -}}
+{{-   $poolMemLim := required "childKrateo.coreProvider.cdcPool.<pool>.limits.memory is required" (($pool.limits | default dict).memory) -}}
 {{-   $cdcOverrides = printf "%s\n        %s:\n          workers: %d\n          resources:\n            requests:\n              memory: %s\n            limits:\n              memory: %s" $cdcOverrides $poolName $poolWorkers $poolMemReq $poolMemLim -}}
 {{- end -}}
 {{/* The child's core-provider audit records, written under the one switch childKrateo.auditRecords (see the audit block above). core-provider is a
@@ -426,11 +442,11 @@ GONE under vcluster's syncer.
 {{- /* The accepted combinations are enforced here, whether or not gating is on, and by the schema's CEL rule (a junctor cannot carry them in a CRD). */ -}}
 {{- $gaModes := list (list "Deny") (list "Audit") (list "Warn") (list "Audit" "Warn") -}}
 {{- if and $ga.validationActions (not (has $ga.validationActions $gaModes)) -}}
-{{-   fail (printf "childKrateo.gatedActions.validationActions must be empty, [Deny], [Audit], [Warn] or [Audit, Warn] in that order, got %v" $ga.validationActions) -}}
+{{-   fail "childKrateo.gatedActions.validationActions must be empty, [Deny], [Audit], [Warn] or [Audit, Warn] in that order" -}}
 {{- end -}}
 {{- range ($ga.actions | default list) -}}
 {{-   if and .validationActions (not (has .validationActions $gaModes)) -}}
-{{-     fail (printf "childKrateo.gatedActions.actions[%s].validationActions must be empty, [Deny], [Audit], [Warn] or [Audit, Warn] in that order, got %v" .capability .validationActions) -}}
+{{-     fail "childKrateo.gatedActions.actions[].validationActions must be empty, [Deny], [Audit], [Warn] or [Audit, Warn] in that order" -}}
 {{-   end -}}
 {{- end -}}
 {{- if $ga.enabled -}}
@@ -466,19 +482,19 @@ GONE under vcluster's syncer.
 {{-   $vuVersion := $vu.chartVersion | default "" -}}
 {{-   $vuVoice := $vu.voice | default "" -}}
 {{-   if not (has $vuProvider (list "vertex-live" "openai-realtime")) -}}
-{{-     fail (printf "childKrateo.voiceUi.provider is required while childKrateo.voiceUi.enabled is true: vertex-live or openai-realtime, the protocol the parent LLM gateway speaks upstream (this chart has no default for it), got %q" $vuProvider) -}}
+{{-     fail "childKrateo.voiceUi.provider is required while childKrateo.voiceUi.enabled is true: vertex-live or openai-realtime, the protocol the parent LLM gateway speaks upstream (this chart has no default for it)" -}}
 {{-   end -}}
 {{-   if not (regexMatch "^/[A-Za-z0-9._~/-]*$" $vuRoute) -}}
-{{-     fail (printf "childKrateo.voiceUi.routePath is required while childKrateo.voiceUi.enabled is true: the path prefix of the parent LLM gateway's realtime relay route (for instance /live/v1), starting with /, no query string (this chart has no default for it), got %q" $vuRoute) -}}
+{{-     fail "childKrateo.voiceUi.routePath is required while childKrateo.voiceUi.enabled is true: the path prefix of the parent LLM gateway's realtime relay route (for instance /live/v1), starting with /, no query string (this chart has no default for it)" -}}
 {{-   end -}}
 {{-   if lt $vuMax 60 -}}
-{{-     fail (printf "childKrateo.voiceUi.maxSessionSeconds is required while childKrateo.voiceUi.enabled is true: the hard cap on one voice session, an integer of at least 60 (this chart has no default for it), got %d" $vuMax) -}}
+{{-     fail "childKrateo.voiceUi.maxSessionSeconds is required while childKrateo.voiceUi.enabled is true: the hard cap on one voice session, an integer of at least 60 (this chart has no default for it)" -}}
 {{-   end -}}
 {{-   if not $vuVersion -}}
 {{-     fail "childKrateo.voiceUi.chartVersion is required while childKrateo.voiceUi.enabled is true: the version of the krateo-voice-ui chart the child installs" -}}
 {{-   end -}}
 {{-   if and $vuVoice (not (regexMatch "^[A-Za-z0-9_.-]{1,64}$" $vuVoice)) -}}
-{{-     fail (printf "childKrateo.voiceUi.voice must match ^[A-Za-z0-9_.-]{1,64}$ (or be left out for the provider's built-in voice), got %q" $vuVoice) -}}
+{{-     fail "childKrateo.voiceUi.voice must match ^[A-Za-z0-9_.-]{1,64}$ (or be left out for the provider's built-in voice)" -}}
 {{-   end -}}
 {{-   if not $coreAgents -}}
 {{-     fail "childKrateo.voiceUi.enabled needs the agents: the voice UI presents the tenant's client key to the parent LLM gateway, and that key exists only while childKrateo.agents.enabled is true. Enable the agents (platform key agents-enabled, or childKrateo.agents.enabled on a standalone install), or turn childKrateo.voiceUi.enabled off." -}}
@@ -486,7 +502,10 @@ GONE under vcluster's syncer.
 {{/*  An unset llm-gateway-url is already refused above for any child with agents on ("childKrateo.agents.llmGatewayUrl is required"), and the voice UI needs agents. */}}
 {{-   $gw := urlParse $agents.llmGatewayUrl -}}
 {{-   if or (ne (toString $gw.scheme) "https") (not $gw.host) -}}
-{{-     fail (printf "llm-gateway-url must be an https:// URL with a host to derive the voice relay from, got %q" $agents.llmGatewayUrl) -}}
+{{-     fail "llm-gateway-url must be an https:// URL with a host to derive the voice relay from" -}}
+{{-   end -}}
+{{-   if $gw.userinfo -}}
+{{-     fail "llm-gateway-url must not contain a user or password, the gateway key is the tenant's client key" -}}
 {{-   end -}}
 {{-   if not $ck.ingress.domain -}}
 {{-     fail "childKrateo.voiceUi.enabled needs the tenant edge: the voice UI is served under the portal host (<instanceName>.<ingress.domain>), and childKrateo.ingress.domain (platform key ingress-domain) is unset." -}}
@@ -526,7 +545,7 @@ GONE under vcluster's syncer.
 {{- $kcCfg := $ck.keycloak | default dict -}}
 {{- $kcSource := $kcCfg.source | default "profile" -}}
 {{- if not (has $kcSource (list "profile" "installer")) -}}
-{{-   fail (printf "childKrateo.keycloak.source %q must be profile or installer" $kcSource) -}}
+{{-   fail "childKrateo.keycloak.source must be profile or installer" -}}
 {{- end -}}
 {{- $kcSrc := $kcCfg.installerSource | default dict -}}
 {{- $kcInstaller := false -}}
@@ -537,7 +556,7 @@ GONE under vcluster's syncer.
 {{-     fail "childKrateo.keycloak.source installer is not available yet: it needs a child-sso-federation release that skips its own keycloak CompositionDefinition and Keycloak CR, and childKrateo.keycloak.installerSource.federationMinVersion (the first such release) is empty" -}}
 {{-   end -}}
 {{-   if semverCompare (printf "<%s" $kcFloor) $ck.ssoFederation.chart.version -}}
-{{-     fail (printf "childKrateo.keycloak.source installer needs child-sso-federation >= %s (childKrateo.keycloak.installerSource.federationMinVersion); childKrateo.ssoFederation.chart.version is %s" $kcFloor $ck.ssoFederation.chart.version) -}}
+{{-     fail "childKrateo.keycloak.source installer needs childKrateo.ssoFederation.chart.version to be at least childKrateo.keycloak.installerSource.federationMinVersion" -}}
 {{-   end -}}
 {{-   $kcBase := printf "%s.%s" (required "instanceName is required for ssoFederation" .Values.instanceName) $ck.ingress.domain -}}
 {{-   $kcCluster := $kcSrc.clusterName | default "keycloak-db" -}}
@@ -589,6 +608,7 @@ GONE under vcluster's syncer.
 {{-   end -}}
 {{-   $readerValues = printf "%s\n  portal:\n    readerGroups: %s" $readerValues ($rdGroups | toJson) -}}
 {{- end -}}
+{{/* HyperDX's usage statistics are switched off on every customer platform: a STRING, as the installer's schema types hyperdx.config as a map of strings. Not a setting; written beside defaultAlerts in componentValues.krateo-observability, so the node merges. */}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -623,7 +643,7 @@ components:
     tier: catalog
     registerOnly: true
     repo: %s
-    chart: %s
+    chart: %s%s
   - name: krateo-auth-basic
     kind: %s
     version: %q
@@ -688,6 +708,10 @@ componentValues:
   krateo-observability:
     defaultAlerts:
       containerLogs: false
+    clickstack:
+      hyperdx:
+        config:
+          USAGE_STATS_ENABLED: "false"
   # One controller per GitHub kind: all of them take 33 of a tenant's 100 pods, refusing
   # others in start order (frontend, on one child). Publishing needs exactly these two, and
   # the installer refuses to render a list without them.
@@ -716,7 +740,7 @@ componentValues:
   # release where .Values.components began honouring registerOnly and tier for a PINNED
   # component (before it, only version was read and this block was silently ignored).%s%s
 `
-  $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart
+  $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart $osStatusData
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   (printf "%s%s" $serviceDeskComponent $rolloutComponents)
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
@@ -725,6 +749,16 @@ componentValues:
   $tagPropsKind $tagPropsConfig
   $snowplowCPU $otelValues
   $frontendConfig (printf "%s%s" $serviceDeskValues $readerValues) $modelRouteYaml $registryAuthYaml -}}
+{{/* Assistants need the agent gateway: it is what checks the caller's identity. The installer values just built are read back (helper
+     assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
+{{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}
+{{/* incident-provider closedReason.writers (the account the alert pipeline writes closed-reason annotations as). Without it, from
+     incident-provider 0.22.0 an incident closed after a failed analysis is recorded as "closed by a person". The child installer's
+     schema declares the key from 0.3.980 and refuses it (additionalProperties: false) below, so older installers get nothing rendered. */}}
+{{- $minInstallerClosedReason := "0.3.980" -}}
+{{- if not (semverCompare (printf "<%s" $minInstallerClosedReason) $ck.installer.version) -}}
+{{-   $installerValues = replace "      createNamespace: false" "      createNamespace: false\n    closedReason:\n      writers:\n        - system:serviceaccount:krateo-system:krateo-alert-provider" $installerValues -}}
+{{- end -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
      non-empty ingress.domain: with no external domain there are no browser-facing
      SSO hosts / issuer to derive, so the child stays substrate-only (installer only).
@@ -756,7 +790,7 @@ componentValues:
       Openstack CR's apiVersion from it. A federation chart older than 0.1.26 does not read the key and applies its own pinned
       apiVersion, which is the second source this removes; so it is refused here. */}}
 {{-   if semverCompare "<0.1.26" $ck.ssoFederation.chart.version -}}
-{{-     fail (printf "childKrateo.ssoFederation.chart.version %s is below 0.1.26, the first child-sso-federation that takes the OpenStack version from childKrateo.openstack.version (openstack.compositionVersion); older releases apply a version of their own" $ck.ssoFederation.chart.version) -}}
+{{-     fail "childKrateo.ssoFederation.chart.version is below 0.1.26, the first child-sso-federation that takes the OpenStack version from childKrateo.openstack.version (openstack.compositionVersion); older releases apply a version of their own" -}}
 {{-   end -}}
 {{-   $base := printf "%s.%s" (required "instanceName is required for ssoFederation" .Values.instanceName) $ck.ingress.domain -}}
 {{-   $demoUser = $ck.ssoFederation.username | default $childUser -}}
@@ -838,7 +872,7 @@ openstack:
 {{-   end -}}
 {{-   if $osf.auditNotifications -}}
 {{-     if semverCompare "<0.4.0" $ck.ssoFederation.chart.version -}}
-{{-       fail (printf "childKrateo.ssoFederation.openstack.auditNotifications is set but childKrateo.ssoFederation.chart.version %s is below 0.4.0, the first child-sso-federation that takes it (openstack.auditNotifications.enabled); an older release would ignore it and no audit record would appear" $ck.ssoFederation.chart.version) -}}
+{{-       fail "childKrateo.ssoFederation.openstack.auditNotifications is set but childKrateo.ssoFederation.chart.version is below 0.4.0, the first child-sso-federation that takes it (openstack.auditNotifications.enabled); an older release would ignore it and no audit record would appear" -}}
 {{-     end -}}
 {{-     $ssoValues = printf "%s  auditNotifications:\n    enabled: true\n" $ssoValues -}}
 {{-   end -}}
@@ -854,7 +888,7 @@ openstack:
 {{-     end -}}
 {{-     $caKind := $caRef.kind | default "ConfigMap" -}}
 {{-     if not (has $caKind (list "ConfigMap" "Secret")) -}}
-{{-       fail (printf "childKrateo.ssoFederation.openstack.caBundleRef.kind %q must be ConfigMap or Secret" $caKind) -}}
+{{-       fail "childKrateo.ssoFederation.openstack.caBundleRef.kind must be ConfigMap or Secret" -}}
 {{-     end -}}
 {{-     $caMissing := list -}}
 {{-     if not $caRef.name -}}{{- $caMissing = append $caMissing "name" -}}{{- end -}}
@@ -863,7 +897,7 @@ openstack:
 {{-       fail (printf "childKrateo.ssoFederation.openstack.caBundleRef is set without its %s: both name (the ConfigMap or Secret) and key (the data key holding the PEM certificate) are required; use {} for the system trust store" (join " and " $caMissing)) -}}
 {{-     end -}}
 {{-     if semverCompare "<0.1.27" $ck.ssoFederation.chart.version -}}
-{{-       fail (printf "childKrateo.ssoFederation.openstack.caBundleRef is set but childKrateo.ssoFederation.chart.version %s is below 0.1.27, the first child-sso-federation that takes it (openstack.caBundleRef); an older release would ignore it" $ck.ssoFederation.chart.version) -}}
+{{-       fail "childKrateo.ssoFederation.openstack.caBundleRef is set but childKrateo.ssoFederation.chart.version is below 0.1.27, the first child-sso-federation that takes it (openstack.caBundleRef); an older release would ignore it" -}}
 {{-     end -}}
 {{-     $ssoValues = printf "%s  caBundleRef:\n    kind: %s\n    name: %s\n    key: %s\n" $ssoValues ($caKind | quote) ($caRef.name | quote) ($caRef.key | quote) -}}
 {{-   end -}}
@@ -879,7 +913,7 @@ openstack:
 {{-   if $pn.enabled -}}
 {{-     $netNs := $pn.networksNamespace | default "" | toString -}}
 {{-     if and $netNs (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $netNs)) -}}
-{{-       fail (printf "childKrateo.ssoFederation.openstack.platformNeutron.networksNamespace %q is not a valid namespace name" $netNs) -}}
+{{-       fail "childKrateo.ssoFederation.openstack.platformNeutron.networksNamespace is not a valid namespace name" -}}
 {{-     end -}}
 {{-     $readers := $pn.readerGroups | default ($parentSSO | default dict).claimGroups | default (list $mfaGroup) -}}
 {{-     if not (kindIs "slice" $readers) -}}
@@ -900,7 +934,7 @@ openstack:
       chart below 0.2.0 does not read osInterface (verified on 0.1.27: the key is accepted and ignored, so the bridges would silently
       keep internal), so such a chart is refused. */}}
 {{-   if semverCompare "<0.2.0" $ck.ssoFederation.chart.version -}}
-{{-     fail (printf "childKrateo.ssoFederation.chart.version %s is below 0.2.0, the first child-sso-federation that takes openstack.osInterface and openstack.underlayMTU as required keys; an older release would ignore osInterface and keep internal whatever the platform key os-interface says" $ck.ssoFederation.chart.version) -}}
+{{-     fail "childKrateo.ssoFederation.chart.version is below 0.2.0, the first child-sso-federation that takes openstack.osInterface and openstack.underlayMTU as required keys; an older release would ignore osInterface and keep internal whatever the platform key os-interface says" -}}
 {{-   end -}}
 {{-   $ssoValues = printf "%s  osInterface: %s\n  underlayMTU: %s\n" $ssoValues (include "selfservice-krateo.osInterface" . | quote) (include "selfservice-krateo.underlayMTU" .) -}}
 {{/*  keystone.backchannelLogout.enabled: OIDC Back-Channel Logout, so signing out of the platform ends the user's Horizon and
@@ -1077,7 +1111,7 @@ metadata:
      through the init manifests). Installer 0.3.854 pins the first portal (1.8.306) that does; 0.3.853 pins 1.8.305, which reads tenant-trial. */}}
 {{- $minInstallerTrialInfo := "0.3.854" -}}
 {{- if semverCompare (printf "<%s" $minInstallerTrialInfo) $ck.installer.version -}}
-{{-   fail (printf "childKrateo.installer.version must be >= %s: the child portal of older installers reads tenant-trial, which this chart no longer writes. It is %s." $minInstallerTrialInfo $ck.installer.version) -}}
+{{-   fail (printf "childKrateo.installer.version must be >= %s: the child portal of older installers reads tenant-trial, which this chart no longer writes." $minInstallerTrialInfo) -}}
 {{- end -}}
 {{- $installerEntry := dict
       "chart" (dict "name" $ck.installer.name "repo" $ck.installer.repo "version" $ck.installer.version)
@@ -1106,7 +1140,7 @@ metadata:
 {{- /* The first child-sso-federation release with identityProvider.mode external. A constant, not a value: the tenant's CR must not lower it. */ -}}
 {{-   $osFloor := "0.3.0" -}}
 {{-   if semverCompare (printf "<%s" $osFloor) $ck.ssoFederation.chart.version -}}
-{{-     fail (printf "childKrateo.openstackSso needs child-sso-federation >= %s (identityProvider.mode external), childKrateo.ssoFederation.chart.version is %s" $osFloor $ck.ssoFederation.chart.version) -}}
+{{-     fail (printf "childKrateo.openstackSso needs child-sso-federation >= %s (identityProvider.mode external): raise childKrateo.ssoFederation.chart.version" $osFloor) -}}
 {{-   end -}}
 {{-   $osBase := include "selfservice-krateo.portalHost" . -}}
 {{-   $osValues := printf `baseHost: %s
@@ -1137,7 +1171,7 @@ openstack:
 {{-   end -}}
 {{-   if $osf.auditNotifications -}}
 {{-     if semverCompare "<0.4.0" $ck.ssoFederation.chart.version -}}
-{{-       fail (printf "childKrateo.ssoFederation.openstack.auditNotifications is set but childKrateo.ssoFederation.chart.version %s is below 0.4.0, the first child-sso-federation that takes it (openstack.auditNotifications.enabled); an older release would ignore it and no audit record would appear" $ck.ssoFederation.chart.version) -}}
+{{-       fail "childKrateo.ssoFederation.openstack.auditNotifications is set but childKrateo.ssoFederation.chart.version is below 0.4.0, the first child-sso-federation that takes it (openstack.auditNotifications.enabled); an older release would ignore it and no audit record would appear" -}}
 {{-     end -}}
 {{-     $osValues = printf "%s  auditNotifications:\n    enabled: true\n" $osValues -}}
 {{-   end -}}
@@ -1336,7 +1370,8 @@ adminTokenSecret:
      vcluster config. The child-side name differs from the old init-manifest ConfigMap tenant-trial on purpose: vcluster deletes an
      init-manifest object when it leaves the manifests, which would race the sync writing the same name. */}}
 {{- $_ := set $cmByName (printf "/%s-trial-info" (include "selfservice-krateo.clusterName" .)) (printf "%s/tenant-trial-info" $childNs) -}}
-{{- if $tagPropsKeys -}}
+{{/* Static, rendered whenever the wiring is (see $tagPropsWiring above): the published list is data, not part of this configuration. */}}
+{{- if $tagPropsWiring -}}
 {{-   $_ := set $cmByName (printf "/%s-tag-properties" (include "selfservice-krateo.clusterName" .)) (printf "%s/cmp-tag-properties" $childNs) -}}
 {{- end -}}
 {{- $_ := set $cmMappings "byName" $cmByName -}}
@@ -1398,7 +1433,7 @@ adminTokenSecret:
 {{-   end -}}
 {{-   if regexMatch "\"patches\":\\[[^\\]]" (toJson $syncS) -}}{{- $proKeys = append $proKeys "sync.*.patches" -}}{{- end -}}
 {{-   if $proKeys -}}
-{{-     fail (printf "the child's control plane runs the open-source image (%s), which does not honour: %s. These keys only work in the pro image. Remove them (childKrateo.sleep is one), or set vcluster.controlPlane.statefulSet.image.repository to loft-sh/vcluster-pro in the ChildPlatformProfile." ($cpImage.repository | default "default") (join ", " $proKeys)) -}}
+{{-     fail (printf "the child's control plane runs the open-source image, which does not honour: %s. These keys only work in the pro image. Remove them (childKrateo.sleep is one), or set vcluster.controlPlane.statefulSet.image.repository to loft-sh/vcluster-pro in the ChildPlatformProfile." (join ", " $proKeys)) -}}
 {{-   end -}}
 {{- end -}}
 {{/* Step-up MFA (0.2.4): merge the apiserver --authentication-config flag + the
@@ -1582,7 +1617,10 @@ metadata:
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 spec:
-  refreshInterval: 50m
+  # Much shorter than the parent's own interval, on purpose. The parent mints a token every 50m and GitHub lets it live 60m, and the two
+  # intervals are not aligned: a copy made late in the parent's cycle is already up to 50m old. Copying every 5m keeps the oldest token a tenant
+  # holds at 55m; an interval of 10m or more can hand it an expired one. It reads a Secret in this cluster only, never GitHub.
+  refreshInterval: 5m
   secretStoreRef:
     kind: ClusterSecretStore
     name: {{ $gitStore }}

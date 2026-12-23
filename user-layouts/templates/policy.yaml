@@ -77,8 +77,9 @@ spec:
             })
           }
         ]
+{{ include "user-layouts.noAccessVariables" . | indent 4 }}
   generate:
-    - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.layout)'
+    - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.noAccess ? [] : variables.layout)'
 ---
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
@@ -117,5 +118,6 @@ spec:
             "subjects": dyn([{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": variables.user}])
           }
         ]
+{{ include "user-layouts.noAccessVariables" . | indent 4 }}
   generate:
-    - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.access)'
+    - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.noAccess ? [] : variables.access)'

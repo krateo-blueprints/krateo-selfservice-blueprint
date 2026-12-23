@@ -1,3 +1,0 @@
-### Changed
-- **In external mode (`childKrateo.openstackSso`) the `sso-federation` release is now the last entry of the child's helm list.** init-helm retries a failing entry forever and runs nothing behind it, so a fault in the OpenStack package no longer holds back the other entries. Own mode keeps its order.
-- **An existing child with OpenStack sign-in in external mode restarts its control plane once because of the order change** (the helm list is part of its configuration hash), a short interruption of that child's API; a child without OpenStack sign-in gets a byte-identical list and does not restart.

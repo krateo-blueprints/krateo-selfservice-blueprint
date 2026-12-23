@@ -6,7 +6,7 @@
 #
 #   usage: kind-vcluster-handover-rehearsal.sh [handover|automatic]
 #
-# What is real: core-provider 2.13.184 (crds, chart-inspector, the per-version Composition Dynamic Controllers), the loft vcluster charts
+# What is real: core-provider 2.13.187 (crds, chart-inspector, the per-version Composition Dynamic Controllers), the loft vcluster charts
 # 0.36.0 and 0.37.9 (charts.loft.sh), selfservice-krateo, child-platform-profile and child-platform-profile-crd at the published versions
 # (oci://ghcr.io/krateo-blueprints/charts), a SelfserviceKrateo composition with datastore etcd (a StatefulSet `<name>-etcd` on a PVC with
 # retention Delete, as a production child), and the parent's own helm upgrade that deletes the Vcluster at the old apiVersion and creates it at
@@ -42,7 +42,7 @@ case "$scenario" in handover|automatic|telemetry) ;; *) echo "usage: $0 [handove
 # telemetry: the published pair only (no vcluster or selfservice move); the profile then turns the syncer's telemetry off.
 if [ "$scenario" = telemetry ]; then : "${VC_OLD:=0.37.9}" "${SS_OLD:=0.2.164}" "${SS_NEW:=0.2.164}"; fi
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
-CORE_PROVIDER_VERSION="${CORE_PROVIDER_VERSION:-2.13.184}"
+CORE_PROVIDER_VERSION="${CORE_PROVIDER_VERSION:-2.13.187}"
 VC_OLD="${VC_OLD:-0.36.0}"; VC_NEW="${VC_NEW:-0.37.9}"
 SS_OLD="${SS_OLD:-0.2.146}"; SS_NEW="${SS_NEW:-0.2.163}"
 vv() { echo "v${1//./-}"; }

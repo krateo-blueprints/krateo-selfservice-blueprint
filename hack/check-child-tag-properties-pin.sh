@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The constant $minInstallerTagProps (chart/templates/vcluster.yaml), and the installer the profile pins, must both pin github-provider-kog-config
-# >= 0.26.0 and a github-provider-kog that serves RepoCustomPropertyValue on a valid oasgen pair (hack/check-child-tag-properties-pin.py).
-# An empty constant is closed: nothing to prove.
+# >= 0.26.0 and a github-provider-kog that serves RepoCustomPropertyValue on a valid oasgen pair (hack/check-child-tag-properties-pin.py):
+# every child installer at or above the constant gets the wiring, whether or not the parent has published the list.
+# An empty constant renders nothing: nothing to prove.
 # Pulls the installer chart anonymously from ghcr.io. Run from the repository root.
 #   --self-test  runs the pair rule on planted pins: the valid pairs pass, the three refused ones fail.
 set -euo pipefail

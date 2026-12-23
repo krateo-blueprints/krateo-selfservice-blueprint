@@ -28,7 +28,7 @@ deleted, held by the snapshot controller's finalizer. So a mismatch, or no defau
 {{-   if eq .metadata.name $class -}}{{- $policy = .deletionPolicy -}}{{- end -}}
 {{- end -}}
 {{- if ne $policy "Delete" -}}
-{{-   fail (printf "selfservice-platform etcd-snapshot-class: VolumeSnapshotClass %q %s; a class with deletionPolicy Delete is required, or every tenant's old snapshots stay in the cloud account" $class (ternary "does not exist" (printf "has deletionPolicy %s" $policy) (eq $policy ""))) -}}
+{{-   fail "selfservice-platform etcd-snapshot-class: the VolumeSnapshotClass it names does not exist or does not have deletionPolicy Delete; a class with deletionPolicy Delete is required, or every tenant's old snapshots stay in the cloud account" -}}
 {{- end -}}
 {{- $driver := "" -}}
 {{- range (lookup "snapshot.storage.k8s.io/v1" "VolumeSnapshotClass" "" "").items | default list -}}
@@ -42,7 +42,7 @@ deleted, held by the snapshot controller's finalizer. So a mismatch, or no defau
 {{-   end -}}
 {{- end -}}
 {{- if ne $provisioner $driver -}}
-{{-   fail (printf "selfservice-platform etcd-snapshot-class: VolumeSnapshotClass %q snapshots %s disks, but the etcd disk would take %s; make a %s class the cluster's default, or turn snapshots off" $class $driver (ternary "no StorageClass: the cluster has no default class" (printf "the default StorageClass %q (provisioner %s)" $default $provisioner) (eq $default "")) $driver) -}}
+{{-   fail "selfservice-platform etcd-snapshot-class: the VolumeSnapshotClass it names snapshots the disks of one CSI driver, but the etcd disk would be taken by another one (or the cluster has no default StorageClass); make a StorageClass of the driver of the snapshot class the cluster's default, or turn snapshots off" -}}
 {{- end -}}
 {{- $cluster := include "selfservice-krateo.clusterName" . -}}
 {{- $sts := printf "%s-etcd" $cluster -}}
@@ -55,10 +55,10 @@ deleted, held by the snapshot controller's finalizer. So a mismatch, or no defau
 {{- $maxAge := $snap.maxAgeHours | default 24 | int -}}
 {{- $alertAfter := $snap.alertAfterHours | default 26 | int -}}
 {{- if lt $alertAfter $maxAge -}}
-{{-   fail (printf "etcdSnapshots.alertAfterHours (%d) must not be less than etcdSnapshots.maxAgeHours (%d): the alert would fire on a healthy child" $alertAfter $maxAge) -}}
+{{-   fail "etcdSnapshots.alertAfterHours must not be less than etcdSnapshots.maxAgeHours: the alert would fire on a healthy child" -}}
 {{- end -}}
 {{- if gt $alertAfter 60 -}}
-{{-   fail (printf "etcdSnapshots.alertAfterHours (%d) is above 60, the most hourly windows an Alert can count" $alertAfter) -}}
+{{-   fail "etcdSnapshots.alertAfterHours must be at most 60, the most hourly windows an Alert can count" -}}
 {{- end -}}
 apiVersion: v1
 kind: ServiceAccount
@@ -182,7 +182,7 @@ spec:
        alert-provider reads, like llm-unpriced-*. The names go into a ClickHouse filter: a DNS label only. */ -}}
 {{- $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
 {{- if not (and (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Release.Namespace) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $cluster)) -}}
-{{-   fail (printf "the etcd snapshot Alert needs DNS labels for the namespace (%q) and the child (%q)" .Release.Namespace $cluster) -}}
+{{-   fail "the etcd snapshot Alert needs DNS labels for the namespace of this release and for the child's name" -}}
 {{- end }}
 ---
 apiVersion: observability.krateo.io/v1alpha1

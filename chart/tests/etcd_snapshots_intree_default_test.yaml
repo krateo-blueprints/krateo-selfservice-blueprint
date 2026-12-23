@@ -52,4 +52,4 @@ kubernetesProvider:
 tests:
   - it: names both classes and what to do
     asserts:
-      - failedTemplate: {errorPattern: 'snapshots pd.csi.storage.gke.io disks, but the etcd disk would take the default StorageClass "standard" \(provisioner kubernetes.io/gce-pd\)'}
+      - failedTemplate: {errorPattern: 'snapshots the disks of one CSI driver, but the etcd disk would be taken by another one'}

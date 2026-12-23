@@ -260,6 +260,7 @@
               }
             },
             "readyTimeoutSeconds": {"type": "integer", "minimum": 60, "maximum": 14400},
+            "integrityTimeoutSeconds": {"type": "integer", "minimum": 60, "maximum": 14400},
             "alertAfterDays": {"type": "integer", "minimum": 1, "maximum": 60},
             "counts": {
               "type": "array",
