@@ -1,37 +1,36 @@
 {{- /*
-Removes what the GeneratingPolicies leave behind when a person is removed (docs/user-layouts.md, "Lifecycle").
+Removes what the GeneratingPolicies leave behind (docs/user-layouts.md, "Lifecycle"). It is the ONE mechanism that removes a
+person's objects; the GeneratingPolicies only create and update (synchronize is off on both).
 
-  - The ConfigMap (the layout, with the person's saved data) is the main job. The layout policy cannot
-    synchronize, because with synchronize on Kyverno 1.19.2 reverts every write another manager makes to
-    the object (the saved layout). So this DeletingPolicy, run by Kyverno's cleanup controller on
-    `gc.schedule`, deletes it.
-  - Role and RoleBinding are normally deleted at once by the access policy's synchronize, which tracks them in
-    the background controller's MEMORY. This policy is the backstop for the cases that memory cannot cover,
-    each measured on kind with Kyverno v1.19.2:
-      * objects generated BEFORE the access policy existed: the access policy does not adopt an object that
-        carries another policy's label (pkg/cel/libs/context.go isManagedByPolicy), so they stay under
-        generate.kyverno.io/policy-name=krateo-user-layouts and are never synchronized;
-      * a trigger Secret deleted while the background controller was restarting: its in-memory cache of
-        downstream objects can be empty (observed once, not reproducible on demand), so nothing is deleted;
-      * a missed delete event.
-    It selects both policy names so all three cases are covered.
+  - The ConfigMap (the layout, with the person's saved data) is deleted when the person's session Secret is gone, and only then.
+    A person with no access keeps the ConfigMap and the saved layout: it is never deleted for that reason.
+  - The Role and the RoleBinding are deleted when the session Secret is gone, and ALSO when the person has no access: the same
+    two sources the GeneratingPolicies use (the access mark on the person's namespace, or an entry in the trial ledger,
+    administrators exempt), from the same helper (user-layouts.noAccessVariables in _helpers.tpl), so the two texts cannot drift apart.
+    The access policy does not synchronize: a sign-in or a scan creates nothing for a person with no access, and this policy removes.
+  - It also covers objects generated before the access policy existed and orphans of people removed earlier (each measured on kind
+    with Kyverno v1.19.2: the access policy does not adopt an object another policy labelled, pkg/cel/libs/context.go
+    isManagedByPolicy), so it selects the three policy names: the ConfigMap policy, the access policy of this chart (krateo-user-layouts-grant) and the access
+    policy name of the previous chart (krateo-user-layouts-access, synchronize on), whose objects stay behind when that policy is removed
+    (orphanDownstreamOnPolicyDelete) and are removed here like any other.
 
-What it deletes: an object in the layouts namespace that carries a generate.kyverno.io/policy-name of
-either policy, and only when the Secret named by its generate.kyverno.io/trigger-name label is NotFound in
-krateo-system. Every condition below must evaluate true for a delete:
-  1. the labels say the trigger is a Secret in krateo-system, with a name;
+What it deletes: an object in the layouts namespace that carries a generate.kyverno.io/policy-name of either policy, when
+  1. the labels say the trigger is a Secret in krateo-system, with a name ending -clientconfig;
   2. the krateo-system Namespace exists (so a lookup that cannot see the namespace is not "gone");
-  3. resource.Get of that Secret returned null.
+  3. and, for a ConfigMap: resource.Get of the trigger Secret returned null;
+     for a Role or RoleBinding: that, OR the person has no access (read from the Secret the label names: its groups annotation
+     and username label, the ledger entry, the namespace mark).
 resource.Get returns null ONLY for a NotFound (kyverno/sdk extensions/cel/libs/resource/impl.go:105).
 Forbidden, Unauthorized, a timeout or any other error is a CEL error; Kyverno's DeletingPolicy
 engine returns an error for the object when a condition errors (pkg/cel/policies/dpol/compiler/
 policy.go, match()) and the controller `continue`s without deleting it
-(pkg/controllers/deleting/controller.go:277-282, at v1.19.2). A lookup that fails therefore deletes
-nothing. Do not rewrite these conditions with `||`: in CEL `error || true` is true, which would turn
-a failed lookup into a delete.
+(pkg/controllers/deleting/controller.go:277-282, at v1.19.2). A read that fails therefore deletes nothing.
+The `||` in condition 3 joins two independent PROOFS (the Secret is NotFound, or no-access established from reads that all
+succeeded): `noAccess` is itself strict (see the helper), so a failed ledger, namespace or Secret read makes it an error and
+the object is kept. Do not add a `||` that joins anything that can hide a failed read: in CEL `error || true` is true.
 
-The Role/RoleBinding below is the whole grant: the cleanup controller may list and delete the three
-kinds in the layouts namespace, and `get` Secrets in krateo-system. Never list or watch Secrets.
+The Roles below are the whole grant: the cleanup controller may list and delete the three kinds in the layouts namespace, `get`
+Secrets in krateo-system, `get` the trial ledger ConfigMap by name, and `get` namespaces. Never list or watch Secrets.
 */}}
 {{- include "user-layouts.validate" . }}
 {{- if .Values.gc.enabled }}
@@ -42,9 +41,9 @@ metadata:
   annotations:
     policies.kyverno.io/title: Remove a removed person's layout
     policies.kyverno.io/description: >-
-      Deletes the ConfigMap (and any legacy Role and RoleBinding) that krateo-user-layouts generated
-      for a person once that person's <username>-clientconfig Secret is NotFound in krateo-system.
-      Any other lookup outcome deletes nothing.
+      Deletes the ConfigMap, Role and RoleBinding that the layout policies generated for a person once that
+      person's <username>-clientconfig Secret is NotFound in krateo-system, and the Role and RoleBinding (not the
+      ConfigMap) of a person with no access. Any read that fails deletes nothing.
 spec:
   schedule: {{ .Values.gc.schedule | quote }}
   deletionPropagationPolicy: Background
@@ -65,7 +64,7 @@ spec:
       matchExpressions:
         - key: generate.kyverno.io/policy-name
           operator: In
-          values: [krateo-user-layouts, krateo-user-layouts-access]
+          values: [krateo-user-layouts, krateo-user-layouts-access, krateo-user-layouts-grant]
   variables:
     - name: labels
       expression: object.metadata.?labels.orValue({})
@@ -80,6 +79,18 @@ spec:
       expression: dyn(resource.Get("v1", "secrets", variables.triggerNamespace, variables.triggerName))
     - name: triggerNamespaceObject
       expression: dyn(resource.Get("v1", "namespaces", "", variables.triggerNamespace))
+    # A Role or RoleBinding carries rules or roleRef; a ConfigMap never does. When in doubt an object counts as a ConfigMap,
+    # which is the safe side: it is then deleted only for a gone Secret.
+    - name: isAccessObject
+      expression: object.?rules.hasValue() || object.?roleRef.hasValue()
+    # The person's session Secret, the one the trigger label names. When it is gone there is nothing to read from it, and the stand-in
+    # below keeps every variable that reads it from erroring (a gone Secret is decided by condition `remove-it`, not by these).
+    - name: secret
+      expression: >-
+        variables.trigger != null ? variables.trigger : dyn({"metadata": dyn({"name": dyn("-clientconfig"), "annotations": dyn({}), "labels": dyn({})})})
+    - name: user
+      expression: variables.secret.metadata.?annotations[?"authn.krateo.io/username"].orValue("")
+{{ include "user-layouts.noAccessVariables" (dict "ctx" . "secret" "variables.secret") | indent 4 }}
   conditions:
     - name: trigger-is-a-human-session-secret
       expression: >-
@@ -87,8 +98,10 @@ spec:
         variables.triggerName != "" && variables.triggerName.endsWith("-clientconfig")
     - name: trigger-namespace-exists
       expression: variables.triggerNamespaceObject != null
-    - name: trigger-secret-is-gone
-      expression: variables.trigger == null
+    # ConfigMap: only a gone Secret. Role, RoleBinding: a gone Secret, or no access. See the header for why this `||` is safe.
+    - name: remove-it
+      expression: >-
+        variables.isAccessObject ? (variables.trigger == null || variables.noAccess) : variables.trigger == null
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -138,6 +151,55 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: krateo-user-layouts:kyverno-cleanup-trigger-read
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name }}
+    namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace }}
+---
+# The ledger, by name: one ConfigMap in its namespace, `get` only (user-layouts.noAccessVariables).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-user-layouts:kyverno-cleanup-ledger-read
+  namespace: {{ .Values.noAccess.ledger.namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ .Values.noAccess.ledger.configMap | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-user-layouts:kyverno-cleanup-ledger-read
+  namespace: {{ .Values.noAccess.ledger.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-user-layouts:kyverno-cleanup-ledger-read
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name }}
+    namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace }}
+---
+# The person's namespace (the access mark) is read by name, and a namespace is cluster-scoped: `get` on namespaces, nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-user-layouts:kyverno-cleanup-namespace-read
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: krateo-user-layouts:kyverno-cleanup-namespace-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: krateo-user-layouts:kyverno-cleanup-namespace-read
 subjects:
   - kind: ServiceAccount
     name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name }}
