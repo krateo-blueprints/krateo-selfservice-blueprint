@@ -214,7 +214,7 @@ GONE under vcluster's syncer.
 {{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml ($parentSSO.claimGroups | toJson) -}}
 {{-   end -}}
 {{/* mcpServerSubjects.clickhouse-mcp-server.groups: the database tool admits only the administrators' groups
-     (selfservice-krateo.childAdminGroups, the list the platform status page reads too). Needs installer 0.3.800+, which declares
+     (selfservice-krateo.customerAdminGroups, the list the platform status page reads too). Needs installer 0.3.800+, which declares
      the key (an older one prunes it silently), so an older installer pin refuses the render. */}}
 {{-   if semverCompare "<0.3.800-0" $ck.installer.version -}}
 {{-     fail (printf "childKrateo.installer.version %s is below 0.3.800: with agents on, the child installer must declare agentgateway-policies.mcpServerSubjects, or it prunes the key silently. Raise childKrateo.installer.version to 0.3.800 or later." $ck.installer.version) -}}
@@ -222,7 +222,7 @@ GONE under vcluster's syncer.
 {{/* One fixed entry beyond the administrators' groups: krateo:alert-provider, the login the automatic incident analysis runs under (not a
      person's group; without it the analysis gets no logs). It is added here and not in the helper, so the platform status page's
      readers stay the administrators' groups only. */}}
-{{-   $dbGroups := append (include "selfservice-krateo.childAdminGroups" $ | fromJsonArray) "krateo:alert-provider" -}}
+{{-   $dbGroups := append (include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray) "krateo:alert-provider" -}}
 {{-   $modelRouteYaml = printf "%s\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: %s" $modelRouteYaml ($dbGroups | toJson) -}}
 {{-   with $ck.ingress.domain -}}
 {{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - https://%s.%s" $modelRouteYaml (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
@@ -269,8 +269,7 @@ GONE under vcluster's syncer.
 {{-   end -}}
 {{-   $sdGroups := $sd.requesterGroups | default list -}}
 {{-   if not $sdGroups -}}
-{{-     $sdGroups = splitList "," (include "selfservice-krateo.adminGroups" $) -}}
-{{-     if $parentSSO -}}{{- $sdGroups = concat $sdGroups $parentSSO.claimGroups -}}{{- end -}}
+{{-     $sdGroups = include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray -}}
 {{-   end -}}
 {{-   $sdSecret := $sdp.tokenSecret | default dict -}}
 {{-   $sdBase := $sdp.baseUrl | default "" -}}
@@ -1284,7 +1283,7 @@ adminTokenSecret:
      `admins` group, plus the instance's parent-SSO group when parent SSO is on (the same two groups the service desk
      uses). Same chart repository and tag as this chart. Off renders no entry. */}}
 {{- if (($ck.platformStatus | default dict).enabled | default false) -}}
-{{-   $psGroups := include "selfservice-krateo.childAdminGroups" $ | fromJsonArray -}}
+{{-   $psGroups := include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray -}}
 {{-   $helm = append $helm (dict
         "chart" (dict "name" "child-platform-status" "repo" "oci://ghcr.io/krateo-blueprints/charts" "version" .Chart.Version)
         "release" (dict "name" "platform-status" "namespace" $childNs)

@@ -619,11 +619,13 @@ break fails the render. Group strings, not object names: no object of this chart
 {{- join "," $out -}}
 {{- end -}}
 
-{{/* The groups that administer a child platform: the entries of adminGroups plus, with parent SSO on, the instance's own claim
-     groups (parentSSO.claimGroups). One list for every consumer that admits only the administrators: the platform status page's
-     readerGroups and the agent gateway's database tool. Emitted as a JSON list (read it with fromJsonArray). An empty result
-     fails the render, so a consumer never receives an empty list. */}}
-{{- define "selfservice-krateo.childAdminGroups" -}}
+{{/* The customer's administrators, as the child's tokens name them: the entries of adminGroups plus, with parent SSO on, the instance's
+     claim groups (parentSSO.claimGroups, the group of ALL the customer's members). The one place that says who administers a
+     customer platform: the platform status page's readers, the service desk's requesters and the agent gateway's database tool
+     read it, and nothing else spells this list. It is right while every member is an administrator. A customer that has members who
+     are not administrators (readers) changes exactly this place: the claim groups must then name the administrators only. Emitted as a
+     JSON list (read it with fromJsonArray). An empty result fails the render, so a consumer never receives an empty list. */}}
+{{- define "selfservice-krateo.customerAdminGroups" -}}
 {{- $groups := splitList "," (include "selfservice-krateo.adminGroups" $) -}}
 {{- $sso := include "selfservice-krateo.parentSSO" $ | fromYaml -}}
 {{- if $sso -}}{{- $groups = concat $groups ($sso.claimGroups | default list) -}}{{- end -}}
