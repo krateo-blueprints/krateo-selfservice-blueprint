@@ -5,6 +5,9 @@ guard and the portal have ONE source. No secret data. Lives in {{ .Values.settin
 ConfigMap there could be edited by them to add groups to approverGroups. Approvers get `get` on this one name
 (templates/approver-rbac.yaml).
   approverGroups   JSON array of the groups whose members may approve (the policies' approverGroups).
+  decide.reject    "true": a fact about this release, not a setting. The record guard rendered next to this ConfigMap enforces the
+                   rejection rules (8, 9, 10, 47, 49), so the portal may offer "Reject". A constant: no value switches it, and the guard
+                   has no switch either (record-policy.yaml is always rendered). A release whose guard did not enforce them leaves the key out.
 */}}
 {{- if eq .Values.settingsNamespace .Values.recordNamespace }}
 {{- fail "settingsNamespace must not be recordNamespace: approvers can patch every ConfigMap in the record namespace" }}
@@ -18,3 +21,4 @@ metadata:
     app.kubernetes.io/part-of: krateo-blueprint-rollout
 data:
   approverGroups: {{ .Values.approverGroups | toJson | quote }}
+  decide.reject: "true"

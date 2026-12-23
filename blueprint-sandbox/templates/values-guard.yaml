@@ -125,7 +125,7 @@ spec:
         has(request.userInfo.groups) ? request.userInfo.groups : []
     - name: isApprover
       expression: >-
-        {{ .Values.approverGroups | toJson }}.exists(g, g in variables.groups)
+        {{ .Values.approverGroups | toJson }}.exists(g, g in variables.groups) && !({{ .Values.delegatedGroup | quote }} in variables.groups)
     - name: hasStepUp
       expression: >-
         {{ .Values.valuesGuard.stepUpGroup | quote }} in variables.groups

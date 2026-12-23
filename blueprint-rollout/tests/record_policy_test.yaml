@@ -124,7 +124,7 @@ tests:
           value: object.metadata.name.substring(4)
       - equal:
           path: spec.variables[?(@.name == "isApprover")].expression
-          value: has(request.userInfo.groups) && ["ops"].exists(g, g in request.userInfo.groups)
+          value: has(request.userInfo.groups) && ["ops"].exists(g, g in request.userInfo.groups) && !("krateo:principal:delegated" in request.userInfo.groups)
       - matchRegex:
           path: spec.variables[?(@.name == "tested")].expression
           pattern: 'resource\.Get\("v1", "configmaps", "platform-config", "rollout"\)'
@@ -325,3 +325,17 @@ tests:
       - equal:
           path: spec.variables[?(@.name == "levelKeys")].expression
           value: '["urn:example:high","urn:example:low","urn:krateo:loa:2"]'
+
+  - it: the reserved groups are built in and an extra group adds to them
+    set:
+      extraReservedGroups: [internal.example.io]
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "reservedHit")].expression
+          pattern: '"core.krateo.io"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "reservedHit")].expression
+          pattern: '"internal.example.io"'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "reservedHit")].expression
+          pattern: '"github.krateo.io"'
