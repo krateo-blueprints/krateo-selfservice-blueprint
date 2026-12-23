@@ -187,7 +187,16 @@ PY
 )"
                # END strip-patch
                case "$patch" in
-                 noclaim) echo "$T   ::warning:: kept ${cand}: it holds no name claim, so it cannot be stripped without losing its owner (authn keeps such a Secret too)" ;;
+                 noclaim) # No claim (or, with exact usernames, no username annotation): there is no name to keep, and nobody could prove whose the Secret
+                          # is once its certificate is gone, so a strip would leave a Secret nobody owns. It is deleted, as it was before the strip existed:
+                          # the person must have no working key after the trial. The delete policy admits it only for such a Secret.
+                          if "${K[@]}" delete secret "$cand" -n "$CREDIT_NS" --ignore-not-found >/dev/null 2> "$TMPD/err"; then
+                            echo "$T   deleted ${cand}: it holds no name claim, so there is nothing to keep (${verdict#strip })"
+                          elif grep -q "ValidatingAdmissionPolicy 'trial-reaper-delete'" "$TMPD/err"; then
+                            echo "$T   ::warning:: ${cand} left in place: refused by the reaper's delete policy (not provably a person's, or it gained a claim meanwhile)"
+                          else
+                            echo "$T ERROR: cannot delete secret ${cand}: $(cat "$TMPD/err")"; exit 1
+                          fi ;;
                  done)    echo "$T   ${cand} is already stripped" ;;
                  *)       if "${K[@]}" patch secret "$cand" -n "$CREDIT_NS" --type merge -p "$patch" >/dev/null 2> "$TMPD/err"; then
                             echo "$T   stripped ${cand}: certificate and key removed, claim kept (${verdict#strip })"

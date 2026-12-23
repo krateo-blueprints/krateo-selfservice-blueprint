@@ -143,7 +143,8 @@ Two sources, either one is enough:
   - ledger: an entry for the person in <noAccess.ledger.namespace>/<noAccess.ledger.configMap> (the trial ledger). The key is the
     same expression tenant-trial-relogin uses: the Secret's name without "-clientconfig", which for a canonical Secret (the only
     kind this policy matches) is the username. Administrators (the groups of the annotation, with or without the slash) are exempt,
-    by the same expression as the trial clean-up. A missing ledger allows. A ledger that cannot be read, or that is garbled,
+    by the same expression as the trial clean-up. A missing ledger, a ledger without data, an entry with an EMPTY value and a person
+    without an entry all allow. A non-empty value of any kind (also one that is not a time) is an entry. A ledger that cannot be read
     fails the evaluation: Kyverno then generates and changes NOTHING on that run (a person who has it keeps it; nobody new gets it)
     and the next sign-in or scan retries.
   - mark: label identity.krateo.io/access=none on the person's namespace.
