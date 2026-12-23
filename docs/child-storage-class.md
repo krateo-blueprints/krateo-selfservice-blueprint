@@ -14,9 +14,12 @@ When a class is applied, it goes to:
 | Volume | Where it is written |
 |---|---|
 | The control store (etcd, or SQLite) | the Vcluster's `volumeClaim.storageClass` |
-| ClickHouse and its keeper | the child installer's `krateo-observability` values, `dataVolumeClaimSpec.storageClassName` |
+| ClickHouse and its keeper | the child installer's `krateo-observability` values, `dataVolumeClaimSpec.storageClassName` (keeper from installer 0.3.982) |
+| MongoDB behind the dashboard | the same node, `mongodb.spec.statefulSet.spec.volumeClaimTemplates`: `data-volume` (10G) and `logs-volume` (2G), each with the class. The list replaces the operator's own two entries, so both are written whole with the operator's default sizes; the key changes a class and no size (from installer 0.3.982) |
 | Keycloak's database, when the child has its own | the child installer's `keycloak.db.cloudnativepg.storage.storageClass` |
 | The etcd snapshot job | it checks the named class's provisioner against the VolumeSnapshotClass driver, instead of the cluster default's |
+
+A platform that was created with a class also gets it on ClickHouse, its keeper and Keycloak's database when it is rendered again (so does a platform whose control store was set to a class by hand); MongoDB refuses a changed claim on an existing platform, which is why the other places follow the control store and never the key.
 
 Left out or empty, nothing changes: every render is what it was before the key existed.
 
@@ -44,6 +47,7 @@ refused by the API and the upgrade would fail. So what the namespace holds decid
 - A class the cluster does not have: vcluster rewrites the class name of a claim made inside the child to a prefixed name,
   and the claim stays Pending without a word. The render names the class and says the cluster has none of that name.
 - A `childKrateo.installer.version` older than the first that accepts the class keys of every volume it creates.
+- Volume claims of this platform's components (vcluster's managed-by label) that are still in the namespace on another class, from an earlier platform of the same name: a new platform would take them over, old data included. The sentence names them and says to back them up or remove them first. Claims on the asked class, and claims without the label, do not stop it.
 - A name that is not a StorageClass name (a render with no cluster can check only this).
 
 ## The status
@@ -58,6 +62,5 @@ the installer's.
 ## Not covered here
 
 - A platform that exists keeps the volumes it has. Moving one to another class is a copy of its data, not a render.
-- Platform parts whose child installer schema has no storage class key yet (MongoDB behind the dashboard, the agents' database)
-  are not written; the key does not ship before the installer accepts them.
+- The database of the agents (the bundled PostgreSQL of the agent runtime): the child installer has no storage class key for it. With agents on, the status reason says that this one volume still takes the default class.
 - OpenStack's volumes (database and image store) come from the child-sso-federation release, which is a second change.

@@ -881,7 +881,7 @@ COLLECTION reads, for the reason given at selfservice-krateo.etcd.
 {{-     $reason = ternary (printf "the platform exists and its control store was created with class %s; a platform keeps the class it was created with, the key applies to new platforms only" $claimClass) "the platform exists and its control store was created without a class; a platform keeps the class it was created with, the key applies to new platforms only" (ne $claimClass "") -}}
 {{-   end -}}
 {{- else if eq $state "claim-only" -}}
-{{-   if $asked -}}{{- $reason = "the control store's volume claim exists without its StatefulSet (deleted for a repair?); the class it was created with can't be read from the claim, so none is applied" -}}{{- end -}}
+{{-   if $asked -}}{{- $reason = "the volume claim of the control store exists without its StatefulSet (deleted for a repair?); the class it was created with cannot be read from the claim, so none is applied" -}}{{- end -}}
 {{- else if $asked -}}
 {{-   if not (regexMatch "^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$" $asked) -}}
 {{-     fail (printf "childKrateo.storageClass %q is not a valid StorageClass name (lower-case letters, digits, '-' and '.', at most 253 characters)" $asked) -}}
@@ -895,11 +895,28 @@ COLLECTION reads, for the reason given at selfservice-krateo.etcd.
 {{-       fail (printf "childKrateo.storageClass is %q, but the cluster has no StorageClass of that name. A new platform's volumes would not be created (or would take another class unnoticed). Name an existing class, or remove the key to use the cluster's default." $asked) -}}
 {{-     end -}}
 {{-   end -}}
+{{-   if $answered -}}
+{{/*   Leftovers: claims of this platform's COMPONENTS (vcluster labels what it syncs to the host with its managed-by label) that are
+       still there on another class, from a platform that was deleted and is being created again under the same name. A new platform
+       would take them over, with the old data in them, and its volumes would be on two classes. The control store's own claims are
+       not looked at here (they make the state claim-only above). Refused, naming them; the sentence says what to do. */}}
+{{-     $left := list -}}
+{{-     range (lookup "v1" "PersistentVolumeClaim" $.Release.Namespace "").items | default list -}}
+{{-       if and (eq (index ((.metadata.labels) | default dict) "vcluster.loft.sh/managed-by" | default "") $cluster) (ne ((.spec | default dict).storageClassName | default "") $asked) -}}
+{{-         $left = append $left .metadata.name -}}
+{{-       end -}}
+{{-     end -}}
+{{-     if $left -}}
+{{-       fail (printf "childKrateo.storageClass is %q, but volume claims of an earlier platform of this name are still in namespace %s on another class: %s. A new platform would take them over, old data included. Back them up or remove them first, then render again." $asked $.Release.Namespace (join ", " (sortAlpha $left))) -}}
+{{-     end -}}
+{{-   end -}}
 {{-   $floor := "0.3.982-0" -}}
 {{-   if semverCompare (printf "<%s" $floor) $ck.installer.version -}}
 {{-     fail (printf "childKrateo.storageClass needs childKrateo.installer.version >= %s (the first child installer whose schema accepts the storage class of every volume it creates). It is %s. Raise the installer, or remove the key." $floor $ck.installer.version) -}}
 {{-   end -}}
 {{-   $applied = $asked -}}
+{{/*   One volume is not covered: the agents' own database (the bundled PostgreSQL of the agent runtime) has no class key in the child installer's schema. With agents on it takes the cluster's default class, and the status says so (no silent gap). */}}
+{{-   if (($ck.agents | default dict).enabled | default false) -}}{{- $reason = "the database of the agents still takes the default class of the cluster: the child installer has no storage class key for it" -}}{{- end -}}
 {{- end -}}
 {{- dict "state" $state "asked" $asked "applied" $applied "reason" $reason | toJson -}}
 {{- end -}}

@@ -45,3 +45,21 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: 'storageClassName: "enc-a"'}
+  - it: the keeper takes the class
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: 'keeper:\n          spec:\n            dataVolumeClaimSpec:\n              storageClassName: "enc-a"'}
+  - it: MongoDB gets both volumes with the operator's own sizes, each on the class
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: 'name: data-volume\n                  spec:\n                    accessModes: \[ReadWriteOnce\]\n                    storageClassName: "enc-a"\n                    resources:\n                      requests:\n                        storage: 10G\n                - metadata:\n                    name: logs-volume\n                  spec:\n                    accessModes: \[ReadWriteOnce\]\n                    storageClassName: "enc-a"\n                    resources:\n                      requests:\n                        storage: 2G'}
+  - it: the HyperDX switch stays in the same clickstack node, and the dead global key never appears
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: 'USAGE_STATS_ENABLED: "false"\n      clickhouse:'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: 'storageClassName: "enc-a"[\s\S]*global'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '\n    global:'}
+
