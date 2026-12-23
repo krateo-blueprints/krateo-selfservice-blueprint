@@ -1,0 +1,33 @@
+# HyperDX's usage statistics are off on every customer platform: a string "false" under the krateo-observability node, merged beside
+# defaultAlerts (never replacing it), in both datastore variants. Not a setting.
+suite: a child turns HyperDX usage statistics off
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+tests:
+  - it: writes USAGE_STATS_ENABLED as the string false, beside defaultAlerts (SQLite)
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "\\n  krateo-observability:\\n    defaultAlerts:\\n      containerLogs: false\\n    clickstack:\\n      hyperdx:\\n        config:\\n          USAGE_STATS_ENABLED: \"false\"\\n"
+  - it: the same on an etcd child
+    set: {datastore: etcd}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "\\n          USAGE_STATS_ENABLED: \"false\"\\n"
+  - it: a CR cannot turn it on (it is not a key of the composition)
+    set: {childKrateo.usageStats: true}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "USAGE_STATS_ENABLED: \"?true"
