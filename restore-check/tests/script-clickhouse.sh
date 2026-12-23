@@ -87,6 +87,9 @@ case "$cmd" in
         printf '%s\n' "$DEF" ;;
       *"SYSTEM STOP MERGES"*) [ -z "${RESTORE_HANG:-}" ] || exit 124 ;;
       *"FINAL"*) echo "${FINAL_COUNT:-100}" ;;
+      *"minIf("*) echo "${OLDEST_EPOCH:-1797555600}" ;;
+      *"countIf(toUnixTimestamp(event_time) = 0)"*) echo "${ZERO_ROWS:-0}" ;;
+      *"countIf(toUnixTimestamp(event_time) > "*) echo "${FUTURE_ROWS:-1}" ;;
       *"min(event_time)"*) echo "${OLDEST_EPOCH:-1797555600}" ;;
       *"toUnixTimestamp"*) echo "${NEWEST_EPOCH:-1797559200}" ;;
       *"SELECT count()"*) echo "${COUNT:-100}" ;;
@@ -218,6 +221,16 @@ run audit OLDEST_EPOCH=1797600000
 check "an oldest record later than the newest is verify_failed" "$(J '.result + "/" + .reason')" "failed/verify_failed"
 run audit NEWEST_EPOCH=1797560000
 check "a newest record later than the end of the backup that holds it is verify_failed" "$(J '.result + "/" + .reason')" "failed/verify_failed"
+run audit ZERO_ROWS=3
+check "rows without a time are left out of the oldest value and counted: the run passes" "$(J '.result + "/" + (.rows_without_time|tostring)')" "ok/3"
+contains "and the log says which table and column" "$(cat "$work/stderr")" "3 rows of exampledb.events have no time in event_time"
+run audit ZERO_ROWS=0
+check "no such row: the field is left out" "$(J 'has("rows_without_time")')" false
+run audit NEWEST_EPOCH=0 ZERO_ROWS=7
+check "ALL rows without a time is red, and says so" "$(J '.reason')" verify_failed
+contains "with the sentence about every row" "$(cat "$work/stderr")" "every row of exampledb.events has no time"
+run audit NEWEST_EPOCH=1797560000 FUTURE_ROWS=4
+contains "rows beyond the backup's end are counted and the distance of the newest is named" "$(cat "$work/stderr")" "4 rows of exampledb.events are later than the end of the backup that holds them; the newest value of event_time is 770 s after that end"
 render "$work/cfgc" --set sets.audit.sealChain.enabled=true --set sets.audit.sealChain.sealTable=default.krateo_audit_seal --set sets.audit.sealChain.wormTable=default.krateo_audit_worm \
   --set 'sets.audit.tables={exampledb.events,default.krateo_audit_seal,default.krateo_audit_worm}'
 META3=$(jq -nc --argjson e "$ENTRY_PLAIN" '{path: "bkt/pre/audit/c1/b2/metadata.json", line: ({set:"audit",chain:"c1",id:"b2",kind:"full",base:"c1",end_time:"2026-12-18T02:00:30Z",clickhouse_version:"26.1.2.3",tables:{"exampledb.events":$e,"default.krateo_audit_seal":$e,"default.krateo_audit_worm":$e}} | tojson)}')
@@ -394,6 +407,7 @@ run audit NO_BACKUP=1
 check "no complete backup is download" "$(J '.reason')" download
 run audit READ_HANG=1
 check "a read that hits its limit is timeout" "$(J '.reason')" timeout
+contains "with the network rule on, the message says what the rule allows and which values to set" "$(cat "$work/stderr")" "networkPolicy.allowPrivate / networkPolicy.storePorts"
 run audit RESTORE_HANG=1
 check "a restore that hits its limit is timeout" "$(J '.reason')" timeout
 check "and the pod is still deleted" "$(grep -c 'delete pods' "$work/calls")" 1
