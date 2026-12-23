@@ -61,7 +61,7 @@ What happens: nothing new is generated (namespace, onboarding binding, layout bi
 updated after the namespace was deleted. Removed at once: the person's right to their own dashboard layout (the layout Role and RoleBinding,
 whose policy has synchronize on). Stays: the namespace, the onboarding binding (until the writer deletes it once; after that it stays deleted)
 and the saved layout ConfigMap. Any other label value, a missing ledger or an entry removed gives access back at the next sign-in or
-scan (the namespace-triggered policies in `krateo-capability-roles` react at once). A ledger that exists but cannot be read changes nothing
+scan (the namespace-triggered policies in `krateo-capability-roles` react at once). Until the identity component sets this label itself, a platform administrator sets it when deactivating a person, before deleting the person's bindings. Signing in treats a ledger that cannot be read as "allowed", generating treats it as "nothing new"; both are on purpose. A ledger that exists but cannot be read changes nothing
 on that run.
 
 Concurrent writers: patching a key is a merge patch and safe in parallel; replacing the whole ConfigMap drops other entries and with them
