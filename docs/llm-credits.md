@@ -114,7 +114,7 @@ data:
   the decisions and blocks nobody. Switching blocking off RELEASES: the next pass takes back every suspension it set itself (state
   `suspended` with reason `trial_exhausted` or `monthly_limit`), writes the entry as `active`, sends `LLMCreditRestored`, and the SUMMARY line says how many
   were released and how many are still suspended for another reason (an entry with any other reason is left as it is). A release needs no spend
-  figure from showback. While the whole reaper is in practice mode (`DRY_RUN` true) the pass writes nothing else: no figures, no notice. Blocking and
+  figure from showback. While the whole reaper is in practice mode (`DRY_RUN` true) the pass writes nothing else: no figures, no notice, unless `blockOverLimit: false` is set explicitly (then the figures and notices go on, see below). Blocking and
   tearing down expired trials are two switches, see [Two switches](#two-switches-blocking-and-tearing-down).
 
 ## Two switches: blocking and tearing down
@@ -130,11 +130,12 @@ The reaper does two things that were once one switch (`dryRun`): it **blocks** a
 | `true` | `true` | unset | **live** | practice mode |
 | `true` | unset | `true` | practice mode | live |
 | `false` | `false` | unset | practice mode | live |
+| `true` | `false` | unset | practice mode, **notices on** | practice mode |
 
 The reaper's environment carries the answers: `DRY_CREDITS` and `DRY_TEARDOWN`, and `DRY_RUN`, which is `true` only when both are in practice mode.
 `DRY_RUN` true is the master: a `kubectl exec ... env DRY_RUN=1 ...` pass is safe on a reaper with live switches.
 
-* **Practice mode of blocking.** Nobody is blocked: no key gets `suspended` and the gateway keeps answering. While the whole reaper is in practice mode (`dryRun: true`, both switches left out) nothing is written
+* **Practice mode of blocking.** Nobody is blocked: no key gets `suspended` and the gateway keeps answering. While the whole reaper is in practice mode (`dryRun: true`, `blockOverLimit` left out) nothing is written
   and no notice is sent, except the release of earlier suspensions (above). **Setting `blockOverLimit: false` explicitly** turns the notices on without blocking
   anybody and without touching tearing down (the first step of a roll-out; the pod's `DRY_NOTICES` is then `false`); while tearing down is live (`tearDownExpired: true`) the entries are kept current
   and the 80 % / 100 % notices are sent (the 100 % one says that access continues). Each notice is sent once per window and mark, also when blocking is switched on or off in between. The pass still reads every customer's spend and ends with one log line that counts, without names, who is at or over the allowance now:

@@ -661,6 +661,28 @@ class Notices(unittest.TestCase):
         self.assertEqual([x[0] for x in ev2], ["LLMCreditNotice100"])
         self.assertEqual(self.entry(data2)["state"], "active")   # nobody is blocked
 
+    def test_step_three_back_to_step_one_releases_and_the_wording_changes(self):
+        # blocked (blocking on) with the 100 % notice already sent as "suspended"; blocking is then set false with the notices on
+        ev, data = self.run_pass([self.row()], {"example": 9.0}, prior={}, dry=False)
+        self.assertEqual([x[0] for x in ev if x[0].startswith("LLMCreditNotice")], ["LLMCreditNotice100"])
+        self.assertIn("suspended", [x[2] for x in ev if x[0] == "LLMCreditNotice100"][0])
+        self.assertEqual(self.entry(data)["state"], "suspended")
+        ev2, data2 = self.run_pass([self.row()], {"example": 9.0}, prior=data, dry=True, master_dry=True, notices_dry=False)
+        self.assertEqual([x[0] for x in ev2], ["LLMCreditRestored"])   # released, and the notice is not sent twice
+        e = self.entry(data2)
+        self.assertEqual(e["state"], "active")
+        self.assertTrue(e["notice100At"])
+        # a customer who is over the allowance and was never blocked gets the 100 % notice in the wording of "access continues"
+        ev3, _ = self.run_pass([self.row("tenant-b", "bee")], {"bee": 9.0}, prior={}, dry=True, master_dry=True, notices_dry=False)
+        self.assertNotIn("suspended", ev3[0][2])
+        self.assertIn("access continues", ev3[0][2])
+
+    def test_the_values_ovh_runs_today_send_no_event_and_write_nothing(self):
+        # dryRun true, both switches left out: the whole reaper in practice mode, notices off, nothing suspended before
+        ev, data = self.run_pass([self.row()], {"example": 9.0}, prior={}, dry=True, master_dry=True, notices_dry=True)
+        self.assertEqual(ev, [])
+        self.assertIsNone(data)
+
     def test_the_whole_reaper_in_practice_mode_sends_no_notice(self):
         ev, data = self.run_pass([self.row()], {"example": 6.5}, prior={}, dry=True, master_dry=True)
         self.assertEqual(ev, [])

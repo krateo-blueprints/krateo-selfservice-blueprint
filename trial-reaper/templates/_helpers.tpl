@@ -40,6 +40,9 @@ practice mode, dryRun false = both live. Setting one never changes the other.
 {{- define "trial-reaper.dryTeardown" -}}
 {{- if kindIs "bool" .Values.tearDownExpired }}{{ not .Values.tearDownExpired }}{{ else }}{{ .Values.dryRun }}{{ end -}}
 {{- end -}}
+{{- define "trial-reaper.noticesDry" -}}
+{{- and .Values.dryRun (not (kindIs "bool" .Values.blockOverLimit)) -}}
+{{- end -}}
 {{- define "trial-reaper.dryCredits" -}}
 {{- if kindIs "bool" .Values.blockOverLimit }}{{ not .Values.blockOverLimit }}{{ else }}{{ .Values.dryRun }}{{ end -}}
 {{- end -}}

@@ -106,7 +106,7 @@ README, "The trial rules"). It starts in **practice mode**: it logs `EXPIRED …
 USD allowance and tearing down expired trials are two switches (`blockOverLimit`, `tearDownExpired`; with both unset `dryRun` decides both, see
 [llm-credits](./llm-credits.md#two-switches-blocking-and-tearing-down)). While tearing down is in practice mode an expired trial stays a normal
 customer: nothing is deleted, no key is revoked, nothing is written to the ledger, sign-in works, and the portal shows the end date it reads from `tenant-trial-info` (`expiresAt`).
-The portal reads `tearDown` from `tenant-trial-info` (below) and words the card by it: with `"false"` the card says when the trial ends (the environment keeps working until tearing down is switched on), with `"true"` it also says that the environment and its data are deleted. Read a practice pass, or preview another length with `TRIAL_PREVIEW_HOURS` (README), then turn tearing down on
+`tenant-trial-info` also carries `tearDown` (below), so the portal words the card by it: `"false"` means the environment keeps working past the end date (the card says when the trial ends), `"true"` means the end is real. Read a practice pass, or preview another length with `TRIAL_PREVIEW_HOURS` (README), then turn tearing down on
 (`tearDownExpired: true`, or `dryRun: false` with the switches unset). A render that would start to end tenants needs `trial.acceptEndingAtHours`
 equal to `trial.durationHours`.
 

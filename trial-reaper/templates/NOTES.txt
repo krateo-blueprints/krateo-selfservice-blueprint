@@ -2,7 +2,7 @@ Trial rules: {{ .Values.creditNamespace }}/tenant-onboarding
   default plan: {{ .Values.trial.defaultPlan }}, trial length: {{ .Values.trial.durationHours }} h (counted from the creation of each tenant's namespace).
   Tearing down expired trials: {{ if eq (include "trial-reaper.dryTeardown" .) "true" }}PRACTICE MODE, it only reports (log lines ending "DRY_RUN (would tear down)"). Nothing is deleted until tearDownExpired is true (or dryRun is false with tearDownExpired unset).{{ else }}LIVE, it deletes tenants that passed their length.{{ end }}
 {{- if .Values.credits.enabled }}
-  Blocking customers over their USD allowance: {{ if eq (include "trial-reaper.dryCredits" .) "true" }}PRACTICE MODE, it only reports: nobody is blocked and no notice is sent. Read the log line "SUMMARY" of the credit pass first (counts, no names), then set blockOverLimit to true.{{ else }}LIVE, a customer at or over the allowance is refused with 402; notices go out at 80 % and 100 %.{{ end }}
+  Blocking customers over their USD allowance: {{ if eq (include "trial-reaper.dryCredits" .) "true" }}PRACTICE MODE, it only reports: nobody is blocked{{ if eq (include "trial-reaper.noticesDry" .) "true" }} and no notice is sent{{ else }}; the 80 % / 100 % notices ARE sent{{ end }}. Read the log line "SUMMARY" of the credit pass first (counts, no names), then set blockOverLimit to true.{{ else }}LIVE, a customer at or over the allowance is refused with 402; notices go out at 80 % and 100 %.{{ end }}
   Who is at or over the allowance now, as counts without names (one pass in practice mode, writes nothing):
     kubectl -n {{ .Release.Namespace }} exec deploy/trial-reaper -- env ONESHOT=1 DRY_RUN=1 bash /scripts/trial-reaper.sh 2>&1 | grep SUMMARY
 {{- end }}

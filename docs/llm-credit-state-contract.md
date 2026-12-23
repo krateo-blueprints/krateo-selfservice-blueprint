@@ -34,8 +34,8 @@ So a key that disappears from the ConfigMap means the tenant namespace was remov
 composition is gone: deleting a composition while its namespace remains does not remove the key, and neither does a
 namespace that lost its owner label (its last entry stays, with `checkedAt` no longer advancing). A reader that must end
 sessions of removed tenants treats a deleted key like a deleted tenant, and decides on `state` for keys that remain.
-The reaper does this only when the namespace list it read is non-empty (an empty read removes nothing), and in dry-run
-mode it writes nothing, so nothing is removed.
+The reaper does this only when the namespace list it read is non-empty (an empty read removes nothing), and while the
+whole reaper is in practice mode it writes nothing, so nothing is removed.
 
 ## Fields
 
@@ -113,8 +113,8 @@ The reaper evaluates every metered tenant once per pass, every `intervalSeconds`
 which for a metered tenant is every pass because `checkedAt` advances. Spend is read over whole 5-minute ledger
 windows, so the newest window still filling is not counted: a state change can lag the underlying usage by the pass
 interval plus up to 5 minutes. Treat the ConfigMap as eventually consistent and react to watch events, do not poll faster.
-While the credit pass is in practice mode (`dryRun: true` with `blockOverLimit` unset, or `blockOverLimit: false`) the reaper blocks nobody: it releases the suspensions it set itself (the entry becomes `active`, `reason` and `suspendedUntil` removed) and, while tearing down is live, keeps the entries current and sends the notices.
-While the whole reaper is in practice mode it writes nothing else. An entry suspended with a `reason` this contract does not list is never released by the reaper.
+While the credit pass is in practice mode (`dryRun: true` with `blockOverLimit` unset, or `blockOverLimit: false`) the reaper blocks nobody: it releases the suspensions it set itself (the entry becomes `active`, `reason` and `suspendedUntil` removed) and, when the notices are on (`blockOverLimit: false` set explicitly, or tearing down live), keeps the entries current (always `active`) and sends the 80 % / 100 % notices.
+While the whole reaper is in practice mode with `blockOverLimit` left out it writes nothing else. An entry suspended with a `reason` this contract does not list is never released by the reaper.
 
 ## Compatibility promise
 
