@@ -12,7 +12,7 @@ Only namespaces this chart creates (the record namespace) or the platform guaran
 Read access to the onboarding page's widgets and RESTActions is granted by the page chart that owns the page namespace.
 
 Because approvers can patch every ConfigMap in the record namespace, that namespace must hold only records and
-image indexes, which have their own guards; settings.yaml refuses to render there.
+image indexes, which have their own guards; settings.yaml refuses to render there. It also holds the blueprint-sandbox-values-* ConfigMaps (typed test values), guarded by the blueprint-sandbox chart.
 Binding names carry a hash of the group name: group names (platform:approvers) are not valid object names.
 */}}
 {{- if .Values.approverRbac.enabled }}
