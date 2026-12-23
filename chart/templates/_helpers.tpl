@@ -619,6 +619,20 @@ break fails the render. Group strings, not object names: no object of this chart
 {{- join "," $out -}}
 {{- end -}}
 
+{{/* The groups that administer a child platform: the entries of adminGroups plus, with parent SSO on, the instance's own claim
+     groups (parentSSO.claimGroups). One list for every consumer that admits only the administrators: the platform status page's
+     readerGroups and the agent gateway's database tool. Emitted as a JSON list (read it with fromJsonArray). An empty result
+     fails the render, so a consumer never receives an empty list. */}}
+{{- define "selfservice-krateo.childAdminGroups" -}}
+{{- $groups := splitList "," (include "selfservice-krateo.adminGroups" $) -}}
+{{- $sso := include "selfservice-krateo.parentSSO" $ | fromYaml -}}
+{{- if $sso -}}{{- $groups = concat $groups ($sso.claimGroups | default list) -}}{{- end -}}
+{{- if not $groups -}}
+{{-   fail "the list of administrator groups is empty" -}}
+{{- end -}}
+{{- $groups | toJson -}}
+{{- end -}}
+
 {{/*
 Parent SSO (gate 1): a child's portal signs its users in through the PARENT platform's Keycloak,
 as a public OIDC client with PKCE, so the child stores no credential of the parent's.
