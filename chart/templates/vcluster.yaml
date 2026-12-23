@@ -700,6 +700,13 @@ componentValues:
   $tagPropsKind $tagPropsConfig
   $snowplowCPU $otelValues
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
+{{/* incident-provider closedReason.writers (the account the alert pipeline writes closed-reason annotations as). Without it, from
+     incident-provider 0.22.0 an incident closed after a failed analysis is recorded as "closed by a person". The child installer's
+     schema declares the key from 0.3.980 and refuses it (additionalProperties: false) below, so older installers get nothing rendered. */}}
+{{- $minInstallerClosedReason := "0.3.980" -}}
+{{- if not (semverCompare (printf "<%s" $minInstallerClosedReason) $ck.installer.version) -}}
+{{-   $installerValues = replace "      createNamespace: false" "      createNamespace: false\n    closedReason:\n      writers:\n        - system:serviceaccount:krateo-system:krateo-alert-provider" $installerValues -}}
+{{- end -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
      non-empty ingress.domain: with no external domain there are no browser-facing
      SSO hosts / issuer to derive, so the child stays substrate-only (installer only).
