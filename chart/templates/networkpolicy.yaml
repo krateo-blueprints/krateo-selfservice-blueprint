@@ -39,6 +39,15 @@ Two modes:
 {{- if and $full $ti.internetEgressTCPPorts (empty $ti.nodeResolverCIDRs) }}
 {{- fail "tenantIsolation.nodeResolverCIDRs is required when internetEgressTCPPorts limits internet egress: list the resolver the cluster's nodes use (169.254.169.254/32 on GKE), or a child's CoreDNS cannot resolve anything" }}
 {{- end }}
+{{- $agents := $.Values.childKrateo.agents | default dict }}
+{{- $split := ($agents.enabled | default false) }}
+{{- $iso := dict "ctx" $ "ti" $ti "full" $full "edge" $edge "inExcept" $inExcept "outExcept" $outExcept }}
+{{- /* With the assistants on (childKrateo.agents.enabled) this policy stops selecting the three targets of
+       _tenant_isolation.tpl (the tool servers and their database): its ingress rule admits this whole namespace, and
+       policies add up, so no other policy could narrow a pod this one selects. They are ruled by the policies of
+       networkpolicy-assistants.yaml. The egress half moves, unchanged, to <cluster>-tenant-isolation-egress, which selects
+       every pod, so the targets keep it. This policy keeps its name: the new policies are created first (that file sorts
+       before this one), this is updated last. See docs/child-assistants-network.md. */ -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -47,105 +56,31 @@ metadata:
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 spec:
+  {{- if $split }}
+  # Every pod in this child's host namespace except the assistants' tool servers and database.
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values:
+          {{- range (include "selfservice-krateo.assistantNames" . | fromJsonArray) }}
+          - {{ . | quote }}
+          {{- end }}
+  {{- else }}
   # Every pod in this child's host namespace.
   podSelector: {}
+  {{- end }}
   policyTypes:
     - Ingress
-    {{- if $full }}
+    {{- if and $full (not $split) }}
     - Egress
     {{- end }}
   ingress:
-    # This child's own pods (control plane <-> synced workloads, in-namespace edge).
-    - from:
-        - podSelector: {}
-    # Parent control-plane / platform namespaces.
-    {{- with $ti.allowedNamespaces }}
-    - from:
-        {{- range . }}
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ . | quote }}
-        {{- end }}
-    {{- end }}
-    {{- if and $full (not $edge) }}
-    # Non-pod sources: internet clients, LoadBalancer traffic, health checks. Without a tenant edge only: with one,
-    # visitors are admitted by the <instance>-edge-ingress policy below, because an ipBlock never selects a node and
-    # load balancer traffic can arrive with a node's address (a Cilium cluster), so this rule would not admit it.
-    - from:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              {{- toYaml $inExcept | nindent 14 }}
-    {{- end }}
-    {{- if $full }}
+    {{- include "selfservice-krateo.isolationIngress" $iso | nindent 4 }}
+  {{- if and $full (not $split) }}
   egress:
-    - to:
-        - podSelector: {}
-    # Cluster DNS: the kube-dns pods, plus the DNS addresses themselves. With NodeLocal
-    # DNSCache (GKE, or any cluster that runs it) the kube-dns IP is answered by a host-network cache on the node,
-    # without DNAT, so the pod selector alone never matches and every lookup times out.
-    # nodeResolverCIDRs is the upstream of each child's CoreDNS.
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-        {{- range (concat ($ti.dnsCIDRs | default list) ($ti.nodeResolverCIDRs | default list)) }}
-        - ipBlock:
-            cidr: {{ . | quote }}
-        {{- end }}
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    # The parent gateway: the LLM broker and the parent's public hostnames.
-    {{- with $ti.parentGateway }}
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ .namespace | quote }}
-          podSelector:
-            matchExpressions:
-              - key: gateway.networking.k8s.io/gateway-name
-                operator: In
-                values:
-                  {{- range .name }}
-                  - {{ . | quote }}
-                  {{- end }}
-    {{- end }}
-    {{- if and $.Values.childKrateo.ingress.domain $ti.edgeControlPlane }}
-    # The tenant's own edge Gateway (ingress.domain set) runs its proxy in this namespace; it
-    # takes its configuration over xDS from the agentgateway controller in the parent. Only
-    # those controller pods, only on the xDS port.
-    {{- with $ti.edgeControlPlane }}
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ .namespace | quote }}
-          podSelector:
-            matchLabels:
-              {{- toYaml .podLabels | nindent 14 }}
-      ports:
-        - protocol: TCP
-          port: {{ .port }}
-    {{- end }}
-    {{- end }}
-    # The internet, never other tenants, parent internals or node ports, and only on the listed
-    # TCP ports: HTTPS by default, so a public trial can't send mail, scan other ports or reach
-    # most mining pools from the platform's addresses. An empty list allows every port.
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              {{- toYaml $outExcept | nindent 14 }}
-      {{- with $ti.internetEgressTCPPorts }}
-      ports:
-        {{- range . }}
-        - protocol: TCP
-          port: {{ . }}
-        {{- end }}
-      {{- end }}
-    {{- end }}
+    {{- include "selfservice-krateo.isolationEgress" $iso | nindent 4 }}
+  {{- end }}
 {{- /* The host API server (the vcluster syncer, the etcd snapshot job). It is NOT a rule of the policy
        above, which selects every pod: that would give every tenant workload a path to the host API.
        Its own policy selects only the pods the syncer did NOT create. The syncer sets

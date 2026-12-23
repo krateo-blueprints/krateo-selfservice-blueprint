@@ -90,6 +90,7 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
   them, the RBAC, the field shape and the demo test plan.
 - [child-agent-gateway](./child-agent-gateway.md): why the Autopilot rail 404ed in a child and the fix: each child with agents runs its
   own agent gateway, exposed by the tenant edge on `agent.<tenant>.<domain>`; TLS, DNS, token validation, quota, live check.
+- [child-assistants-network](./child-assistants-network.md): network rules for the assistants' tool servers and database - only the agent gateway and the kagent controller may connect; why on the host, how the every-pod policy gives way, the safe upgrade order.
 - [log](./log.md) — curated history, including the k3k → vcluster migration.
 - [llms.txt](./llms.txt) — the version-pinned doc index of this bundle.
 
