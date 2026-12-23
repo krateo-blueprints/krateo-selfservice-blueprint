@@ -26,10 +26,10 @@ tests:
       - equal: {path: subjects, value: [{kind: ServiceAccount, name: x-agp-pam-hop, namespace: gw}]}
         documentIndex: 2
 
-  - it: authn creates and deletes, the controller only deletes
+  - it: "the three Roles of the credentials namespace carry exactly these verbs (the gateway gets, authn gets and creates, the controller deletes)"
     template: templates/credentials.yaml
     asserts:
-      - equal: {path: rules, value: [{apiGroups: [""], resources: [secrets], verbs: [create, delete]}]}
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [secrets], verbs: [get, create]}]}
         documentIndex: 3
       - equal: {path: subjects, value: [{kind: ServiceAccount, name: authn, namespace: krateo-system}]}
         documentIndex: 4

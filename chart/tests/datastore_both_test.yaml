@@ -26,4 +26,4 @@ tests:
   - it: refuses, naming both
     asserts:
       - failedTemplate:
-          errorPattern: "holds both a SQLite control plane \\(StatefulSet acme\\) and an etcd one \\(StatefulSet acme-etcd\\)"
+          errorPattern: "holds both a SQLite control plane \\(a StatefulSet\\) and an etcd one"

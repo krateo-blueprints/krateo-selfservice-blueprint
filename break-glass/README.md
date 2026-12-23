@@ -197,10 +197,10 @@ has run out while the controller was down is torn down on its first pass.
 | Identity | Secrets there |
 |---|---|
 | the PAM gateway's ServiceAccount (`pamHop.serviceAccount`, **no default name**, expected form `<gateway release fullname>-pam-hop`; render fails while empty) | `get` (no list, no watch) |
-| authn's ServiceAccount (`authn.serviceAccount`) | `create`, `delete` |
+| authn's ServiceAccount (`authn.serviceAccount`) | `get`, `create` (no list, no watch, no update, no delete) |
 | this chart's controller | `delete` |
 
-Nobody else is bound to anything in the namespace. (A cluster-admin of the cluster can of course read it: that is what a cluster-admin is.)
+This chart owns the namespace and every right in it. Nobody else is bound to anything in the namespace. (A cluster-admin of the cluster can of course read it: that is what a cluster-admin is.)
 
 ## Admin groups
 

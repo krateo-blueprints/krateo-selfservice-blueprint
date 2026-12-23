@@ -85,22 +85,22 @@
 {{-     if hasPrefix "llm-budget-daily-usd-" $k -}}{{- $budgetsConfigured = true -}}{{- end -}}
 {{-   end -}}
 {{-   if and $budgetsConfigured (not $limit) -}}
-{{-     fail (printf "%s/selfservice-platform has no llm-budget-daily-usd-%s: plan %q has no daily LLM budget" $brokerNs $plan $plan) -}}
+{{-     fail "selfservice-platform has no llm-budget-daily-usd-<plan> for the plan of this tenant: the plan has no daily LLM budget" -}}
 {{-   end -}}
 {{-   if $limit -}}
 {{-     $tenant := required "instanceName is required for the LLM budget alert" .Values.instanceName -}}
 {{/*    The tenant name is written into the alert's ClickHouse filter, and tenants author this CR:
         refuse anything that is not a plain DNS label (the schema enforces the same). */}}
 {{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant) -}}
-{{-       fail (printf "instanceName %q must be a lowercase DNS label for the LLM budget alert" $tenant) -}}
+{{-       fail "instanceName must be a lowercase DNS label for the LLM budget alert" -}}
 {{-     end -}}
 {{-     if not (regexMatch "^[0-9]+(\\.[0-9]+)?$" (toString $limit)) -}}
-{{-       fail (printf "%s/selfservice-platform llm-budget-daily-usd-%s must be a number of USD, got %q" $brokerNs $plan (toString $limit)) -}}
+{{-       fail "selfservice-platform llm-budget-daily-usd-<plan> must be a number of USD" -}}
 {{-     end -}}
 {{/*    thresholdType above compares sum >= threshold, so a limit of 0 would fire for every tenant
         on every evaluation, spend or not: a permanently firing alert, worse than none. */}}
 {{-     if le (float64 $limit) 0.0 -}}
-{{-       fail (printf "%s/selfservice-platform llm-budget-daily-usd-%s must be greater than 0, got %q" $brokerNs $plan (toString $limit)) -}}
+{{-       fail "selfservice-platform llm-budget-daily-usd-<plan> must be greater than 0" -}}
 {{-     end }}
 {{/*    The row filter shared by both alerts: the broker's access-log rows of this instance. */}}
 {{-     $legacy := list -}}
@@ -139,28 +139,28 @@
 {{-     $ordered := list -}}
 {{-     range $sources -}}
 {{-       if not (kindIs "map" .) -}}
-{{-         fail (printf "LLM budget alert cost source %v must be an object with serviceName and scopeName" .) -}}
+{{-         fail "an LLM budget alert cost source must be an object with serviceName and scopeName" -}}
 {{-       end -}}
 {{-       range $key, $_ := . -}}
 {{-         if not (has $key (list "serviceName" "scopeName" "kind")) -}}
-{{-           fail (printf "LLM budget alert cost source has unknown key %q: the allowed keys are serviceName, scopeName and kind" $key) -}}
+{{-           fail "an LLM budget alert cost source has an unknown key: the allowed keys are serviceName, scopeName and kind" -}}
 {{-         end -}}
 {{-       end -}}
 {{-       $svc := (.serviceName | default "" | toString) -}}
 {{-       $scp := (.scopeName | default "" | toString) -}}
 {{-       $kind := (.kind | default "request" | toString) -}}
 {{-       if not (regexMatch "^[a-z0-9-]{1,63}$" $svc) -}}
-{{-         fail (printf "LLM budget alert cost source serviceName %q must match ^[a-z0-9-]{1,63}$" $svc) -}}
+{{-         fail "LLM budget alert cost source serviceName must match ^[a-z0-9-]{1,63}$" -}}
 {{-       end -}}
 {{-       if not (regexMatch "^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$" $scp) -}}
-{{-         fail (printf "LLM budget alert cost source scopeName %q must match ^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$" $scp) -}}
+{{-         fail "LLM budget alert cost source scopeName must match ^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$" -}}
 {{-       end -}}
 {{-       if not (has $kind (list "request" "interval")) -}}
-{{-         fail (printf "LLM budget alert cost source kind %q must be request or interval" $kind) -}}
+{{-         fail "LLM budget alert cost source kind must be request or interval" -}}
 {{-       end -}}
 {{-       $id := printf "%s|%s" $svc $scp -}}
 {{-       if hasKey $seen $id -}}
-{{-         fail (printf "LLM budget alert cost source {serviceName: %s, scopeName: %s} is listed twice" $svc $scp) -}}
+{{-         fail "an LLM budget alert cost source (the same serviceName and scopeName) is listed twice" -}}
 {{-       end -}}
 {{-       $_ := set $seen $id true -}}
 {{-       $one := dict "serviceName" $svc "scopeName" $scp -}}

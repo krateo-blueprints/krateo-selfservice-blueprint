@@ -35,4 +35,4 @@ tests:
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "rollout ConfigMap krateo-system/blueprint-rollout does not exist"
+          errorPattern: 'rollout ConfigMap \(childKrateo.blueprintRollout.configNamespace, default krateo-system, and its name\) does not exist'

@@ -65,7 +65,7 @@ tests:
     profile:
       childKrateo.ssoFederation.keystoneImage: "ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy"
     asserts:
-      - failedTemplate: {errorPattern: 'childKrateo\.ssoFederation\.keystoneImage .* must carry a digest'}
+      - failedTemplate: {errorPattern: 'childKrateo\.ssoFederation\.keystoneImage must carry a digest'}
   - it: with federation off a bad replacement is not looked at
     set:
       childKrateo.ssoFederation.enabled: false
