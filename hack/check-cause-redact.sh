@@ -37,6 +37,8 @@ cases=(
  'cannot patch "web" with kind Deployment: Operation cannot be fulfilled, conflict with "helm": {"spec":{"template":{"spec":{"containers":[{"env":[{"name":"K","value":"invented-conflict-47"}]}]}}}}|invented-conflict-47|cannot patch "web" with kind Deployment'
  'error in "manifest.yaml": unable to decode, json: cannot unmarshal object, {"data":{"k":"invented-decode-59"}}|invented-decode-59|error in "manifest.yaml"'
  'Secret "app-creds" is invalid: patch: {"data":{"note":"aW52ZW50ZWQtcGF0Y2gtNjM="}}|aW52ZW50ZWQtcGF0Y2gtNjM|Secret "app-creds" is invalid'
+ 'Service "web" is invalid: spec.type: Unsupported value: "InventedType-81": supported values: "ClusterIP", "NodePort"|InventedType-81|spec.type'
+ 'Secret "app-creds" is invalid: data[k]: Duplicate value: "invented-dup-92"|invented-dup-92|data[k]'
  'the stored token is Zm9vYmFyaW52ZW50ZWR2YWx1ZWZvcnRlc3Rvbmx5MDEyMzQ1Njc4OTAxMjM0NTY3ODk and was refused|Zm9vYmFyaW52ZW50ZWR2YWx1ZWZvcnRlc3Rvbmx5|the stored token is'
 )
 i=0
