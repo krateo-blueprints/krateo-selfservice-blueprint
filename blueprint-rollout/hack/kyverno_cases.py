@@ -130,7 +130,7 @@ RMSG = {
     "ins-stamp": "blueprint-rollout: {name}: install.by must be the username of the person writing, and install.at a new time.",
     "ins-alone": "blueprint-rollout: {name}: install.by, install.at, install.presentBy and install.presentAt change only together with install.state, install.upgradePolicy or install.targets.",
     "ins-present": "blueprint-rollout: {name}: install.presentBy and install.presentAt are written only when the blueprint becomes present, by the person who makes it present; a repeated present leaves them as they were.",
-    "ins-other": "blueprint-rollout: {name}: removing a blueprint, removing a target and moving every customer on each new approval (Automatic) need an approver other than the one who made it present, and Automatic only on a blueprint that is already present.",
+    "ins-other": "blueprint-rollout: {name}: removing a blueprint, removing a target and moving every customer on each new approval (Automatic) need an approver other than the one who made it present, and Automatic only on a blueprint that is already present and never on the write that makes it present.",
     "ins-approval": "blueprint-rollout: {name}: only an approved version can be made present.",
     "app-test": "blueprint-rollout: {name}: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).",
 }

@@ -207,6 +207,19 @@ if [ "$got" != "403 yes" ]; then pass=$((pass+1)); echo "ok   control: without t
 K patch validatingadmissionpolicy krateo-blueprint-record-decision-level --type json -p '[{"op":"add","path":"/spec/validations/1/reason","value":"Forbidden"}]' >/dev/null
 sleep 3
 chk "the install refusal is a 403 with the marker again after the reason is restored" "403 yes" "$(istatus)"
+# The install path on an approved record (web): who may do what. Two approvers, both with the level group: $me and approver-v.
+v=approver-v
+asV() { K -n "$ns" --as "$v" --as-group "$appr" --as-group krateo:loa:2 "$@"; }
+iw() { local who=$1 by=$2 t=$3; shift 3; "$who" patch configmap blueprint-record-web --type merge -p "{\"data\":{$* ,\"install.by\":\"$by\",\"install.at\":\"2026-12-24T01:0$t:00Z\"}}"; }
+OTHER="need an approver other than the one who made it present"
+expect allow "approver 1 makes web present" -- iw asU "$me" 1 '"install.state":"present","install.presentBy":"'"$me"'","install.presentAt":"2026-12-24T01:01:00Z"'
+expect allow "approver 2 sets Automatic on a present blueprint" -- iw asV "$v" 2 '"install.upgradePolicy":"Automatic"'
+expect allow "approver 2 removes the blueprint (another person than presentBy)" -- iw asV "$v" 3 '"install.state":"removed"'
+expect "deny:$OTHER" "approver 2 alone cannot make it present again with Automatic kept (the path that slipped)" -- iw asV "$v" 4 '"install.state":"present","install.presentBy":"'"$v"'","install.presentAt":"2026-12-24T01:04:00Z"'
+expect allow "approver 2 makes it present again once Automatic is cleared" -- iw asV "$v" 5 '"install.state":"present","install.presentBy":"'"$v"'","install.presentAt":"2026-12-24T01:05:00Z","install.upgradePolicy":null'
+expect "deny:$OTHER" "no install.targets means every customer: going from none to a list by the same person is refused" -- iw asV "$v" 6 '"install.targets":"[\"east\"]"'
+expect allow "the other approver may narrow it to a list" -- iw asU "$me" 7 '"install.targets":"[\"east\"]"'
+expect allow "from a list back to none (every customer) needs no second person" -- iw asU "$me" 8 '"install.targets":null'
 # Controls: the checks above must see a policy that is broken or absent.
 K patch validatingadmissionpolicy krateo-blueprint-record-decision-level --type json -p '[{"op":"remove","path":"/spec/validations/0/reason"}]' >/dev/null
 sleep 3

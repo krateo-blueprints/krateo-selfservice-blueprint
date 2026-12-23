@@ -545,9 +545,11 @@ spec:
         variables.new["install.targets"] == "" || (variables.new["install.targets"].matches({{ $targetsRe | quote }})
         && size(variables.newTargets) <= 64
         && variables.newTargets.all(i, t, size(t) <= 63 && (i == 0 || variables.newTargets[i - 1] < t)))
+    # No install.targets means every customer the blueprint is approved for, so going from none to a list narrows it (a removal), and from a list to none widens it.
     - name: targetsRemoved
       expression: >-
-        variables.oldTargets.exists(t, !(t in variables.newTargets))
+        (variables.old["install.targets"] == "" && variables.new["install.targets"] != "")
+        || (variables.new["install.targets"] != "" && variables.oldTargets.exists(t, !(t in variables.newTargets)))
     - name: insShapeOk
       expression: >-
         variables.new["install.state"] in ["present", "removed"]
@@ -661,8 +663,9 @@ spec:
         : (variables.new["install.presentBy"] != variables.old["install.presentBy"] || variables.new["install.presentAt"] != variables.old["install.presentAt"]))
         ? ["59\u0001blueprint-rollout: " + variables.name + ": install.presentBy and install.presentAt are written only when the blueprint becomes present, by the person who makes it present; a repeated present leaves them as they were."] : [])
         + (variables.insChanged && ((variables.insNeedsOther && variables.old["install.presentBy"] == variables.user)
-        || (variables.insNew && variables.insAutomaticAdded && (variables.old["install.state"] != "present" || variables.old["install.presentBy"] == variables.user)))
-        ? ["60\u0001blueprint-rollout: " + variables.name + ": removing a blueprint, removing a target and moving every customer on each new approval (Automatic) need an approver other than the one who made it present, and Automatic only on a blueprint that is already present."] : [])
+        || (variables.insNew && variables.insAutomaticAdded && (variables.old["install.state"] != "present" || variables.old["install.presentBy"] == variables.user))
+        || (variables.insNew && variables.insTransition && variables.new["install.upgradePolicy"] == "Automatic"))
+        ? ["60\u0001blueprint-rollout: " + variables.name + ": removing a blueprint, removing a target and moving every customer on each new approval (Automatic) need an approver other than the one who made it present, and Automatic only on a blueprint that is already present and never on the write that makes it present."] : [])
         + (variables.insChanged && variables.insNew && variables.new["install.state"] == "present" && variables.new["approved.digest"] == ""
         ? ["61\u0001blueprint-rollout: " + variables.name + ": only an approved version can be made present."] : [])
         + (variables.reservedHit != ""
