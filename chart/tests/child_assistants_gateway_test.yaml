@@ -48,11 +48,11 @@ tests:
       childKrateo.agents.clientKey: not-a-key
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: spec.experimental.deploy.vcluster.helm[0].values, pattern: 'features:\n(  .*\n)*?  coreAgents: true\n(  .*\n)*?  agentGateway: true\n'}
-      - notMatchRegex: {path: spec.experimental.deploy.vcluster.helm[0].values, pattern: 'kagentapp'}
-      - notMatchRegex: {path: spec.experimental.deploy.vcluster.helm[0].values, pattern: 'trusted-proxy'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'features:\n(  .*\n)*?  coreAgents: true\n(  .*\n)*?  agentGateway: true\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'kagentapp'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'trusted-proxy'}
   - it: assistants off - both are off and nothing about the gateway or the auth mode is written
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: spec.experimental.deploy.vcluster.helm[0].values, pattern: 'features:\n(  .*\n)*?  coreAgents: false\n(  .*\n)*?  agentGateway: false\n'}
-      - notMatchRegex: {path: spec.experimental.deploy.vcluster.helm[0].values, pattern: 'kagentapp'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'features:\n(  .*\n)*?  coreAgents: false\n(  .*\n)*?  agentGateway: false\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'kagentapp'}
