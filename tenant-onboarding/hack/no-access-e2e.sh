@@ -226,6 +226,18 @@ done < "$WORK/roles/candidates"
 echo "   roles that grant ConfigMap reads: $(tr '\n' ' ' < "$WORK/roles/names")"
 while read -r n; do k replace -f "$WORK/roles/new-$n.json" >/dev/null; done < "$WORK/roles/names"
 sleep 5; echo "   the background controller may read ConfigMaps in krateo-system: $(canCm)"
+if [ "$(canCm)" != no ]; then echo "   diagnostics: ClusterRoles with a rule on ConfigMaps or *, and who binds them to the controller"
+  k get clusterrole -o json | python3 -c "
+import json,sys
+for r in json.load(sys.stdin)['items']:
+    for x in r.get('rules') or []:
+        if ('configmaps' in (x.get('resources') or []) or '*' in (x.get('resources') or [])) and ('get' in (x.get('verbs') or []) or '*' in (x.get('verbs') or [])) and '' in (x.get('apiGroups') or []) + ['']*('*' in (x.get('apiGroups') or [])):
+            print('   ', r['metadata']['name'], 'aggregated' if r.get('aggregationRule') else '', json.dumps(x))" | grep -i "kyverno\|krateo" | cut -c1-220
+  k get clusterrolebinding -o json | python3 -c "
+import json,sys
+for b in json.load(sys.stdin)['items']:
+    if any(s.get('name')=='kyverno-background-controller' for s in b.get('subjects') or []): print('    bound:', b['metadata']['name'], '->', b['roleRef']['name'])"
+fi
 expect "the read is really gone" "$(canCm)" no
 signinCert jo; sleep 40; echo "   jo (new, ledger unreadable): $(area jo)"
 expect "unreadable ledger: a new person gets no namespace" "$(nsUid jo)" ""
