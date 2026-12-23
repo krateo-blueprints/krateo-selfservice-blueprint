@@ -1,6 +1,6 @@
 # The database tool of the child's agent gateway admits only the administrators' groups: with agents on, the child installer gets
 # agentgateway-policies.mcpServerSubjects.clickhouse-mcp-server.groups = the entries of the platform's admin-groups plus, with parent
-# SSO on, the instance's claim groups (the same list as the platform status page's readerGroups). Needs installer 0.3.757+.
+# SSO on, the instance's claim groups (the same list as the platform status page's readerGroups).
 suite: the child agent gateway's database tool, a malformed admin-groups list is refused
 templates:
   - templates/ingress.yaml

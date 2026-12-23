@@ -214,12 +214,9 @@ GONE under vcluster's syncer.
 {{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml ($parentSSO.claimGroups | toJson) -}}
 {{-   end -}}
 {{/* mcpServerSubjects.clickhouse-mcp-server.groups: the database tool admits only the administrators' groups
-     (selfservice-krateo.customerAdminGroups, the list the platform status page and the service desk read too). The installer
-     declares the key since 0.3.740, but through 0.3.756 it pins agentgateway-policies 0.4.0, which does not know it (0.4.1 is
-     the first that declares and enforces it); 0.3.757 pins 0.4.8. So a child installer below 0.3.757 refuses the render. */}}
-{{-   if semverCompare "<0.3.757-0" $ck.installer.version -}}
-{{-     fail "childKrateo.installer.version is below 0.3.757: with agents on, the child installer must pin an agentgateway-policies that declares mcpServerSubjects (0.4.1 or later; installers through 0.3.756 pin 0.4.0). Raise childKrateo.installer.version to 0.3.757 or later." -}}
-{{-   end -}}
+     (selfservice-krateo.customerAdminGroups, the list the platform status page and the service desk read too). The agentgateway-policies
+     that declares and enforces the key is 0.4.1 or later; every installer from 0.3.757 on pins it, and the chart's own installer
+     floor ($minInstallerTrialInfo below) lies above that, so no further floor is needed here. */}}
 {{/* One fixed entry beyond the administrators' groups: krateo:alert-provider, the login the automatic incident analysis runs under (not a
      person's group; without it the analysis gets no logs). It is added here and not in the helper, so the platform status page's
      readers stay the administrators' groups only. */}}

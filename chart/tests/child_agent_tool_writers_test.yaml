@@ -64,7 +64,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: '\n  agentgateway-policies:\n    llm:\n      enabled: false\n    guardrails:\n      enabled: false\n    gateway:\n      parameters:\n        service:\n          type: ClusterIP\n    toolWriters:\n      groups: \["child:acme\.acme:member"\]\n    cors:'
+          pattern: '\n  agentgateway-policies:\n    llm:\n      enabled: false\n    guardrails:\n      enabled: false\n    gateway:\n      parameters:\n        service:\n          type: ClusterIP\n    toolWriters:\n      groups: \["child:acme\.acme:member"\]\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: \["admins","child:acme\.acme:member","krateo:alert-provider"\]\n    cors:'
 
   - it: agents and parent SSO on at installer 0.3.792 - refused, an older installer would prune the key
     set:

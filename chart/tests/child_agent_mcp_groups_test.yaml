@@ -69,18 +69,6 @@ tests:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: 'anyAuthenticated'
 
-  - it: agents on, parent SSO on at installer 0.3.756 - refused, an older installer would prune the key
-    set:
-      childKrateo.agents.enabled: true
-      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
-      childKrateo.agents.clientKey: not-a-key
-    profile:
-      childKrateo.installer.version: "0.3.756"
-    template: templates/vcluster.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: 'childKrateo\.installer\.version is below 0\.3\.757'
-
   - it: agents off, parent SSO on - no mcpServerSubjects
     profile:
       childKrateo.installer.version: "0.3.854"
