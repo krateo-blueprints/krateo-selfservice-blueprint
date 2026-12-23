@@ -58,8 +58,19 @@ platform keeps its class; a claim without its StatefulSet). Without a class, no 
 Unencrypted or unexpected volumes are found by comparing this with the cluster's StorageClasses; the cluster-wide alarm is
 the installer's.
 
+## Deleting a platform and creating it again at once (measured on kind, vCluster 0.37.9, 23 December)
+
+Measured with a class that deletes its volumes with the claim (reclaim policy `Delete`): the platform was deleted and the same
+one installed again straight away. The install was accepted; the new control store claim waited for the old one to go; both
+the control store and a component claim came back as new claims with new volumes. Nothing of the old platform's data was
+there: a file written in the old platform's volume was read back there after a pod restart (the control of the read), and the
+re-created platform's pod found no file.
+
+Not tested: a class whose reclaim policy is `Retain`. What happens to the volume and to a new claim with the same name is not
+measured here.
+
 ## Not covered here
 
 - A platform that exists keeps the volumes it has. Moving one to another class is a copy of its data, not a render.
-- The database of the agents (the bundled PostgreSQL of the agent runtime): the child installer has no storage class key for it. With agents on, the status reason says that this one volume still takes the default class.
+- The database of the agents (the bundled PostgreSQL of the agent runtime): the child installer has no storage class key for it. The bundled database is being replaced by one on a CloudNativePG cluster; this follows once that is in the installer. With agents on, the status reason says that this one volume still takes the default class.
 - OpenStack's volumes (database and image store) come from the child-sso-federation release, which is a second change.
