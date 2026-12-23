@@ -1180,4 +1180,21 @@ customer's own object. Not listed, or the key absent: not allowed.
 {{-   fail "selfservice-platform key llm-permissions-namespace must be one namespace name: lower-case letters, digits and -" -}}
 {{- end -}}
 {{- $v -}}
+
+assistantsNeedGateway: takes the finished child installer values (a YAML string) and stops the render when they do not parse as YAML, when features.coreAgents
+is on with features.agentGateway off, or when the kagent controller's auth mode is present and is not trusted-proxy. The auth mode is checked whatever the
+assistants' switch says: no other mode is right on a customer platform. Nothing is printed back from the values.
+*/}}
+{{- define "selfservice-krateo.assistantsNeedGateway" -}}
+{{- $iv := . | fromYaml -}}
+{{- if hasKey $iv "Error" -}}
+{{-   fail "the child installer values do not parse as YAML" -}}
+{{- end -}}
+{{- if and (dig "features" "coreAgents" false $iv) (not (dig "features" "agentGateway" false $iv)) -}}
+{{-   fail "assistants need the agent gateway: features.coreAgents is on in the child installer values while features.agentGateway is off" -}}
+{{- end -}}
+{{- $mode := dig "componentValues" "kagent" "kagentapp" "controller" "auth" "mode" "" $iv -}}
+{{- if and $mode (ne $mode "trusted-proxy") -}}
+{{-   fail "componentValues.kagent.kagentapp.controller.auth.mode must be trusted-proxy when the assistants' gateway is used" -}}
+{{- end -}}
 {{- end -}}
