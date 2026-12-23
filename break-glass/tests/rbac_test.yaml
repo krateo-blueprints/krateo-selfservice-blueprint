@@ -26,10 +26,10 @@ tests:
       - equal: {path: subjects, value: [{kind: ServiceAccount, name: x-agp-pam-hop, namespace: gw}]}
         documentIndex: 2
 
-  - it: authn creates and deletes, the controller only deletes
+  - it: authn creates, gets and deletes (no list, no watch, no update), the controller only deletes
     template: templates/credentials.yaml
     asserts:
-      - equal: {path: rules, value: [{apiGroups: [""], resources: [secrets], verbs: [create, delete]}]}
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [secrets], verbs: [create, get, delete]}]}
         documentIndex: 3
       - equal: {path: subjects, value: [{kind: ServiceAccount, name: authn, namespace: krateo-system}]}
         documentIndex: 4

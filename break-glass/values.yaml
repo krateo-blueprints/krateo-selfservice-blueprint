@@ -42,7 +42,7 @@ pamHop:
     name: ""
     namespace: krateo-system
 
-# authn's ServiceAccount: create and delete Secrets in credentialsNamespace, and the only approver of client-certificate CSRs.
+# authn's ServiceAccount: create, get and delete Secrets in credentialsNamespace, and the only approver of client-certificate CSRs.
 authn:
   serviceAccount:
     name: authn
