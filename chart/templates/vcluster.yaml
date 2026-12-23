@@ -710,20 +710,9 @@ componentValues:
   $tagPropsKind $tagPropsConfig
   $snowplowCPU $otelValues
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
-{{/* Assistants need the agent gateway: it is what checks the caller's identity. The installer values just built are read back, so this holds for what is
-     actually rendered and not for the variables that feed it: features.coreAgents on needs features.agentGateway on, and the kagent controller's
-     auth mode, when the values carry one at all, is trusted-proxy. */}}
-{{- $iv := $installerValues | fromYaml -}}
-{{- if hasKey $iv "Error" -}}
-{{-   fail (printf "the child installer values do not parse: %s" $iv.Error) -}}
-{{- end -}}
-{{- if and (dig "features" "coreAgents" false $iv) (not (dig "features" "agentGateway" false $iv)) -}}
-{{-   fail "assistants need the agent gateway: the child installer values turn the assistants on (features.coreAgents) with the agent gateway off (features.agentGateway)" -}}
-{{- end -}}
-{{- $kagentAuth := dig "componentValues" "kagent" "kagentapp" "controller" "auth" "mode" "" $iv -}}
-{{- if and $kagentAuth (ne $kagentAuth "trusted-proxy") -}}
-{{-   fail (printf "assistants need the agent gateway: componentValues.kagent.kagentapp.controller.auth.mode is %q and must be trusted-proxy" $kagentAuth) -}}
-{{- end -}}
+{{/* Assistants need the agent gateway: it is what checks the caller's identity. The installer values just built are read back (helper
+     assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
+{{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}
 {{/* incident-provider closedReason.writers (the account the alert pipeline writes closed-reason annotations as). Without it, from
      incident-provider 0.22.0 an incident closed after a failed analysis is recorded as "closed by a person". The child installer's
      schema declares the key from 0.3.980 and refuses it (additionalProperties: false) below, so older installers get nothing rendered. */}}

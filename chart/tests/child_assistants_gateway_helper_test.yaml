@@ -1,0 +1,60 @@
+# The helper that reads the finished child installer values, driven with planted values through the test-only template
+# chart/tests/fixtures/assistants-gateway-probe.yaml (the chart has no input that can set a bad combination).
+suite: assistants need the agent gateway, the helper with planted values
+templates:
+  - templates/assistants-gateway-probe.yaml
+release:
+  name: probe
+  namespace: probe
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+tests:
+  - it: assistants on with the gateway on pass
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: assistants-values, namespace: probe}, data: {values: "features:\n  coreAgents: true\n  agentGateway: true\n"}}
+    asserts:
+      - notFailedTemplate: {}
+  - it: assistants off with the gateway off pass
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: assistants-values, namespace: probe}, data: {values: "features:\n  coreAgents: false\n  agentGateway: false\n"}}
+    asserts:
+      - notFailedTemplate: {}
+  - it: assistants on with the gateway off are refused
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: assistants-values, namespace: probe}, data: {values: "features:\n  coreAgents: true\n  agentGateway: false\n"}}
+    asserts:
+      - failedTemplate: {errorPattern: "assistants\\ need\\ the\\ agent\\ gateway:\\ features\\.coreAgents\\ is\\ on\\ in\\ the\\ child\\ installer\\ values\\ while\\ features\\.agentGateway\\ is\\ off"}
+  - it: assistants on with no gateway key are refused
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: assistants-values, namespace: probe}, data: {values: "features:\n  coreAgents: true\n"}}
+    asserts:
+      - failedTemplate: {errorPattern: "assistants need the agent gateway"}
+  - it: a kagent auth mode that is not trusted-proxy is refused, and the message does not print it
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: assistants-values, namespace: probe}, data: {values: "features:\n  coreAgents: true\n  agentGateway: true\ncomponentValues:\n  kagent:\n    kagentapp:\n      controller:\n        auth:\n          mode: planted-mode\n"}}
+    asserts:
+      - failedTemplate: {errorPattern: "componentValues\\.kagent\\.kagentapp\\.controller\\.auth\\.mode\\ must\\ be\\ trusted\\-proxy\\ when\\ the\\ assistants'\\ gateway\\ is\\ used"}
+  - it: a kagent auth mode that is not trusted-proxy is refused with the assistants off too
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: assistants-values, namespace: probe}, data: {values: "features:\n  coreAgents: false\n  agentGateway: false\ncomponentValues:\n  kagent:\n    kagentapp:\n      controller:\n        auth:\n          mode: planted-mode\n"}}
+    asserts:
+      - failedTemplate: {errorPattern: "must be trusted-proxy"}
+  - it: the auth mode trusted-proxy passes
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: assistants-values, namespace: probe}, data: {values: "features:\n  coreAgents: true\n  agentGateway: true\ncomponentValues:\n  kagent:\n    kagentapp:\n      controller:\n        auth:\n          mode: trusted-proxy\n"}}
+    asserts:
+      - notFailedTemplate: {}
+  - it: values that do not parse are refused without printing them
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: assistants-values, namespace: probe}, data: {values: "features: [unclosed\n"}}
+    asserts:
+      - failedTemplate: {errorPattern: "the\\ child\\ installer\\ values\\ do\\ not\\ parse\\ as\\ YAML"}
