@@ -81,6 +81,33 @@ case "$cmd" in
       *) : ;;
     esac ;;
   exec)
+    all="$*"
+    case "$all" in
+      *"pg_amcheck"*)
+        # the real command prints its own exit code last; AM_LOST = the connection dropped (kubectl exec 1, nothing from the pod)
+        [ -z "${AM_HANG:-}" ] || exit 124; [ -z "${AM_LOST:-}" ] || exit 1
+        [ -z "${NO_AMCHECK:-}" ] || { echo rc=127; exit 0; }
+        if [ -n "${AM_TOOLERR:-}" ]; then echo 'TOOL pg_amcheck: error: could not run'; echo rc=2; exit 0; fi
+        if [ -n "${AM_EMPTY:-}" ]; then echo rc=1; exit 0; fi
+        if [ -n "${AM_FAIL:-}" ]; then echo 'heap table keycloak.public.user_entity'; echo 'SECRETROWTEXT-never-printed' >/dev/null; echo rc=2; exit 0; fi
+        echo rc=0; exit 0 ;;
+      *'-t "$2"'*)
+        [ -z "${TABLE_HANG:-}" ] || exit 124; [ -z "${TABLE_LOST:-}" ] || exit 1
+        [ -z "${DUMP_TABLE_FAIL:-}" ] || [[ "$all" != *"${DUMP_TABLE_FAIL}"* ]] || { echo DAMAGE; echo rc=1; exit 0; }
+        echo rc=0; exit 0 ;;
+      *"pg_dump"*)
+        # DUMP_HANG = the budget ran out (timeout, exec 124); DUMP_LOST = the pod was deleted during pg_dump (kubectl exec 1, no rc line);
+        # DUMP_ERR = pg_dump exits 1 without a damage word; DUMP_FAIL = the server's damage error (DAMAGE, the fixed word, then rc=1)
+        [ -z "${DUMP_HANG:-}" ] || exit 124; [ -z "${DUMP_LOST:-}" ] || exit 1
+        [ -z "${NO_DUMP:-}" ] || { echo rc=127; exit 0; }
+        [ -z "${DUMP_ERR:-}" ] || { echo rc=1; exit 0; }
+        [ -z "${DUMP_FAIL:-}" ] || { echo DAMAGE; echo rc=1; exit 0; }
+        echo rc=0; exit 0 ;;
+      *"show data_checksums"*) echo "${CHECKSUMS:-on}"; exit 0 ;;
+      *"select datname from pg_database"*) printf '%s\n' "${DBS:-keycloak}"; exit 0 ;;
+      *"from pg_tables"*) printf '%s\n' "${TABLES:-public.realm
+public.user_entity}"; exit 0 ;;
+    esac
     sql=${@: -1}
     case "$sql" in
       *pg_last_xact_replay_timestamp*) printf '%s\n' "${REPLAY:-}" ;;
@@ -159,7 +186,7 @@ check "every kubectl call of the sweeper is in the scratch namespace" "$(cat "$w
 run run REPLAY="$GOOD_REPLAY"
 check "a good run exits 0" "$RC" 0
 check "stdout is exactly one line" "$(wc -l < "$work/out" | tr -d ' ')" 1
-check "a JSON object with the closed-set fields in order" "$(J 'keys_unsorted | join(",")')" '"event,set,result,reason,backup_id,newest,rto_seconds,rpo_seconds,run_id"'
+check "a JSON object with the closed-set fields in order" "$(J 'keys_unsorted | join(",")')" '"event,set,result,reason,backup_id,newest,rto_seconds,rpo_seconds,data_checksums,run_id"'
 check "event, set, result, reason" "$(J '[.event,.set,.result,.reason]')" '["krateo.backup.restore_check","keycloak","ok","none"]'
 check "backup_id is the source's NEWEST completed plugin Backup of the source Cluster (not a failed, older or other cluster's one)" "$(J .backup_id)" '"20261218T020000"'
 check "newest is the replay timestamp, RFC 3339 UTC" "$(J .newest)" '"2026-12-18T13:20:00Z"'
@@ -295,5 +322,50 @@ check "a run does not start while another run's copy is young" "$RC" 0
 check "it prints nothing on stdout (nothing was tested)" "$(cat "$work/out")" ""
 contains "it says why on stderr" "$(cat "$work/stderr")" "other_run_in_progress"
 lacks "and creates nothing" "$(cat "$work/calls")" "apply"
+
+# --- 11. integrity of the restored copy: a complete read and pg_amcheck, and the data_checksums state ----------------------------
+run run REPLAY="$GOOD_REPLAY"
+check "the integrity check passes on an intact copy" "$(J '.result + "/" + .reason')" '"ok/none"'
+check "and data_checksums=on is in the result line" "$(J '.data_checksums')" '"on"'
+run run REPLAY="$GOOD_REPLAY" CHECKSUMS=off
+check "checksums off: the run can still pass" "$(J '.result')" '"ok"'
+check "but the result line says off" "$(J '.data_checksums')" '"off"'
+contains "and stderr says plainly what is not covered" "$(cat "$work/stderr")" "NOT noticed by this check"
+run run REPLAY="$GOOD_REPLAY" CHECKSUMS=maybe
+check "an unreadable data_checksums is verify_failed" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" DUMP_FAIL=1 DUMP_TABLE_FAIL=user_entity
+check "CONTROL: a complete read that fails is data_corrupt" "$(J '.result + "/" + .reason')" '"failed/data_corrupt"'
+contains "and stderr names the database and the table" "$(cat "$work/stderr")" "database keycloak fails with the server's own damage error at table public.user_entity"
+lacks "a value that pg_dump printed (stdout and stderr) is in no output of the run" "$(cat "$work/stderr")$(cat "$work/out")$(cat "$work/calls")" "SENTINELROWVALUE"
+run run REPLAY="$GOOD_REPLAY" DBS="$(printf 'keycloak\nother')" DUMP_FAIL=1
+check "a failing read in any database counts" "$(J .reason)" '"data_corrupt"'
+run run REPLAY="$GOOD_REPLAY" AM_FAIL=1
+check "CONTROL: pg_amcheck that finds damage is data_corrupt" "$(J '.result + "/" + .reason')" '"failed/data_corrupt"'
+contains "and names the relation, nothing else" "$(cat "$work/stderr")" "heap table keycloak.public.user_entity"
+lacks "no row text in the output" "$(cat "$work/stderr")$(cat "$work/out")" "SECRETROWTEXT"
+run run REPLAY="$GOOD_REPLAY" AM_TOOLERR=1
+check "pg_amcheck that could not run (its own error, no relation) is verify_failed, not corruption" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" DUMP_LOST=1
+check "PLANTED: the pod deleted during pg_dump is verify_failed, never data_corrupt" "$(J '.result + "/" + .reason')" '"failed/verify_failed"'
+contains "and says the connection was lost" "$(cat "$work/stderr")" "the connection to the copy was lost"
+run run REPLAY="$GOOD_REPLAY" DUMP_ERR=1
+check "PLANTED: pg_dump exiting 1 without a damage word is verify_failed" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" DUMP_FAIL=1 TABLE_LOST=1
+check "PLANTED: the pod lost while locating the damaged table is verify_failed" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" DUMP_FAIL=1 TABLE_HANG=1
+check "PLANTED: a timeout while locating the table is check_timeout and names no table" "$(J .reason)" '"check_timeout"'
+lacks "...and no table is named as damaged" "$(cat "$work/stderr")" "fails at table"
+run run REPLAY="$GOOD_REPLAY" AM_LOST=1
+check "PLANTED: the connection lost during pg_amcheck is verify_failed" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" AM_EMPTY=1
+check "PLANTED: pg_amcheck exiting 1 with no relation named is verify_failed" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" DUMP_HANG=1
+check "a complete read that hits the budget is check_timeout" "$(J .reason)" '"check_timeout"'
+run run REPLAY="$GOOD_REPLAY" AM_HANG=1
+check "pg_amcheck that hits the budget is check_timeout" "$(J .reason)" '"check_timeout"'
+run run REPLAY="$GOOD_REPLAY" NO_DUMP=1
+check "a missing pg_dump is verify_failed, not corruption" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" NO_AMCHECK=1
+check "a missing pg_amcheck is verify_failed" "$(J .reason)" '"verify_failed"'
 
 exit $fail

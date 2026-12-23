@@ -12,6 +12,29 @@ tests:
       - equal: {path: data.approverGroups, value: '["admins"]'}
       - notExists: {path: binaryData}
 
+  - it: says the guard enforces rejection, as a constant of the release (no value can change it)
+    template: templates/settings.yaml
+    asserts:
+      - equal: {path: 'data["decide.reject"]', value: "true"}
+
+  - it: no value can set it, the schema refuses one
+    template: templates/settings.yaml
+    set:
+      decide: {reject: "false"}
+    asserts:
+      - failedTemplate: {}
+
+  - it: the key and the rejection rules come together, the guard is rendered whenever the settings are
+    asserts:
+      - isKind: {of: ValidatingPolicy}
+        template: templates/record-policy.yaml
+      - equal: {path: 'data["decide.reject"]', value: "true"}
+        template: templates/settings.yaml
+      - matchRegex:
+          path: spec.variables[?(@.name == "rejAdded")].expression
+          pattern: 'rejOld'
+        template: templates/record-policy.yaml
+
   - it: carries the same groups as the record policy
     set:
       approverGroups: [ops, "platform:approvers"]

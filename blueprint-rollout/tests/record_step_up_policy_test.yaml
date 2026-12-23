@@ -1,0 +1,48 @@
+suite: blueprint-rollout decision level
+templates:
+  - templates/record-step-up-policy.yaml
+tests:
+  - it: renders a ValidatingAdmissionPolicy with reason Forbidden, failing closed
+    documentIndex: 0
+    asserts:
+      - isKind: {of: ValidatingAdmissionPolicy}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal: {path: 'spec.validations[0].reason', value: Forbidden}
+      - lengthEqual: {path: spec.validations, count: 1}
+
+  - it: and a binding that denies
+    documentIndex: 1
+    asserts:
+      - isKind: {of: ValidatingAdmissionPolicyBinding}
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal: {path: spec.policyName, value: krateo-blueprint-record-decision-level}
+
+  - it: carries the byte-exact text the portal reads, with the acr and group from the chart values
+    documentIndex: 0
+    set:
+      decisionStepUp.group: acme:loa
+      decisionStepUp.acr: silver
+    asserts:
+      - equal:
+          path: spec.validations[0].message
+          value: "krateo:step-up-required acr=silver capability=blueprint.record.decide; Approving or rejecting a blueprint version"
+      - matchRegex:
+          path: spec.variables[?(@.name == "hasLevel")].expression
+          pattern: '"acme:loa" in request.userInfo.groups'
+
+  - it: matches only the records, in the record namespace, on CREATE and UPDATE
+    documentIndex: 0
+    set:
+      recordNamespace: my-records
+      recordPrefix: rec-
+    asserts:
+      - equal: {path: 'spec.matchConstraints.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]', value: my-records}
+      - equal: {path: 'spec.matchConstraints.resourceRules[0].operations', value: [CREATE, UPDATE]}
+      - matchRegex: {path: 'spec.matchConditions[1].expression', pattern: 'startsWith\("rec-"\)'}
+
+  - it: a delegated credential is not asked (it is no approver, rule 14 refuses it)
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "isApprover")].expression
+          pattern: '!\("krateo:principal:delegated" in request.userInfo.groups\)'

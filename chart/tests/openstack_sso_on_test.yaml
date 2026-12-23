@@ -93,7 +93,7 @@ tests:
       - exists: {path: spec.hostnames}
         documentSelector: {path: 'spec.hostnames[0]', value: horizon.dev.cmp.example.test}
       # exactly the portal's four, Keystone and Horizon: no Keycloak, SSO bridge or Skyline route
-      - hasDocuments: {count: 14}
+      - hasDocuments: {count: 15}
   - it: switched off for the tenant it renders no second client
     set:
       childKrateo.openstackSso.enabled: false
@@ -105,7 +105,7 @@ tests:
       childKrateo.openstackSso.enabled: false
     template: templates/ingress.yaml
     asserts:
-      - hasDocuments: {count: 20}
+      - hasDocuments: {count: 21}
   - it: the external mode passes no keystoneImage by default, the federation chart's own image is used
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}

@@ -353,6 +353,11 @@ check "audit: the line has a newest record time and an RTO" "$(line audit '(.new
 check "billing: ok" "$(line billing '.result + "/" + .reason')" "ok/none"
 check "audit: the counts were compared exactly" "$(line audit .comparison)" exact
 check "billing: plain and FINAL counts were both compared exactly" "$(line billing .comparison)" exact
+# absent_in_log <needle> <fail text> <pass text>: "not in the log" only counts when the log is there and holds the chart's own lines.
+absent_in_log() {
+  if ! [ -s "$S/run.log" ] || ! grep -q 'restore-check' "$S/run.log"; then fail "$3 (the log is missing or holds no restore-check line: this proves nothing)"; return; fi
+  if grep -qF -- "$1" "$S/run.log"; then fail "$2"; else pass "$3"; fi
+}
 has_in_log() { grep -qF -- "$1" "$S/run.log"; }
 has_in_log "exampledb.agg=80" && pass "audit: the aggregating table kept its 80 unmerged rows (merges were stopped for it after it was created)" || fail "agg rows in the log"
 has_in_log "audit definition of exampledb.events read from backup c1" && pass "audit: an unchanged definition came from the full backup (the increment does not store it)" || fail "definition of events from c1"
@@ -360,7 +365,7 @@ has_in_log "audit definition of exampledb.evolved read from backup c2" && pass "
 has_in_log "audit definition of exampledb.late read from backup c2" && pass "audit: a table created after the full backup came from the increment" || fail "definition of late from c2"
 has_in_log "audit seal chain PASS (3 seals)" && has_in_log "status=unprotected checked_seals=3 seal_rows=3 problem_seals=0" && pass "audit: audit-worm's own verifier checked the restored chain (3 seals, 0 problems, status unprotected as expected on restored data)" || fail "seal chain in the log"
 check "audit: the line says how many seals were verified, and has an oldest record" "$(line audit '(.chain_seals|tostring) + " " + (.oldest|length > 0 | tostring)')" "3 true"
-grep -qF "krateo.audit.status" "$S/run.log" && fail "the verifier's JSON line is in the job's output" || pass "the verifier's JSON line is nowhere in the job's output"
+absent_in_log "krateo.audit.status" "the verifier's JSON line is in the job's output" "the verifier's JSON line is nowhere in the job's output"
 has_in_log "exampledb.late=7" && has_in_log "exampledb.evolved=10" && pass "audit: both restored with their rows" || fail "evolved/late rows"
 has_in_log "exampledb.aged=50" && pass "audit: 50 rows past their TTL survived the restore (merges and TTL clean-up were stopped)" || fail "aged rows in the log"
 has_in_log "audit counts exampledb.events=120" && pass "audit: the Replicated table restored 120 rows" || fail "audit row count in the log"
@@ -460,8 +465,8 @@ obj=$(grep '^data/' <<<"$objs" | grep 'data\.bin$' | head -1); [ -n "$obj" ] || 
 mcr rm "a/bkt/pre/billing/c1/c1/$obj" >/dev/null 2>&1 && pass "a data object of the billing full backup is hidden ($obj)" || { fail "could not hide $obj"; exit 1; }
 run_check
 check "billing: the restore failed" "$(line billing '.result + "/" + .reason')" "failed/restore"
-grep -qF "$RO_PASS" "$S/run.log" && fail "the secret key is in the log of a failed restore" || pass "the secret key is not in the log of a failed restore"
-grep -qF "$RO_USER" "$S/run.log" && fail "the access key is in the log of a failed restore" || pass "the access key is not in the log of a failed restore"
+absent_in_log "$RO_PASS" "the secret key is in the log of a failed restore" "the secret key is not in the log of a failed restore"
+absent_in_log "$RO_USER" "the access key is in the log of a failed restore" "the access key is not in the log of a failed restore"
 nopods "failed restore"
 # The delete marker's version id, from mc's JSON (isDeleteMarker, versionId), read from the finished pod's log. What was seen is printed.
 vlist=$(mcr --json ls --versions "a/bkt/pre/billing/c1/c1/$obj" 2>&1)
@@ -557,7 +562,7 @@ echo "SYSTEM STOP MERGES default.krateo_audit_seal" | chq >/dev/null
 run_check
 check "audit: a seal that no longer matches its rows is chain_broken" "$(line audit '.result + "/" + .reason + "/" + .backup_id')" "failed/chain_broken/c5"
 grep -qF ":segment" "$S/run.log" && pass "and the log names the seal and the rule (segment)" || fail "the log does not name the failed rule"
-grep -qF "krateo.audit.status" "$S/run.log" && fail "the verifier's JSON line is in the output of a failing run" || pass "the verifier's JSON line is not in the output of a failing run either"
+absent_in_log "krateo.audit.status" "the verifier's JSON line is in the output of a failing run" "the verifier's JSON line is not in the output of a failing run either"
 check "billing is unaffected" "$(line billing .result)" ok
 nopods "chain_broken (seal)"
 mcr rm a/bkt/pre/audit/c5/c5/metadata.json >/dev/null && pass "c5's metadata.json is hidden again" || fail "hide c5"
@@ -580,9 +585,16 @@ m6=$(jq -c '.tables["default.krateo_audit_seal"].rows_before = 2 | .tables["defa
 printf 'INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n' "'$U/audit/c6/c6/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$m6'" | chq >/dev/null
 run_check
 check "audit: a seal deleted from the middle of the chain is chain_broken" "$(line audit '.result + "/" + .reason + "/" + .backup_id')" "failed/chain_broken/c6"
-grep -qF "krateo.audit.status" "$S/run.log" && fail "the verifier's JSON line is in the output" || pass "and the verifier's JSON line is not in the output"
+absent_in_log "krateo.audit.status" "the verifier's JSON line is in the output" "and the verifier's JSON line is not in the output"
 nopods "chain_broken (middle seal)"
 mcr rm a/bkt/pre/audit/c6/c6/metadata.json >/dev/null && pass "c6's metadata.json is hidden again" || fail "hide c6"
+
+step "3h0. the queries for rows without a time, on a real ClickHouse (a planted row with the epoch and one in the future)"
+echo "CREATE TABLE default.nt_probe (event_time DateTime) ENGINE = MergeTree ORDER BY event_time; INSERT INTO default.nt_probe VALUES (0), (toDateTime('2026-12-01 10:00:00', 'UTC')), (toDateTime('2026-12-02 10:00:00', 'UTC')), (toDateTime('2036-01-01 00:00:00', 'UTC'))" | chq >/dev/null
+check "rows without a time are counted (one planted)" "$(printf 'SELECT countIf(toUnixTimestamp(%s) = 0) FROM %s;\n' event_time default.nt_probe | chq)" 1
+check "the oldest value leaves them out (the first of December, not 1970)" "$(printf 'SELECT toUnixTimestamp(minIf(%s, toUnixTimestamp(%s) > 0)) FROM %s;\n' event_time event_time default.nt_probe | chq)" "$(date -u -d '2026-12-01 10:00:00' +%s)"
+check "rows beyond a given end are counted (one planted)" "$(printf 'SELECT countIf(toUnixTimestamp(%s) > %s) FROM %s;\n' event_time "$(date -u -d '2026-12-10' +%s)" default.nt_probe | chq)" 1
+echo "DROP TABLE default.nt_probe SYNC" | chq >/dev/null
 
 step "3h. time and memory of CHECK TABLE on a larger table (the source ClickHouse, same image)"
 # 30 million rows of an audit-shaped table (a time, an id, two strings and a value), merged to a few parts, checked once; the figures come from the

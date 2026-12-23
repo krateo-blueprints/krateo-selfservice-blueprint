@@ -1,0 +1,34 @@
+name: blueprint-rollout-scale-kind
+
+# The rollout guard at scale, on a throw-away kind cluster with the real Kyverno the chart targets (3.9.2 = v1.19.2):
+# 500 blueprints (1500 keys) and 50 tenants. An ordinary key, one blueprint, and as many blueprints in one write as the
+# chart permits must all be admitted; one more must be refused by the chart's own message and never by the evaluator's
+# cost limit. Also times the largest permitted record. The cluster lives and dies inside the script.
+on:
+  pull_request:
+    paths:
+      - "blueprint-rollout/**"
+      - ".github/workflows/blueprint-rollout-scale-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: 500 blueprints, 50 tenants, at the limit and one above
+        run: |
+          cap="$(sed -n 's/^maxChangedBlueprints: *\([0-9]*\).*/\1/p' blueprint-rollout/values.yaml)"
+          [ -n "$cap" ] || { echo "no maxChangedBlueprints in values.yaml"; exit 1; }
+          SCALE_N=500 SCALE_M="10 $cap $((cap + 1))" SCALE_STRICT="$cap" bash blueprint-rollout/hack/kind-scale.sh

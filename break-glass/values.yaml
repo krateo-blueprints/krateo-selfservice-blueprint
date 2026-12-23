@@ -5,6 +5,10 @@
 # group authn puts on a user who re-authenticated). stepUpGroup stays ONE platform group.
 adminGroups: [admins]
 stepUpGroup: krateo:loa:2
+# The group authn puts on a credential issued to act for a person (an agent's). It never decides: a caller carrying it is not an approver, whatever other
+# groups it carries, because approving is a person's decision. authn guarantees the person's own sign-in never carries it and that the level group is
+# never on such a credential; this check is the second safeguard. Requires authn 0.82.0 or later.
+delegatedGroup: krateo:principal:delegated
 # The ID-token acr value that earns stepUpGroup: one of the OIDCConfig's stepUp.acrValues (child-parent-sso defaults to gold, as the
 # gated actions of the child profile do). The two step-up refusals (approve, deny) start with the marker
 # `krateo:step-up-required acr=<this> capability=break-glass-approve|break-glass-deny;` that the portal reads to offer the step-up

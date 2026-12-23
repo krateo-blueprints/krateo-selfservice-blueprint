@@ -337,4 +337,4 @@ tests:
   - it: off - the tenant edge renders no voice Service or route
     template: templates/ingress.yaml
     asserts:
-      - hasDocuments: {count: 12}
+      - hasDocuments: {count: 13}

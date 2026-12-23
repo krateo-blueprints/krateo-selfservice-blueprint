@@ -9,7 +9,7 @@
 # and the generator ExternalSecret's generatorRef kind is switched to match; every other field is the chart's); Google Secret Manager (the
 # chart's key ExternalSecret is dropped and a placeholder Secret of the same name stands in, so there is a real key Secret to prove
 # unreachable); and selfservice-krateo's `<cluster>-git-provider` ExternalSecret (a copy of its shape, asserted field by field in helm
-# unittest, with a 5s refresh so the loop is short; production is 50m).
+# unittest, with a 5s refresh so the loop is short; production is 50m on the parent and 5m for the tenant's copy).
 #
 # Asserts: (1) a tenant-labelled namespace gets the token Secret, key `token` only; (2) the token is refreshed when the generator output changes;
 # (3) a namespace without krateo.io/tenant=true is refused by the store; (4) the store's ServiceAccount can get the one token Secret and cannot
@@ -75,7 +75,7 @@ for i in 1 2 3 4 5 6 7 8 9 10; do K apply -f "$work/applied.yaml" >/dev/null 2>&
 wait_for "the chart's generator ExternalSecret minted the token Secret" 40 bash -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n gpt get secret git-token -o jsonpath='{.data.token}' | base64 -d)\" = token-v1 ]"
 wait_for "the tenant-only ClusterSecretStore is Ready" 40 bash -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster get clustersecretstore git-token-store -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}')\" = True ]"
 
-# --- 3. the tenant side: selfservice-krateo's host ExternalSecret (shape copied; 5s refresh in place of 50m) ---------------
+# --- 3. the tenant side: selfservice-krateo's host ExternalSecret (shape copied; 5s refresh in place of 5m) ---------------
 tenant_es() { # namespace
   K apply -f - >/dev/null <<Y
 apiVersion: external-secrets.io/v1
