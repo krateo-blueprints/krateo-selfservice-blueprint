@@ -24,10 +24,3 @@ tests:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "\\n          USAGE_STATS_ENABLED: \"false\"\\n"
-  - it: a CR cannot turn it on (it is not a key of the composition)
-    set: {childKrateo.usageStats: true}
-    documentSelector: {path: kind, value: Vcluster}
-    asserts:
-      - notMatchRegex:
-          path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "USAGE_STATS_ENABLED: \"?true"

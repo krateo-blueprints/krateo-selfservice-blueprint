@@ -222,6 +222,10 @@ renders the Vcluster as before:
                     krateo-observability:
                       defaultAlerts:
                         containerLogs: false
+                      clickstack:
+                        hyperdx:
+                          config:
+                            USAGE_STATS_ENABLED: "false"
                     # One controller per GitHub kind: all of them take 33 of a tenant's 100 pods, refusing
                     # others in start order (frontend, on one child). Publishing needs exactly these two, and
                     # the installer refuses to render a list without them.
