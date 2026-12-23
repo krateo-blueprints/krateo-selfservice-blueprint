@@ -206,7 +206,7 @@ mkdir -p "$WORK/roles"
 import json,sys
 for b in json.load(sys.stdin)['items']:
     if any(s.get('kind')=='ServiceAccount' and s.get('name')=='kyverno-background-controller' for s in b.get('subjects') or []) and b['roleRef']['kind']=='ClusterRole': print(b['roleRef']['name'])"
-  k get clusterrole -l rbac.kyverno.io/aggregate-to-background-controller=true -o name | sed 's#.*/##'; } | sort -u > "$WORK/roles/candidates"
+  k get clusterrole -l rbac.kyverno.io/aggregate-to-background-controller=true -o name | sed 's#.*/##'; echo kyverno:background-controller:core; } | sort -u > "$WORK/roles/candidates"
 : > "$WORK/roles/names"
 while read -r n; do
   k get clusterrole "$n" -o json > "$WORK/roles/orig-$n.json" 2>/dev/null || continue
@@ -225,6 +225,8 @@ PY
 done < "$WORK/roles/candidates"
 echo "   roles that grant ConfigMap reads: $(tr '\n' ' ' < "$WORK/roles/names")"
 while read -r n; do k replace -f "$WORK/roles/new-$n.json" >/dev/null; done < "$WORK/roles/names"
+# the binding of the built-in ClusterRole view (which reads ConfigMaps) to the controller is taken away too, and put back below
+k get clusterrolebinding kyverno:background-controller:view -o json > "$WORK/roles/view-binding.json" 2>/dev/null && k delete clusterrolebinding kyverno:background-controller:view >/dev/null
 sleep 5; echo "   the background controller may read ConfigMaps in krateo-system: $(canCm)"
 if [ "$(canCm)" != no ]; then echo "   diagnostics: ClusterRoles with a rule on ConfigMaps or *, and who binds them to the controller"
   k get clusterrole -o json | python3 -c "
@@ -255,6 +257,13 @@ json.dump(r,open(sys.argv[1],"w"))
 PY
 done < "$WORK/roles/names"
 while read -r n; do k replace -f "$WORK/roles/orig-$n.json" >/dev/null; done < "$WORK/roles/names"
+if [ -s "$WORK/roles/view-binding.json" ]; then python3 - "$WORK/roles/view-binding.json" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))
+for f in ("resourceVersion","uid","creationTimestamp","managedFields"): r["metadata"].pop(f,None)
+json.dump(r,open(sys.argv[1],"w"))
+PY
+k create -f "$WORK/roles/view-binding.json" >/dev/null; fi
 sleep 5; expect "the read is back" "$(canCm)" yes
 signin jo; echo "   jo, ledger readable again: namespace after $(waitFor 60 "\$(nsUid jo)")"
 expect "readable again: the new person gets the namespace" "$([ -n "$(nsUid jo)" ] && echo yes)" yes
