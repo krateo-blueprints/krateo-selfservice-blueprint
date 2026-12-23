@@ -326,19 +326,6 @@ tests:
           path: spec.variables[?(@.name == "levelKeys")].expression
           value: '["urn:example:high","urn:example:low","urn:krateo:loa:2"]'
 
-  - it: asks for the level on a decision with the byte-exact text the portal reads, from the chart values
-    template: templates/record-policy.yaml
-    set:
-      decisionStepUp.group: acme:loa
-      decisionStepUp.acr: silver
-    asserts:
-      - matchRegex:
-          path: spec.variables[?(@.name == "violations")].expression
-          pattern: 'krateo:step-up-required acr=silver capability=blueprint.record.decide; Approving or rejecting a blueprint version'
-      - matchRegex:
-          path: spec.variables[?(@.name == "hasLevel")].expression
-          pattern: '"acme:loa" in request.userInfo.groups'
-
   - it: the reserved groups are built in and an extra group adds to them
     set:
       extraReservedGroups: [internal.example.io]

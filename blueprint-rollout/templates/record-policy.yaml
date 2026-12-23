@@ -109,8 +109,10 @@ Rules, in the order a violation is reported (the first wins):
   38  an approval carries the submission's gate and groups: approved.gate = chart.gate and approved.groups = chart.groups (absent on both sides is
       equal). A later change to chart.gate or chart.groups is a new submission that leaves approved.* as it was until a new approval
   41  approving or rejecting is a critical action: a decision written by an approver who does not carry decisionStepUp.group is refused with
-      "krateo:step-up-required acr=<acr> capability=blueprint.record.decide; Approving or rejecting a blueprint version" (sorted right after rule 14,
-      so a non-approver is told that first). This action is NOT in the installer's gated-actions list, on purpose
+      "krateo:step-up-required acr=<acr> capability=blueprint.record.decide; Approving or rejecting a blueprint version". That refusal is NOT made
+      here: it is the ValidatingAdmissionPolicy of templates/record-step-up-policy.yaml, because a Kyverno webhook denial reaches the caller as HTTP 400
+      and the portal asks for the code only on a 403. A non-approver or a delegated credential is not asked: it gets rule 14 from this policy. This
+      action is NOT in the installer's gated-actions list, on purpose
   42  approved.submittedBy (optional) changes only together with an approval
   43  at an approval, approved.submittedBy, when present, is chart.by: the person who submitted the version approved
   44  rejected.by, rejected.at, rejected.version, rejected.digest and rejected.reason are written together; the reason is plain text of 10 to 500 characters
@@ -421,10 +423,6 @@ spec:
     - name: rejReasonOk
       expression: >-
         variables.new["rejected.reason"].matches({{ `^[^\x00-\x1f\x7f\x{2028}\x{2029}]{10,500}$` | quote }})
-    # The decision (rule 41): an approval written or a rejection added. Approving or rejecting is the critical action; the level is asked for it.
-    - name: hasLevel
-      expression: >-
-        has(request.userInfo.groups) && {{ .Values.decisionStepUp.group | quote }} in request.userInfo.groups
     # The first reserved group a gate's groups name (rule 50), "" when none.
     - name: reservedHit
       expression: >-
@@ -453,9 +451,6 @@ spec:
     - name: appMissing
       expression: >-
         {{ $appKeys | toJson }}.exists(k, variables.new[k] == "")
-    - name: isDecision
-      expression: >-
-        (variables.appChanged && !variables.appMissing) || variables.rejAdded
     - name: appAny
       expression: >-
         {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != "" || variables.new["approved.usage"] != "" || variables.new["approved.gate"] != "" || variables.new["approved.groups"] != "" || variables.new["approved.resource"] != "" || variables.new["approved.submittedBy"] != ""
@@ -569,8 +564,6 @@ spec:
         ? ["37\u0001blueprint-rollout: " + variables.name + ": approved.gate, approved.groups and approved.resource change only together with an approval."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.appGateBound
         ? ["38\u0001blueprint-rollout: " + variables.name + ": approved.gate, approved.groups and approved.resource must be those of the version approved (absent means none)."] : [])
-        + (variables.isDecision && variables.isApprover && !variables.hasLevel
-        ? ["14b\u0001krateo:step-up-required acr={{ .Values.decisionStepUp.acr }} capability=blueprint.record.decide; Approving or rejecting a blueprint version"] : [])
         + (variables.old["approved.submittedBy"] != variables.new["approved.submittedBy"] && !variables.appChanged
         ? ["42\u0001blueprint-rollout: " + variables.name + ": approved.submittedBy changes only together with an approval."] : [])
         + (variables.appChanged && !variables.appMissing && variables.new["approved.submittedBy"] != "" && variables.new["approved.submittedBy"] != variables.new["chart.by"]
