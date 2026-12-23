@@ -12,9 +12,8 @@ set:
   childAdmin.password: not-a-credential
   childKrateo.ingress.domain: cmp.example.test
   childKrateo.ingress.clusterIssuer: issuer
-# A cluster that serves no AgentgatewayPolicy (another gateway class): the suite sets capabilities itself, so the harness does not add the kind.
-capabilities:
-  apiVersions: ["v1"]
+# A cluster that serves no AgentgatewayPolicy (another gateway class): the suite says so, so the harness does not add the CRD.
+gatewayCrd: absent
 kubernetesProvider:
   scheme:
     "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}

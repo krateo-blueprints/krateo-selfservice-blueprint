@@ -269,7 +269,12 @@ spec:
 {{- $hsts := ternary 86400 ($hstsKey | int) (eq $hstsKey "") -}}
 {{- /* The object needs a cluster that serves AgentgatewayPolicy (another gateway class does not): without it nothing is rendered for an absent,
        empty or 0 key, and an explicit lifetime stops the render, so the header is never silently missing and a release is never held on an unserved kind. */ -}}
-{{- $served := $.Capabilities.APIVersions.Has "agentgateway.dev/v1alpha1/AgentgatewayPolicy" -}}
+{{- /* Read from the CRD itself (an unanswered or refused lookup stops the pass; an empty answer means the kind is not there), and only when it serves v1alpha1. */ -}}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "agentgatewaypolicies.agentgateway.dev" -}}
+{{- $served := false -}}
+{{- range (dig "spec" "versions" (list) $crd) -}}
+{{-   if and (eq .name "v1alpha1") .served -}}{{- $served = true -}}{{- end -}}
+{{- end -}}
 {{- if and (not $served) (gt ($hstsKey | int) 0) -}}
 {{-   fail (printf "selfservice-platform key edge-hsts-max-age is %s, but this cluster does not serve agentgateway.dev/v1alpha1 AgentgatewayPolicy: this gateway can't set the header from here; set it at the gateway itself, or set edge-hsts-max-age to 0" $hstsKey) -}}
 {{- end -}}
