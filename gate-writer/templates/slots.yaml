@@ -1,0 +1,41 @@
+{{- /*
+The slots: one policy and one binding per slot, fixed names, empty (matching a resource that cannot exist, so a free slot refuses nothing). The program
+fills and empties them with `update`; it has no right to create or delete. KEPT on uninstall: removing the chart must not lift a gate that is in force.
+Helm's three-way merge leaves a field alone that did not change between two renders of the chart, so an upgrade does not empty a filled slot.
+*/ -}}
+{{- if .Values.enabled }}
+{{- range $i := until (int .Values.slots) }}
+{{- $n := include "gate-writer.slot" (add1 $i) }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $n }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "gate-writer.labels" $ | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["gate-slot.invalid"]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["nothing"]
+  validations:
+    - expression: "true"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $n }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "gate-writer.labels" $ | nindent 4 }}
+spec:
+  policyName: {{ $n }}
+  validationActions: [Deny]
+{{- end }}
+{{- end }}

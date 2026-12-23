@@ -1,0 +1,124 @@
+package gatewriter
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+
+	admv1 "k8s.io/api/admissionregistration/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+)
+
+// SlotPrefix is the fixed name part of a slot: krateo-bp-gate-slot-01, -02, ... The chart creates exactly these, and the writer's RBAC names exactly these.
+const SlotPrefix = "krateo-bp-gate-slot-"
+
+// SlotName is the name of slot i (1-based).
+func SlotName(i int) string { return fmt.Sprintf("%s%02d", SlotPrefix, i) }
+
+// Annotation keys the writer sets on a slot.
+const (
+	AnnOwner = "krateo.io/gate-owner" // "<record>/<capability>", empty or absent for a free slot
+	AnnPrint = "krateo.io/gate-print" // fingerprint of the spec the writer wrote
+)
+
+// DenialPrefix is the contract text the portal matches. It is byte exact: krateo:step-up-required acr=<acr> capability=<capability>; <label>.
+const DenialPrefix = "krateo:step-up-required acr="
+
+// Message is the denial text of a capability.
+func Message(l Level, c Capability) string {
+	return DenialPrefix + l.ACR + " capability=" + c.Capability + "; " + c.Label
+}
+
+func verbOps(verbs []string) []admv1.OperationType {
+	set := map[admv1.OperationType]bool{}
+	for _, v := range verbs {
+		switch v {
+		case "create":
+			set[admv1.Create] = true
+		case "update", "patch":
+			set[admv1.Update] = true
+		case "delete", "deletecollection":
+			set[admv1.Delete] = true
+		case "connect":
+			set[admv1.Connect] = true
+		}
+	}
+	var out []admv1.OperationType
+	for _, o := range []admv1.OperationType{admv1.Create, admv1.Update, admv1.Delete, admv1.Connect} {
+		if set[o] {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// exempt is the same exemption as the installer's gated actions have for machines, plus the certificate administrators: only a person who has not
+// reached the level is refused.
+const exempt = "!(request.userInfo.username.startsWith('system:') || (has(request.userInfo.groups) && request.userInfo.groups.exists(g, g == 'system:masters')))"
+
+// Spec is the part of a policy the writer owns.
+func SpecFor(l Level, c Capability) admv1.ValidatingAdmissionPolicySpec {
+	var rules []admv1.NamedRuleWithOperations
+	ops := append([]Operation(nil), c.Operations...)
+	sort.Slice(ops, func(i, j int) bool { return ops[i].Group+"/"+ops[i].Resource < ops[j].Group+"/"+ops[j].Resource })
+	for _, o := range ops {
+		rules = append(rules, admv1.NamedRuleWithOperations{RuleWithOperations: admv1.RuleWithOperations{
+			Operations: verbOps(o.Verbs),
+			Rule:       admv1.Rule{APIGroups: []string{o.Group}, APIVersions: []string{"*"}, Resources: []string{o.Resource}},
+		}})
+	}
+	return admv1.ValidatingAdmissionPolicySpec{
+		FailurePolicy:    ptr.To(admv1.Fail),
+		MatchConstraints: &admv1.MatchResources{ResourceRules: rules},
+		MatchConditions:  []admv1.MatchCondition{{Name: "not-a-machine", Expression: exempt}},
+		Validations: []admv1.Validation{{
+			Expression: "has(request.userInfo.groups) && request.userInfo.groups.exists(g, g == '" + l.Group + "')",
+			Message:    Message(l, c),
+			Reason:     ptr.To(metav1.StatusReasonForbidden),
+		}},
+	}
+}
+
+// EmptySpec is a free slot: it matches a resource that cannot exist and refuses nothing.
+func EmptySpec() admv1.ValidatingAdmissionPolicySpec {
+	return admv1.ValidatingAdmissionPolicySpec{
+		FailurePolicy: ptr.To(admv1.Fail),
+		MatchConstraints: &admv1.MatchResources{ResourceRules: []admv1.NamedRuleWithOperations{{RuleWithOperations: admv1.RuleWithOperations{
+			Operations: []admv1.OperationType{admv1.Create},
+			Rule:       admv1.Rule{APIGroups: []string{"gate-slot.invalid"}, APIVersions: []string{"v1"}, Resources: []string{"nothing"}},
+		}}}},
+		Validations: []admv1.Validation{{Expression: "true"}},
+	}
+}
+
+// Print fingerprints the fields of a spec the writer sets, so a change made by hand is seen and put back. It ignores what the API server defaults.
+func Print(s admv1.ValidatingAdmissionPolicySpec) string {
+	type view struct {
+		Fail   string
+		Rules  []admv1.NamedRuleWithOperations
+		Conds  []admv1.MatchCondition
+		Valids []admv1.Validation
+	}
+	v := view{}
+	if s.FailurePolicy != nil {
+		v.Fail = string(*s.FailurePolicy)
+	}
+	if s.MatchConstraints != nil {
+		v.Rules = append([]admv1.NamedRuleWithOperations(nil), s.MatchConstraints.ResourceRules...)
+		for i := range v.Rules {
+			v.Rules[i].ResourceNames = nil
+		}
+	}
+	v.Conds, v.Valids = s.MatchConditions, s.Validations
+	b, _ := json.Marshal(v)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:8])
+}
+
+// BindingSpec is the one fixed binding of a slot: Deny, no parameters, no namespace selector.
+func BindingSpec(slot string) admv1.ValidatingAdmissionPolicyBindingSpec {
+	return admv1.ValidatingAdmissionPolicyBindingSpec{PolicyName: slot, ValidationActions: []admv1.ValidationAction{admv1.Deny}}
+}

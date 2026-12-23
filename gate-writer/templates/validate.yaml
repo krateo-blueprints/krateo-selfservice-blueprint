@@ -1,0 +1,13 @@
+{{- if .Values.enabled }}
+{{- if or (lt (int .Values.slots) 1) (gt (int .Values.slots) 99) }}
+{{- fail "gate-writer: slots must be 1 to 99" }}
+{{- end }}
+{{- if not .Values.levels }}
+{{- fail "gate-writer: levels is empty; set the platform's step-up levels (the same map as blueprint-rollout's gatedActions.levels)" }}
+{{- end }}
+{{- range $k, $v := .Values.levels }}
+{{- if or (not $v.acr) (not $v.group) (regexMatch "['\"\\\\;\\s]" (printf "%s%s" $v.acr $v.group)) }}
+{{- fail (printf "gate-writer: level %q needs an acr and a group without quotes, backslash, semicolon or space" $k) }}
+{{- end }}
+{{- end }}
+{{- end }}

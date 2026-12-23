@@ -1,0 +1,34 @@
+# gate-writer. OFF by default: nothing is rendered until enabled is true.
+enabled: false
+
+# The program's image. The tag is this chart's version unless set: the release that stamps the chart builds the image with the same tag.
+image:
+  repository: ghcr.io/krateo-blueprints/platform-writers
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# The number of slots. Each slot is one policy and one binding with a fixed name (krateo-bp-gate-slot-01 ...); a gate takes the lowest free one.
+# When all are taken a new gate is not written: the program reports it (an event, the status ConfigMap) (status ConfigMap).
+# Lowering this number never deletes a slot (the slots are kept on uninstall and on a lower count): a gate in a slot above the number is not
+# read any more, so lower it only after emptying them.
+slots: 20
+
+# Where the records are (the same values as the blueprint-rollout chart).
+recordNamespace: krateo-blueprint-records
+recordPrefix: blueprint-record-
+
+# The platform's step-up levels (the same map as the blueprint-rollout chart's gatedActions.levels): the key is a capability's requiresAcr,
+# acr is the name the denial text carries, group is the group a person must carry to be admitted.
+levels:
+  "urn:krateo:loa:2":
+    acr: gold
+    group: krateo:loa:2
+
+# How often the program reads every record again. Nothing is cached.
+interval: 30s
+
+resources:
+  requests: {cpu: 20m, memory: 32Mi}
+  limits: {memory: 128Mi}
