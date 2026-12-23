@@ -335,7 +335,7 @@ run run REPLAY="$GOOD_REPLAY" CHECKSUMS=maybe
 check "an unreadable data_checksums is verify_failed" "$(J .reason)" '"verify_failed"'
 run run REPLAY="$GOOD_REPLAY" DUMP_FAIL=1 DUMP_TABLE_FAIL=user_entity
 check "CONTROL: a complete read that fails is data_corrupt" "$(J '.result + "/" + .reason')" '"failed/data_corrupt"'
-contains "and stderr names the database and the table" "$(cat "$work/stderr")" "database keycloak fails at table public.user_entity"
+contains "and stderr names the database and the table" "$(cat "$work/stderr")" "database keycloak fails with the server's own damage error at table public.user_entity"
 lacks "a value that pg_dump printed (stdout and stderr) is in no output of the run" "$(cat "$work/stderr")$(cat "$work/out")$(cat "$work/calls")" "SENTINELROWVALUE"
 run run REPLAY="$GOOD_REPLAY" DBS="$(printf 'keycloak\nother')" DUMP_FAIL=1
 check "a failing read in any database counts" "$(J .reason)" '"data_corrupt"'

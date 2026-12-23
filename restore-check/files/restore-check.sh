@@ -209,14 +209,14 @@ KC_AM_FILTER='sed -nE "s/^(heap table|btree index) \"([^\"]*)\".*/\1 \2/p"' # pg
 KC_DAMAGE_WORDS='page verification failed|invalid page|could not read block|missing chunk number|unexpected chunk number|could not open file|invalid memory alloc request size|XX[0-9]{3}'
 KC_DUMP_ALL='pg_dump -U postgres -d "$1" >/dev/null 2>/run/dump.err; rc=$?; if [ "$rc" -ne 0 ] && grep -qE "'$KC_DAMAGE_WORDS'" /run/dump.err 2>/dev/null; then echo DAMAGE; fi; rm -f /run/dump.err; echo rc=$rc'
 KC_DUMP_TABLE='pg_dump -U postgres -d "$1" -t "$2" >/dev/null 2>/run/dump.err; rc=$?; if [ "$rc" -ne 0 ] && grep -qE "'$KC_DAMAGE_WORDS'" /run/dump.err 2>/dev/null; then echo DAMAGE; fi; rm -f /run/dump.err; echo rc=$rc'
-kc_exec() { # <seconds> <script> [args]: KC_OUT = the output without the rc line, KC_RC = the pod shell's own exit code ("" = never finished), KC_S = kubectl's status
+kc_exec() { # <seconds> <script> [args]: KC_OUT = the output without the rc line, KC_RC = the pod shell's own exit code ("" = never finished), KC_S = the exec status
   local left=$1 script=$2 raw last; shift 2
   raw=$(k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c "$script" _ "$@" 2>/dev/null); KC_S=$?
   last=$(printf '%s\n' "$raw" | tail -n 1); KC_RC=""; KC_OUT=$raw
   if [[ "$last" =~ ^rc=([0-9]+)$ ]]; then KC_RC=${BASH_REMATCH[1]}; KC_OUT=$(printf '%s\n' "$raw" | sed '$d'); fi
   return 0
 }
-kc_lost() { fail_set "$1" verify_failed "the connection to the copy was lost while $2 (kubectl exec exit $KC_S, no result from inside the pod): the data was not judged"; }
+kc_lost() { fail_set "$1" verify_failed "the connection to the copy was lost while $2 (exec exit $KC_S, no result from inside the pod): the data was not judged"; }
 KC_AM_SCRIPT=': >/run/amcheck.out 2>/dev/null || { echo rc=125; exit 0; }; pg_amcheck -U postgres --all --heapallindexed --install-missing >/run/amcheck.out 2>/run/amcheck.err; rc=$?; '"$KC_AM_FILTER"' /run/amcheck.out | head -5; grep "^pg_amcheck:" /run/amcheck.err | grep -v "DETAIL\|)=(\|Key (" | head -3 | cut -c1-200 | sed "s/^/TOOL /"; cat /run/amcheck.out /run/amcheck.err | grep -v "DETAIL\|)=(\|Key (" | head -4 | cut -c1-200 | sed "s/^/RAW /"; rm -f /run/amcheck.out /run/amcheck.err; echo rc=$rc'
 kc_integrity() { # <set>: sets DATA_CHECKSUMS; 0 = intact, 1 = failed (fail_set already printed)
   local set=$1 budget c0 left dbs d t tabs bad s
