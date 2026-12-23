@@ -1,5 +1,6 @@
 # A child runs only the two GitHub controllers publishing needs, so it fits its pod quota. The
-# installer refuses a kinds list without them, so a wrong list fails the child outright.
+# installer refuses a kinds list without them, so a wrong list fails the child outright. RepoCustomPropertyValue rides along for an installer at
+# or above the tag-properties floor (child_tag_properties_test.yaml), also when the parent has published no tag list; below it the list is the two.
 suite: a child runs a slim GitHub provider and can still publish
 templates:
   - templates/vcluster.yaml
@@ -11,12 +12,12 @@ set:
   childAdmin.username: a
   childAdmin.password: not-a-credential
 tests:
-  - it: narrows the provider to the two kinds publishing needs
+  - it: narrows the provider to the two kinds publishing needs, plus the tag-properties kind
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "github-provider-kog:\\n    kinds: \\[Repository, PullRequest\\]"
+          pattern: "github-provider-kog:\\n    kinds: \\[Repository, PullRequest, RepoCustomPropertyValue\\]"
 
   - it: turns on the Configurations publishing needs
     documentSelector: {path: kind, value: Vcluster}

@@ -491,7 +491,8 @@ jobs:
       - name: child installer values satisfy the pinned installer schema
         run: bash hack/check-child-installer-schema.sh
       # Authoritative. The tag-properties constant ($minInstallerTagProps in chart/templates/vcluster.yaml) must name an installer tag that pins
-      # github-provider-kog-config >= 0.26.0 and a github-provider-kog serving RepoCustomPropertyValue on a valid oasgen pair; empty = closed.
+      # github-provider-kog-config >= 0.26.0 and a github-provider-kog serving RepoCustomPropertyValue on a valid oasgen pair (every installer at or above it
+      # gets the wiring, with or without a published list); empty = nothing rendered.
       - name: the tag-properties constant is a real pin
         run: |
           bash hack/check-child-tag-properties-pin.sh --self-test
