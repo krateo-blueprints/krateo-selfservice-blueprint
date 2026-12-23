@@ -28,11 +28,11 @@ tests:
   - it: the refusal never names another instance's namespace or name
     asserts:
       - notMatchRegex:
-          path: spec.validations[0].messageExpression
+          path: spec.validations[0].message
           pattern: 'namespace|metadata'
       - matchRegex:
-          path: spec.validations[0].messageExpression
-          pattern: 'is already used by another Krateo instance'
+          path: spec.validations[0].message
+          pattern: 'this instanceName is already used by another Krateo instance'
 
   - it: refuses a rename, allows setting a missing name
     asserts:
@@ -44,3 +44,13 @@ tests:
     set: {instanceNameUnique: {enabled: false}}
     asserts:
       - hasDocuments: {count: 0}
+
+  - it: has a webhook of its own with a timeout of 10 seconds, and the timeout is a value
+    asserts:
+      - equal: {path: spec.webhookConfiguration.timeoutSeconds, value: 10}
+
+  - it: takes the timeout from webhook.timeoutSeconds
+    set:
+      webhook.timeoutSeconds: 20
+    asserts:
+      - equal: {path: spec.webhookConfiguration.timeoutSeconds, value: 20}
