@@ -1,5 +1,5 @@
 # The child's OpenStack component is registered with the statusDataTemplate of its release (chart/files/openstack-status-data.yaml), so the portal gets
-# status.url and status.urlLabel (its "open" button). The file names the release it came from; a platform that registers another version is refused.
+# status.url and status.urlLabel (its "open" button). The file names the release it came from; a platform that registers another version gets the component without them.
 suite: child OpenStack component status data
 templates:
   - templates/vcluster.yaml
@@ -54,14 +54,13 @@ tests:
     asserts:
       - matchRegex:
           path: 'spec.experimental.deploy.vcluster.helm[3].values'
-          pattern: '  - name: openstack\n    kind: Openstack\n    version: "0.3.77"\n    tier: catalog\n    registerOnly: true\n    repo: oci://ghcr.io/krateo-blueprints/charts\n    chart: openstack\n    statusDataTemplate:\n    - forPath: health\n(.*\n)*?    - forPath: credentialDrift\n(.*\n)*?    - forPath: credentialRotation\n(.*\n)*?    - forPath: url\n(.*\n)*?    - forPath: urlLabel\n(.*\n)*?  - name: krateo-auth-basic\n'
+          pattern: '  - name: openstack\n    kind: Openstack\n    version: "0.3.77"\n    tier: catalog\n    registerOnly: true\n    repo: oci://ghcr.io/krateo-blueprints/charts\n    chart: openstack\n    statusDataTemplate:\n    - expression: .*\n      forPath: health\n(.*\n)*?      forPath: credentialDrift\n(.*\n)*?      forPath: credentialRotation\n(.*\n)*?      forPath: url\n(.*\n)*?      forPath: urlLabel\n(.*\n)*?  - name: krateo-auth-basic\n'
       - matchRegex:
           path: 'spec.experimental.deploy.vcluster.helm[3].values'
-          pattern: 'forPath: url\n      preserveUnknownFields: true\n      expression: .*spec\.console\.url.*\n'
-  - it: a platform that registers another OpenStack version than the copy names is refused
+          pattern: 'expression: .*spec\.console\.url.*\n      forPath: url\n      preserveUnknownFields: true\n'
+  - it: a platform that registers another OpenStack version than the copy names gets the component as before, with no entries
     documentSelector: {path: kind, value: Vcluster}
     profile:
-      childKrateo.openstack.version: "0.3.78"
+      childKrateo.openstack.version: "0.3.80"
     asserts:
-      - failedTemplate:
-          errorPattern: 'childKrateo\.openstack\.version is 0\.3\.78 but chart/files/openstack-status-data\.yaml holds the statusDataTemplate of 0\.3\.77'
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: '  - name: openstack\n    kind: Openstack\n    version: "0.3.80"\n    tier: catalog\n    registerOnly: true\n    repo: oci://ghcr.io/krateo-blueprints/charts\n    chart: openstack\n  - name: krateo-auth-basic\n'}

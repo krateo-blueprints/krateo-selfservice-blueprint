@@ -225,13 +225,14 @@ GONE under vcluster's syncer.
 {{- $serviceDeskValues := "" -}}
 {{- /* The OpenStack component is registered with the statusDataTemplate of its release (chart/files/openstack-status-data.yaml, one copy, vendored
        from the release's compositiondefinition-openstack.yaml): it projects status.url and status.urlLabel, which the portal's "open" button reads,
-       and the health, credentialDrift and credentialRotation fields. The copy names the release it came from and must be the one the platform registers
-       (childKrateo.openstack.version), otherwise the render stops, so the entries always belong to the registered chart. */ -}}
+       and the health, credentialDrift and credentialRotation fields. The copy names the release it came from and is passed only when that is the
+       version the platform registers (childKrateo.openstack.version); any other version is registered as it always was, because its release may not
+       write these fields. hack/check-openstack-status-data.py (CI) holds the copy equal to its release and to the registered default. */ -}}
 {{- $osData := .Files.Get "files/openstack-status-data.yaml" | fromYaml -}}
-{{- if ne ($osData.version | toString) ($ck.openstack.version | toString) -}}
-{{-   fail (printf "childKrateo.openstack.version is %s but chart/files/openstack-status-data.yaml holds the statusDataTemplate of %s: replace the file with the statusDataTemplate of the %s release (compositiondefinition-openstack.yaml) and set its version" ($ck.openstack.version | toString) ($osData.version | toString) ($ck.openstack.version | toString)) -}}
+{{- $osStatusData := "" -}}
+{{- if eq ($osData.version | toString) ($ck.openstack.version | toString) -}}
+{{-   $osStatusData = printf "\n    statusDataTemplate:%s" (toYaml $osData.statusDataTemplate | nindent 4) -}}
 {{- end -}}
-{{- $osStatusData := printf "\n    statusDataTemplate:%s" (toYaml $osData.statusDataTemplate | nindent 4) -}}
 {{- $serviceDeskComponent := "" -}}
 {{- $sdVerifyId := "" -}}
 {{- $sdHist := false -}}
