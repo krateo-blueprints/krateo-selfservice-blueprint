@@ -6,6 +6,7 @@
 #   the Secret of the parent's `definitions` git-provider-token instance (tenantStore.enabled=false). The parent's github-provider-kog must serve CustomProperty (its `kinds`), or that
 #   release does not render.>
 #
-# Off by default. On, the chart also keeps ConfigMap cmp-tag-properties, which makes every child whose installer pins a valid provider serve
-# RepoCustomPropertyValue and receive the key list (docs/child-tag-properties.md; the child side stays closed for an older installer).
+# Off by default. On, the chart also keeps ConfigMap cmp-tag-properties, the key list that every child whose installer pins a valid provider
+# receives (docs/child-tag-properties.md; an older installer gets nothing). The child's RepoCustomPropertyValue kind and its mapping do not
+# depend on this switch: turning it on or off changes no tenant's vcluster configuration.
 publishToChildren: false
