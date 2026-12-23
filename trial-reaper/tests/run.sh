@@ -438,7 +438,7 @@ st = json.load(open(sys.argv[1])); a = st["claims"]["krateo-system/kim-clientcon
 a.pop("authn.krateo.io/claim", None); json.dump(st, open(sys.argv[1], "w"))
 PY
 teardown tenant-kim; rc=$?
-check "a session Secret without a claim is kept whole, with a warning (authn keeps such a Secret too); the teardown goes on" '[ $rc = 0 ] && kept_whole kim-clientconfig && grep -q "kept kim-clientconfig: it holds no name claim" "$WORK/out" && logged "delete namespace tenant-kim"'
+check "a session Secret without a claim is deleted (there is no name to keep and no certificate may outlive the trial); never patched; the teardown goes on" '[ $rc = 0 ] && logged "delete secret krateo-system/kim-clientconfig" && ! logged "patch secret krateo-system/kim-clientconfig" && grep -q "deleted kim-clientconfig: it holds no name claim" "$WORK/out" && logged "delete namespace tenant-kim"'
 mutant_td "s|else \"strip\"|else \"delete\"|" && {
   state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
   HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1
@@ -450,7 +450,7 @@ import json, sys
 st = json.load(open(sys.argv[1])); st["claims"]["krateo-system/kim-clientconfig"]["metadata"]["annotations"].pop("authn.krateo.io/claim"); json.dump(st, open(sys.argv[1], "w"))
 PY
   HOSTNS=tenant-kim CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1
-  check "mutation: a teardown that strips a Secret without a claim is caught" '! kept_whole kim-clientconfig'; }
+  check "mutation: a teardown that strips a Secret without a claim instead of deleting it is caught" 'logged "patch secret krateo-system/kim-clientconfig"'; }
 mutant_td "s|\"authn.krateo.io/credential-stripped-at\": now|\"x\": now|" && {
   state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
   HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1

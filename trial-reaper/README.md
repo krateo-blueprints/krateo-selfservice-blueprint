@@ -65,7 +65,7 @@ from tenant data. A taken-over reaper could therefore sign every administrator o
 binding that denies) narrows the reaper's ServiceAccount, and only it (other callers are outside the policy), to:
 
 - **DELETE** `<cluster>-llm-client-key`, `<cluster>-llm-client-key-b` (a tenant's gateway keys) and `<user>-clientconfig-stepup` (a person's step-up Secret);
-- **UPDATE** `<user>-clientconfig`, and only the strip described below. A DELETE of `<user>-clientconfig` is refused.
+- **UPDATE** `<user>-clientconfig`, and only the strip described below. A DELETE of `<user>-clientconfig` is refused, except for one that holds no name claim (or, with exact usernames, no username annotation): there is no name to keep, and its certificate must not outlive the trial, so it is deleted.
 
 A session Secret counts only when `oldObject` proves it is a person's: it carries `deletePolicy.personLabel` (default `authn.krateo.io/principal=human`,
 written by authn) and no group of its `authn.krateo.io/groups` annotation is in `adminGroups`. A machine's, an administrator's, an unlabelled and any other Secret
@@ -81,8 +81,7 @@ that deleted the Secret therefore made every approved return fail, or gave the n
 `authn.krateo.io/credential-stripped-at`; the claim, the username, the groups, the labels and the uid stay. The patch carries the resourceVersion that was read, so a
 sign-in that rewrote the Secret meanwhile wins with a Conflict (the teardown stops, the next pass retries). The policy admits exactly that change and nothing else:
 no certificate and no key in the new object, every other key of `data`, the labels, the type and the owners as they were, the annotations as they were plus the
-marker, and a claim in the old object. A Secret without a claim (or, with exact usernames, without the username annotation) is kept whole with a warning: authn keeps
-such a Secret too, since without the certificate nobody could prove whose it is. The step-up Secret holds no claim and is deleted as before.
+marker, and a claim in the old object. A Secret without a claim (or, with exact usernames, without the username annotation) is deleted instead, as before the strip existed: nothing in it is worth keeping (authn itself leaves such a Secret until it is replaced, which is why the reaper cannot leave it with a working certificate for up to the certificate's lifetime, 24 hours by default). The delete policy admits that delete only for such a Secret, and refuses it if the Secret gained a claim meanwhile. The step-up Secret holds no claim and is deleted as before.
 
 **What the reaper reads of a Secret.** The Role's right to `get` a Secret would allow reading its contents; the script does not. It asks for six named
 fields only (uid, resourceVersion, the `authn.krateo.io/username` and `/claim` annotations, the `credential-stripped-at` marker and the `username-label` label),

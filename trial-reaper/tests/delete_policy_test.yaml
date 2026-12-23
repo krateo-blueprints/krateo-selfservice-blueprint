@@ -15,11 +15,13 @@ tests:
       - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [secrets]}
       - equal: {path: "spec.matchConditions[0].expression", value: "request.userInfo.username == \"system:serviceaccount:krateo-system:trial-reaper\""}
 
-  - it: "DELETE: the two client keys and a person's step-up Secret only; a session Secret is no longer deletable"
+  - it: "DELETE: the two client keys, a person's step-up Secret, and a session Secret that has no owner to keep (no claim)"
     documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
     asserts:
-      - matchRegex: {path: "spec.validations[0].expression", pattern: "endsWith\\('-llm-client-key'\\) \\|\\| variables.name.endsWith\\('-llm-client-key-b'\\) \\|\\|\\s+\\(variables.isPerson && variables.name.endsWith\\('-clientconfig-stepup'\\)\\)$"}
-      - notMatchRegex: {path: "spec.validations[0].expression", pattern: "endsWith\\('-clientconfig'\\)"}
+      - matchRegex: {path: "spec.validations[0].expression", pattern: "endsWith\\('-llm-client-key'\\) \\|\\| variables.name.endsWith\\('-llm-client-key-b'\\) \\|\\|\\s+\\(variables.isPerson && variables.name.endsWith\\('-clientconfig-stepup'\\)\\) \\|\\|"}
+      - matchRegex: {path: "spec.validations[0].expression", pattern: "\\|\\|\\s+\\(variables.isPerson && variables.name.endsWith\\('-clientconfig'\\) && variables.ownerless\\)$"}
+      - matchRegex: {path: "spec.variables[3].name", pattern: "^ownerless$"}
+      - matchRegex: {path: "spec.variables[3].expression", pattern: "authn.krateo.io/claim'\\]\\.orValue\\(''\\) == ''"}
       - matchRegex: {path: "spec.variables[2].expression", pattern: "\"authn.krateo.io/principal\"\\]\\.orValue\\(''\\) == \"human\" && !variables.isAdmin"}
       - matchRegex: {path: "spec.variables[1].expression", pattern: "split\\('\\\\n'\\)\\.exists\\(g, \\(g\\.startsWith\\('/'\\) \\? g\\.substring\\(1\\) : g\\) in \\[\"admins\"\\]\\)"}
 

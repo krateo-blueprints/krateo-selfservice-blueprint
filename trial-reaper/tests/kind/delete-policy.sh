@@ -138,6 +138,11 @@ mkfull_noclaim dora "$HUMAN" dev
 refused_patch dora-clientconfig '{"data":{"client-certificate-data":null,"client-key-data":null},"metadata":{"annotations":{"'$MARK'":"'$now'"}}}' "strips a Secret that holds no claim"
 mk bob-clientconfig-stepup "$HUMAN" dev
 refused_patch bob-clientconfig-stepup '{"metadata":{"annotations":{"'$MARK'":"'$now'"}}}' "patches a step-up Secret"
+mkfull alice2 "$HUMAN" dev; refused alice2-clientconfig
+mkfull_noclaim dora2 "$HUMAN" dev; allowed dora2-clientconfig
+mk dora3-clientconfig "" dev; refused dora3-clientconfig
+mkfull_noclaim rootnc "$HUMAN" admins; refused rootnc-clientconfig
+pass "a session Secret with a claim cannot be deleted by the reaper, one without a claim can (when it is a person's)"
 pass "eleven other changes to the person's session Secret, and the strip of seven Secrets that are not a person's session or hold no claim, are refused by the policy"
 K -n "$NS" get secret alice-clientconfig -o json | python3 -c 'import json,sys; d=json.load(sys.stdin)["data"]; sys.exit(0 if "client-certificate-data" in d and "client-key-data" in d else 1)' || fail "a refused patch changed the Secret"
 patched alice-clientconfig "$(cat "$work/alice.patch")" || { cat "$work/out"; fail "the reaper's own strip was refused"; }
