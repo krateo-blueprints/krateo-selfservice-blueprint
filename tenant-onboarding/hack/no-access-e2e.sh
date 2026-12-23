@@ -56,7 +56,17 @@ stringData: {kubeconfig: e2e-placeholder-not-a-credential, client-certificate-da
 EOT
 }
 # what the clean-up writes after the ledger entry: certificate and key removed, the stripped marker set (an UPDATE of the Secret)
-strip() { k -n krateo-system patch secret "$1-clientconfig" --type merge -p "{\"metadata\":{\"annotations\":{\"authn.krateo.io/credential-stripped-at\":\"$(date -u +%FT%TZ)\"}},\"data\":{\"client-certificate-data\":null,\"client-key-data\":null}}" >/dev/null; }
+# the strip as the clean-up script writes it: the decision and the patch come from the script's own text (the lines between its
+# BEGIN/END strip-patch markers), read from the Secret's uid, resourceVersion, username, claim, stripped-at and exact-usernames fields only
+strip() {
+  local tsv="$WORK/strip.tsv" py="$WORK/strip.py" script="$root/trial-reaper/files/trial-teardown.sh"
+  k -n krateo-system get secret "$1-clientconfig" -o 'jsonpath={.metadata.uid}{"\t"}{.metadata.resourceVersion}{"\t"}{.metadata.annotations.authn\.krateo\.io/username}{"\t"}{.metadata.annotations.authn\.krateo\.io/claim}{"\t"}{.metadata.annotations.authn\.krateo\.io/credential-stripped-at}{"\t"}{.metadata.labels.authn\.krateo\.io/username-label}' > "$tsv"
+  sed -n "/BEGIN strip-patch/,/END strip-patch/p" "$script" | sed -n "/<<'PY'/,/^PY\$/p" | sed '1d;$d' > "$py"
+  [ -s "$py" ] || { echo "   FAIL cannot extract the strip from $script"; FAIL=$((FAIL+1)); return 1; }
+  local patch; patch="$(python3 "$py" "$tsv")"
+  case "$patch" in noclaim|done|"") echo "   FAIL the clean-up's strip decided '$patch' for $1"; FAIL=$((FAIL+1)); return 1;; esac
+  k -n krateo-system patch secret "$1-clientconfig" --type merge -p "$patch" >/dev/null
+}
 # a ledger entry for the person, then the Secret loses certificate and key and the namespace and the layout ConfigMap go: order "strip-first"
 # changes the Secret before the namespace is deleted, order "strip-after" changes it after. With "none" as the third argument no entry is written.
 endTrial() {
@@ -268,6 +278,18 @@ sleep 5; expect "the read is back" "$(canCm)" yes
 signin jo; echo "   jo, ledger readable again: namespace after $(waitFor 60 "\$(nsUid jo)")"
 expect "readable again: the new person gets the namespace" "$([ -n "$(nsUid jo)" ] && echo yes)" yes
 k -n krateo-system patch configmap trial-ledger --type merge -p '{"data":{"somebody":null}}' >/dev/null
+
+step "8. a ledger entry with a value that is not a time (garbled) counts as an entry; an empty value and a ledger without data do not"
+k -n krateo-system create configmap trial-ledger --from-literal=ned='%%not-a-time%%' --from-literal=oda= --dry-run=client -o yaml | k apply -f - >/dev/null
+sleep 3
+signinCert ned; signinCert oda; sleep 40
+echo "   ned (garbled value): $(area ned)"; echo "   oda (empty value): $(area oda)"
+expect "garbled value: no namespace" "$(nsUid ned)" ""; expect "garbled value: no onboarding binding" "$(obRb ned)" ""; expect "garbled value: no layout binding" "$(lyRb ned)" ""
+expect "empty value: the namespace is generated" "$([ -n "$(nsUid oda)" ] && echo yes)" yes
+k -n krateo-system delete configmap trial-ledger >/dev/null; k -n krateo-system create configmap trial-ledger >/dev/null; sleep 3
+signinCert pia; sleep 40; echo "   pia (ledger without data): $(area pia)"
+expect "ledger without data: the namespace is generated" "$([ -n "$(nsUid pia)" ] && echo yes)" yes
+k -n krateo-system delete configmap trial-ledger --ignore-not-found >/dev/null
 
 echo; [ "$FAIL" = 0 ] && echo "NO-ACCESS E2E: ALL EXPECTATIONS HELD" || echo "NO-ACCESS E2E: $FAIL FAILED"
 exit $FAIL

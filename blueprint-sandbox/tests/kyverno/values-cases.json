@@ -610,6 +610,7 @@
    "result": "fail",
    "user": "approver-gold",
    "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
-  }
- ]
+  },
+{"name": "values-delegated-credential-of-an-approver-with-the-level-refused", "p": "values", "user": "approver-gold-agent", "result": "fail", "msg": "blueprint-sandbox-values[not-approver]: web: only rollout approvers can change the values a blueprint is tested with."}
+]
 }

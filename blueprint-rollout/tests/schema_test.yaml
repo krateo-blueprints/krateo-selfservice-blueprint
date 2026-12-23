@@ -106,3 +106,21 @@ tests:
       gatedActions.mode: Audit
     asserts:
       - failedTemplate: {}
+
+  - it: rejects an empty decision step-up group, so there is no way to switch the check off
+    set:
+      decisionStepUp.group: ""
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a decision step-up acr that could break out of the denial text
+    set:
+      decisionStepUp.acr: 'gold; x'
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an extra reserved group that is not an API group name
+    set:
+      extraReservedGroups: ['a"] + ["b']
+    asserts:
+      - failedTemplate: {}

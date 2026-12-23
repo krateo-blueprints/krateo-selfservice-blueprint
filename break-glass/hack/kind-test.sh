@@ -12,6 +12,7 @@
 #   admin-b            groups admins + krateo:loa:2: the second person, step-up done
 #   admin-c            group admins: no step-up
 #   admin-d            group /admins (10c only: the full-path spelling of the admin group)
+#   admin-a + krateo:principal:delegated (DA), admin-b + loa + delegated (DB): an admin's delegated credential: decides nothing
 #   mallory            group harness: may WRITE grants by RBAC (a harness binding) but is not an admin: the policy must refuse her
 #   pam-user           the identity of a gateway-forwarded request: no group of its own; the test adds krateo:pam:<grant>:<uid>
 #   root               group system:masters: bypasses RBAC, not admission
@@ -28,6 +29,8 @@ A() { k --as=admin-a --as-group=admins "$@"; }
 B() { k --as=admin-b --as-group=admins --as-group=krateo:loa:2 "$@"; }
 C() { k --as=admin-c --as-group=admins "$@"; }
 M() { k --as=mallory --as-group=harness "$@"; }
+DA() { k --as=admin-a --as-group=admins --as-group=krateo:principal:delegated "$@"; }
+DB() { k --as=admin-b --as-group=admins --as-group=krateo:loa:2 --as-group=krateo:principal:delegated "$@"; }
 ROOT() { k --as=root --as-group=system:masters "$@"; }
 gid() { k get grants "$1" -o jsonpath='{.metadata.uid}' 2>/dev/null; }
 grp() { echo "krateo:pam:$1:$(gid "$1")"; }   # the group of the LIVE grant: krateo:pam:<name>:<uid>
@@ -128,6 +131,7 @@ expect_refused "a scope that is not declared is refused" "Unsupported value" A c
 step "3. Who may file (the policy)"
 expect_refused "filing for someone else is refused" "spec.requester must be the authenticated user" A create -f <(grant_yaml forged admin-b cluster-admin 40s)
 expect_refused "a non-admin with the RBAC to write grants is refused" "only a member of the group admins" M create -f <(grant_yaml m1 mallory cluster-admin 40s)
+expect_refused "a delegated credential of an admin is refused to file a grant (agents prepare, a person decides)" "only a member of the group admins" DA create -f <(grant_yaml d1 admin-a cluster-admin 40s)
 
 step "4. (a)-(c) Four eyes"
 G1=g1
@@ -140,6 +144,7 @@ expect_refused "(a) the requester's self-approval is refused (even with the step
 # (b) a second admin without the step-up group
 expect_refused "(b) a second admin WITHOUT krateo:loa:2 is refused" "approving needs the step-up group krateo:loa:2" status_patch C $G1 "$(approve_patch admin-c)"
 expect_refused "a non-admin cannot approve" "approving needs membership of the group admins" status_patch M $G1 "$(approve_patch mallory)"
+expect_refused "a delegated credential cannot approve, even of a second admin WITH the step-up group" "approving needs membership of the group admins" status_patch DB $G1 "$(approve_patch admin-b)"
 expect_refused "an approver cannot record someone else as approvedBy" "approvedBy must be the approver's own username" status_patch B $G1 "$(approve_patch admin-a)"
 expect_refused "an approver cannot set Active" "only the break-glass controller may set a grant's phase to Active or Expired" status_patch B $G1 '{"status":{"phase":"Active","approvedBy":"admin-b"}}'
 expect_refused "an approver cannot set the expiry" "an approval sets only phase and approvedBy" status_patch B $G1 '{"status":{"phase":"Approved","approvedBy":"admin-b","expiresAt":"2099-01-01T00:00:00Z"}}'
@@ -527,8 +532,13 @@ grep -Eq "pass [0-9]+: [0-9]+ grants, [0-9]+ active, [0-9]+ bound, [0-9]+ errors
 ev "$(grep 'pass [0-9]' <<<"$log12" | tail -2)"
 PROBE='[ $(( $(date +%s) - $(stat -c %Y /tmp/heartbeat) )) -lt 300 ]'
 k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c "$PROBE" && pass "the liveness probe command passes while the loop runs" || fail "the liveness probe command fails on a healthy loop"
-# Planted control: a stale heartbeat (a stalled loop) must fail the probe command. The next pass touches the file again.
-k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c 'touch -d "@$(( $(date +%s) - 3600 ))" /tmp/heartbeat; '"$PROBE" >/dev/null 2>&1 && fail "(control) a stale heartbeat passed the probe" || pass "(control) a stale heartbeat fails the probe command"
+# Planted control: a stale heartbeat (a stalled loop) must fail the probe command. The command is run on a COPY of the file whose time is moved back, so the
+# running loop (which touches /tmp/heartbeat every pass) cannot refresh it between the change and the probe.
+STALE=${PROBE//\/tmp\/heartbeat/\/tmp\/heartbeat-stale}
+k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c 'cp /tmp/heartbeat /tmp/heartbeat-stale && touch -d "@$(( $(date +%s) - 3600 ))" /tmp/heartbeat-stale' >/dev/null 2>&1 \
+  && pass "a copy of the heartbeat file was made stale" || fail "could not make a stale copy of the heartbeat file"
+k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c "$STALE" >/dev/null 2>&1 && fail "(control) a stale heartbeat passed the probe" || pass "(control) a stale heartbeat fails the probe command"
+k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c 'rm -f /tmp/heartbeat-stale' >/dev/null 2>&1 || true
 waitFor 15 k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c "$PROBE" && pass "the next pass refreshes the heartbeat" || fail "the heartbeat was not refreshed"
 A patch grants $G12 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
 

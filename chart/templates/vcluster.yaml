@@ -126,7 +126,7 @@ GONE under vcluster's syncer.
      git-provider-token-secret, set together). The parent's git-provider-token chart mints a one-hour GitHub App
      installation token into Secret <git-provider-token-secret> and serves it through the ClusterSecretStore
      <git-provider-token-store>, which only namespaces labelled krateo.io/tenant=true may use. The ExternalSecret rendered at the
-     end of this file copies the token into the tenant's HOST namespace as $gitHostSecret, refreshed every 50m (under the hour), and
+     end of this file copies the token into the tenant's HOST namespace as $gitHostSecret, re-read every 5m, and
      vcluster syncs that one Secret into the child (sync.fromHost.secrets.mappings.byName, below) as $gitChildSecret in
      the child's namespace, where github-provider-kog-config's Configurations expect it (installer 0.3.806: Secret git-provider-credentials,
      key token, in the release namespace krateo-system). The App's private key never reaches a tenant namespace, and no token enters the
@@ -141,25 +141,31 @@ GONE under vcluster's syncer.
 {{- if and (or $gitStore $gitSecret) (not (and $gitStore $gitSecret)) -}}
 {{-   fail "selfservice-platform keys git-provider-token-store (the ClusterSecretStore) and git-provider-token-secret (the Secret it serves) must be set together: one is set without the other" -}}
 {{- end -}}
-{{/* Tags as GitHub custom properties. The parent's github-property-definitions chart keeps ConfigMap cmp-tag-properties (key `keys`: the
-     tag keys the platform mirrors, one source with the tag policy) in the broker namespace. While it exists, each child gets a host copy
-     <cluster>-tag-properties, which vcluster syncs (the static fromHost mapping below) to krateo-system/cmp-tag-properties, where the
-     app-with-repo blueprint reads it, its github-provider-kog serves RepoCustomPropertyValue, and the child's existing
-     github-provider-kog-config release renders its Configuration (componentValues kinds below). All of it is per child: it needs the
-     ConfigMap AND a child installer at or above $minInstallerTagProps, the first installer tag that pins github-provider-kog-config >= 0.26.0
-     (the `kinds` value) on a valid oasgen pair; hack/check-child-tag-properties-pin.py proves the constant against that tag's pins in CI.
-     An older installer gets nothing even with the ConfigMap present. Absent ConfigMap: nothing here renders and the output is unchanged. */}}
+{{/* Tags as GitHub custom properties. The parent's github-property-definitions chart can keep ConfigMap cmp-tag-properties (key `keys`: the
+     tag keys the platform mirrors, one source with the tag policy) in the broker namespace. The child side has two halves with
+     different reach. WIRING, part of the vcluster configuration (which vcluster hashes, so a change re-rolls the tenant's control plane):
+     the static fromHost mapping /<cluster>-tag-properties -> krateo-system/cmp-tag-properties (below), RepoCustomPropertyValue in the
+     child's github-provider-kog kinds, and the child's github-provider-kog-config release rendering its Configuration (componentValues
+     kinds). DATA, outside that configuration: the host ConfigMap <cluster>-tag-properties and its content.
+     The wiring is rendered ALWAYS for a child installer at or above $minInstallerTagProps, the first installer tag that pins
+     github-provider-kog-config >= 0.26.0 (the `kinds` value) on a valid oasgen pair (hack/check-child-tag-properties-pin.py proves the
+     constant against that tag's pins in CI), whether or not the parent has published the list: publishing it or taking it back
+     never changes the vcluster configuration, and a mapping whose host ConfigMap does not exist syncs nothing (as for <cluster>-trial-info).
+     Only the DATA follows the published list. An older installer gets nothing of either, even with the ConfigMap present. */}}
 {{- $minInstallerTagProps := "0.3.927" -}}
-{{- $tagPropsKeys := "" -}}
-{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "cmp-tag-properties") -}}
-{{-   $tagPropsKeys = (.data | default dict).keys | default "" | trim -}}
-{{- end -}}
+{{- $tagPropsWiring := true -}}
 {{- if or (not $minInstallerTagProps) (semverCompare (printf "<%s" $minInstallerTagProps) $ck.installer.version) -}}
-{{-   $tagPropsKeys = "" -}}
+{{-   $tagPropsWiring = false -}}
+{{- end -}}
+{{- $tagPropsKeys := "" -}}
+{{- if $tagPropsWiring -}}
+{{-   with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "cmp-tag-properties") -}}
+{{-     $tagPropsKeys = (.data | default dict).keys | default "" | trim -}}
+{{-   end -}}
 {{- end -}}
 {{- $tagPropsKind := "" -}}
 {{- $tagPropsConfig := "" -}}
-{{- if $tagPropsKeys -}}
+{{- if $tagPropsWiring -}}
 {{-   $tagPropsKind = ", RepoCustomPropertyValue" -}}
 {{-   $tagPropsConfig = "\n  github-provider-kog-config:\n    kinds: [Repository, PullRequest, RepoCustomPropertyValue]" -}}
 {{- end -}}
@@ -225,6 +231,16 @@ GONE under vcluster's syncer.
 {{- $serviceDeskFeature := "" -}}
 {{- $serviceDeskOwned := "" -}}
 {{- $serviceDeskValues := "" -}}
+{{- /* The OpenStack component is registered with the statusDataTemplate of its release (chart/files/openstack-status-data.yaml, one copy, vendored
+       from the release's compositiondefinition-openstack.yaml): it projects status.url and status.urlLabel, which the portal's "open" button reads,
+       and the health, credentialDrift and credentialRotation fields. The copy names the release it came from and is passed only when that is the
+       version the platform registers (childKrateo.openstack.version); any other version is registered as it always was, because its release may not
+       write these fields. hack/check-openstack-status-data.py (CI) holds the copy equal to its release and to the registered default. */ -}}
+{{- $osData := .Files.Get "files/openstack-status-data.yaml" | fromYaml -}}
+{{- $osStatusData := "" -}}
+{{- if eq ($osData.version | toString) ($ck.openstack.version | toString) -}}
+{{-   $osStatusData = printf "\n    statusDataTemplate:%s" (toYaml $osData.statusDataTemplate | nindent 4) -}}
+{{- end -}}
 {{- $serviceDeskComponent := "" -}}
 {{- $sdVerifyId := "" -}}
 {{- $sdHist := false -}}
@@ -608,7 +624,7 @@ components:
     tier: catalog
     registerOnly: true
     repo: %s
-    chart: %s
+    chart: %s%s
   - name: krateo-auth-basic
     kind: %s
     version: %q
@@ -705,7 +721,7 @@ componentValues:
   # release where .Values.components began honouring registerOnly and tier for a PINNED
   # component (before it, only version was read and this block was silently ignored).%s%s
 `
-  $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart
+  $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart $osStatusData
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   (printf "%s%s" $serviceDeskComponent $rolloutComponents)
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
@@ -715,6 +731,16 @@ componentValues:
   $tagPropsKind $tagPropsConfig
   $snowplowCPU $otelValues
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
+{{/* Assistants need the agent gateway: it is what checks the caller's identity. The installer values just built are read back (helper
+     assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
+{{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}
+{{/* incident-provider closedReason.writers (the account the alert pipeline writes closed-reason annotations as). Without it, from
+     incident-provider 0.22.0 an incident closed after a failed analysis is recorded as "closed by a person". The child installer's
+     schema declares the key from 0.3.980 and refuses it (additionalProperties: false) below, so older installers get nothing rendered. */}}
+{{- $minInstallerClosedReason := "0.3.980" -}}
+{{- if not (semverCompare (printf "<%s" $minInstallerClosedReason) $ck.installer.version) -}}
+{{-   $installerValues = replace "      createNamespace: false" "      createNamespace: false\n    closedReason:\n      writers:\n        - system:serviceaccount:krateo-system:krateo-alert-provider" $installerValues -}}
+{{- end -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
      non-empty ingress.domain: with no external domain there are no browser-facing
      SSO hosts / issuer to derive, so the child stays substrate-only (installer only).
@@ -1326,7 +1352,8 @@ adminTokenSecret:
      vcluster config. The child-side name differs from the old init-manifest ConfigMap tenant-trial on purpose: vcluster deletes an
      init-manifest object when it leaves the manifests, which would race the sync writing the same name. */}}
 {{- $_ := set $cmByName (printf "/%s-trial-info" (include "selfservice-krateo.clusterName" .)) (printf "%s/tenant-trial-info" $childNs) -}}
-{{- if $tagPropsKeys -}}
+{{/* Static, rendered whenever the wiring is (see $tagPropsWiring above): the published list is data, not part of this configuration. */}}
+{{- if $tagPropsWiring -}}
 {{-   $_ := set $cmByName (printf "/%s-tag-properties" (include "selfservice-krateo.clusterName" .)) (printf "%s/cmp-tag-properties" $childNs) -}}
 {{- end -}}
 {{- $_ := set $cmMappings "byName" $cmByName -}}
@@ -1576,7 +1603,10 @@ metadata:
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 spec:
-  refreshInterval: 50m
+  # Much shorter than the parent's own interval, on purpose. The parent mints a token every 50m and GitHub lets it live 60m, and the two
+  # intervals are not aligned: a copy made late in the parent's cycle is already up to 50m old. Copying every 5m keeps the oldest token a tenant
+  # holds at 55m; an interval of 10m or more can hand it an expired one. It reads a Secret in this cluster only, never GitHub.
+  refreshInterval: 5m
   secretStoreRef:
     kind: ClusterSecretStore
     name: {{ $gitStore }}

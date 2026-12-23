@@ -51,8 +51,8 @@ subjects:
     name: trial-reaper
     namespace: {{ $ns }}
 ---
-# In the gateway namespace only: revoking a trial's LLM client keys and its user's session Secrets
-# (Secrets), reading the trial configuration (tenant-onboarding, tenant-plans) and recording
+# In the gateway namespace only: revoking a trial's LLM client keys, deleting its user's step-up Secret and stripping the credential out of its
+# user's session Secret (Secrets; the delete policy narrows what the reaper may do with them), reading the trial configuration (tenant-onboarding, tenant-plans) and recording
 # expired tenants in trial-ledger (ConfigMaps).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -62,7 +62,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["get", "delete"]
+    verbs: ["get", "patch", "delete"]
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "create", "patch"]

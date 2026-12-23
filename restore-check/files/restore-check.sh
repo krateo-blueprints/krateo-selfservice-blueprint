@@ -45,12 +45,12 @@ CH_POD=""        # the throwaway ClickHouse pod of the set being run, "" when th
 RUN_ID=""        # the run being made, for the label and the lines
 CURRENT_NAME=""  # the name of the scratch objects being made (rc-<set>-<suffix>)
 # What is known of the run so far; "" means unknown and the field is left out of the line.
-RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""
+RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""; DATA_CHECKSUMS=""; NOTIME=""
 EVENT=krateo.backup.restore_check   # the daily light check prints krateo.backup.backup_probe
 
 emit() { # <set> <result> <reason>
   jq -nc --arg set "$1" --arg result "$2" --arg reason "$3" --arg run "$RUN_ID" --arg bid "$BACKUP_ID" --arg newest "$NEWEST" \
-    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" --arg ev "$EVENT" --arg oldest "$OLDEST" --arg seals "$SEALS" \
+    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" --arg ev "$EVENT" --arg oldest "$OLDEST" --arg seals "$SEALS" --arg dcs "$DATA_CHECKSUMS" --arg nt "$NOTIME" \
     '{event: $ev, set: $set, result: $result, reason: $reason}
      + (if $bid != "" then {backup_id: $bid} else {} end)
      + (if $newest != "" then {newest: $newest} else {} end)
@@ -60,6 +60,8 @@ emit() { # <set> <result> <reason>
      + (if $mixed != "" then {mixed_versions: true} else {} end)
      + (if $oldest != "" then {oldest: $oldest} else {} end)
      + (if $seals != "" then {chain_seals: ($seals | tonumber)} else {} end)
+     + (if $dcs != "" then {data_checksums: $dcs} else {} end)
+     + (if $nt != "" then {rows_without_time: ($nt | tonumber)} else {} end)
      + {run_id: $run}' >&3
 }
 fail_set() { # <set> <reason> [detail for people, on stderr]
@@ -191,9 +193,97 @@ kc_read_source() { # <source cluster>
   return 0
 }
 
+# Integrity of the restored copy. A successful recovery does not prove intact data: a changed byte in a base backup restores without an
+# error and is noticed only when the page is read, and only with data checksums on. So, on the copy, in this order:
+#   1. SHOW data_checksums, on or off, goes into the result line (data_checksums). Off is said plainly (below), never hidden.
+#   2. A complete read: pg_dump of EVERY database to /dev/null (all rows, TOAST included; `select count(*)` can skip columns and TOAST).
+#      With checksums on, a damaged page fails here. The dump goes nowhere: it is sign-in data, and it never reaches a log or a file.
+#   3. pg_amcheck --all --heapallindexed: pg_dump does not read indexes, and with checksums off this is the only check of structure.
+# Any failure is data_corrupt, naming the database and the table (identifiers only). ONE time budget (integrityTimeoutSeconds) for all
+# of it; running out is check_timeout. A missing tool (exit 127) is verify_failed, not corruption.
+KC_AM_FILTER='sed -nE "s/^(heap table|btree index) \"([^\"]*)\".*/\1 \2/p"' # pg_amcheck prints: heap table "db.schema.relation", block 0, offset 1:
+# Every command in the pod ends by printing its OWN exit code as the last line (rc=N). kubectl exec returns 1 for a dropped connection, an evicted
+# or killed pod and the like, which says nothing about the data: no rc line = the command did not finish there = verify_failed ("the
+# connection to the copy was lost"), never data_corrupt. data_corrupt needs EVIDENCE: a relation named by pg_amcheck, or the server's own words
+# for damage in pg_dump's error, read INSIDE the pod and passed out only as the fixed word DAMAGE (never as text).
+KC_DAMAGE_WORDS='page verification failed|invalid page|could not read block|missing chunk number|unexpected chunk number|could not open file|invalid memory alloc request size|XX[0-9]{3}'
+KC_DUMP_ALL='pg_dump -U postgres -d "$1" >/dev/null 2>/run/dump.err; rc=$?; if [ "$rc" -ne 0 ] && grep -qE "'$KC_DAMAGE_WORDS'" /run/dump.err 2>/dev/null; then echo DAMAGE; fi; rm -f /run/dump.err; echo rc=$rc'
+KC_DUMP_TABLE='pg_dump -U postgres -d "$1" -t "$2" >/dev/null 2>/run/dump.err; rc=$?; if [ "$rc" -ne 0 ] && grep -qE "'$KC_DAMAGE_WORDS'" /run/dump.err 2>/dev/null; then echo DAMAGE; fi; rm -f /run/dump.err; echo rc=$rc'
+kc_exec() { # <seconds> <script> [args]: KC_OUT = the output without the rc line, KC_RC = the pod shell's own exit code ("" = never finished), KC_S = the exec status
+  local left=$1 script=$2 raw last; shift 2
+  raw=$(k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c "$script" _ "$@" 2>/dev/null); KC_S=$?
+  last=$(printf '%s\n' "$raw" | tail -n 1); KC_RC=""; KC_OUT=$raw
+  if [[ "$last" =~ ^rc=([0-9]+)$ ]]; then KC_RC=${BASH_REMATCH[1]}; KC_OUT=$(printf '%s\n' "$raw" | sed '$d'); fi
+  return 0
+}
+kc_lost() { fail_set "$1" verify_failed "the connection to the copy was lost while $2 (exec exit $KC_S, no result from inside the pod): the data was not judged"; }
+KC_AM_SCRIPT=': >/run/amcheck.out 2>/dev/null || { echo rc=125; exit 0; }; pg_amcheck -U postgres --all --heapallindexed --install-missing >/run/amcheck.out 2>/run/amcheck.err; rc=$?; '"$KC_AM_FILTER"' /run/amcheck.out | head -5; grep "^pg_amcheck:" /run/amcheck.err | grep -v "DETAIL\|)=(\|Key (" | head -3 | cut -c1-200 | sed "s/^/TOOL /"; cat /run/amcheck.out /run/amcheck.err | grep -v "DETAIL\|)=(\|Key (" | head -4 | cut -c1-200 | sed "s/^/RAW /"; rm -f /run/amcheck.out /run/amcheck.err; echo rc=$rc'
+kc_integrity() { # <set>: sets DATA_CHECKSUMS; 0 = intact, 1 = failed (fail_set already printed)
+  local set=$1 budget c0 left dbs d t tabs bad s
+  budget=$(jq -r '.sets.keycloak.integrityTimeoutSeconds // 1800' "$CONFIG"); c0=$(now)
+  DATA_CHECKSUMS=$(kc_pg postgres "show data_checksums" 2>/dev/null) || DATA_CHECKSUMS=""
+  case "$DATA_CHECKSUMS" in on|off) ;; *) DATA_CHECKSUMS=""; fail_set "$set" verify_failed "SHOW data_checksums of the copy is unreadable"; return 1 ;; esac
+  if [ "$DATA_CHECKSUMS" = off ]; then
+    log "restore-check: $set data_checksums=off: pages carry no checksum, so a changed byte inside ROW DATA (not in the page structure) is NOT noticed by this check; structural damage is, by pg_amcheck"
+  else
+    log "restore-check: $set data_checksums=on"
+  fi
+  dbs=$(kc_pg postgres "select datname from pg_database where datallowconn and datname <> 'template0' order by 1" 2>/dev/null) || dbs=""
+  [ -n "$dbs" ] || { fail_set "$set" verify_failed "the databases of the copy could not be listed"; return 1; }
+  while IFS= read -r d; do
+    [[ "$d" =~ ^[A-Za-z0-9_.-]+$ ]] || { fail_set "$set" verify_failed "a database of the copy has a name this check does not read"; return 1; }
+    left=$(( budget - ($(now) - c0) )); [ "$left" -ge 1 ] || { fail_set "$set" check_timeout "the integrity check took more than ${budget}s (at database $d)"; return 1; }
+    kc_exec "$left" "$KC_DUMP_ALL" "$d"
+    if [ -z "$KC_RC" ]; then
+      if [ "$KC_S" = 124 ]; then fail_set "$set" check_timeout "the complete read of database $d took more than ${budget}s"; else kc_lost "$set" "reading database $d"; fi
+      return 1
+    fi
+    [ "$KC_RC" = 127 ] && { fail_set "$set" verify_failed "pg_dump is not in the copy's image"; return 1; }
+    if [ "$KC_RC" != 0 ]; then
+      if ! grep -qx DAMAGE <<<"$KC_OUT"; then
+        fail_set "$set" verify_failed "pg_dump of database $d exited $KC_RC without saying the data is damaged (no server error of the damage kind): not judged as corruption"; return 1
+      fi
+      # the server said so. Which table: the same read one table at a time, for the failure only; names only
+      bad=""
+      tabs=$(kc_pg "$d" "select format('%I.%I', schemaname, tablename) from pg_tables where schemaname not in ('pg_catalog','information_schema') order by 1" 2>/dev/null) || tabs=""
+      while IFS= read -r t; do
+        [ -n "$t" ] || continue
+        [[ "$t" =~ ^[A-Za-z0-9_.\"-]+$ ]] || continue
+        left=$(( budget - ($(now) - c0) )); [ "$left" -ge 1 ] || break
+        kc_exec "$left" "$KC_DUMP_TABLE" "$d" "$t"
+        if [ -z "$KC_RC" ]; then
+          if [ "$KC_S" = 124 ]; then fail_set "$set" check_timeout "finding the damaged table of database $d took more than ${budget}s (no table is named)"; else kc_lost "$set" "locating the damage in database $d"; fi
+          return 1
+        fi
+        if [ "$KC_RC" != 0 ] && grep -qx DAMAGE <<<"$KC_OUT"; then bad=$t; break; fi
+      done <<<"$tabs"
+      fail_set "$set" data_corrupt "the complete read (pg_dump) of database $d fails with the server's own damage error${bad:+ at table $bad}: the backup holds damaged data"; return 1
+    fi
+  done <<<"$dbs"
+  left=$(( budget - ($(now) - c0) )); [ "$left" -ge 1 ] || { fail_set "$set" check_timeout "the integrity check took more than ${budget}s (before pg_amcheck)"; return 1; }
+  # Out of the pod come only: relation names (heap table / btree index, as db.schema.name), the tool's own messages (lines that start with
+  # "pg_amcheck:", which say why it could not run) and the exit code; the rest of its output (it can quote values) stays in files that are removed.
+  kc_exec "$left" "$KC_AM_SCRIPT"
+  if [ -z "$KC_RC" ]; then
+    if [ "$KC_S" = 124 ]; then fail_set "$set" check_timeout "pg_amcheck took more than the ${budget}s budget"; else kc_lost "$set" "running pg_amcheck"; fi
+    return 1
+  fi
+  s=$KC_RC
+  if [ "$s" = 127 ]; then fail_set "$set" verify_failed "pg_amcheck is not in the copy's image"; return 1; fi
+  if [ "$s" = 125 ]; then fail_set "$set" verify_failed "the copy's pod has no writable /run for pg_amcheck's own output"; return 1; fi
+  if [ "$s" != 0 ]; then
+    if grep -qE '^(heap table|btree index) ' <<<"$KC_OUT"; then
+      fail_set "$set" data_corrupt "pg_amcheck (exit $s) finds damage in the restored copy: $(grep -E '^(heap table|btree index) ' <<<"$KC_OUT" | tr '\n' ';')"; return 1
+    fi
+    fail_set "$set" verify_failed "pg_amcheck exited $s and named no relation: not judged as corruption${KC_OUT:+ ($(grep -v '^RAW ' <<<"$KC_OUT" | head -2 | tr '\n' ';'))}"; return 1
+  fi
+  log "restore-check: $set integrity ok: complete read of $(grep -c . <<<"$dbs") database(s), pg_amcheck clean, data_checksums=$DATA_CHECKSUMS"
+  return 0
+}
+
 run_set_keycloak() {
   local set=keycloak cfg name suffix store cluster timeout target db t0 out pod src epoch age live_on tol
-  RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""
+  RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""; DATA_CHECKSUMS=""
   cfg=$(jq -c .sets.keycloak "$CONFIG")
   timeout=$(jq -r .readyTimeoutSeconds <<<"$cfg"); target=$(jq -r --arg s "$set" '.rpoTargetSeconds[$s]' "$CONFIG")
   db=$(jq -r .database <<<"$cfg"); live_on=$(jq -r .live.enabled <<<"$cfg"); tol=$(jq -r .live.toleranceRows <<<"$cfg")
@@ -249,6 +339,9 @@ run_set_keycloak() {
       fail_set $set restore "PostgreSQL major mismatch: the source is major $want_major, the copy reports server_version_num=$got_ver"; return 1
     fi
   fi
+
+  # The copy's data is read back completely before anything else is said about it (see kc_integrity).
+  kc_integrity "$set" || return 1
 
   # What the copy holds, read from the restored data and the recovery job's own log, never from backup metadata:
   #  - the commit time of the last transaction replayed (pg_last_xact_replay_timestamp(), else the "last completed transaction" log
@@ -468,10 +561,14 @@ ch_read_definition() { # <url>/<set>/<chain> <db> <table>
 # are not matched, and the greatest path is the newest chain's newest backup. Needs a running throwaway server ($CH_POD), $cfg, $rd, $set.
 # Sets meta, chain, bid, mver, BACKUP_ID and RPO (the backup's age in seconds); on a failure it prints the result line and returns 1.
 ch_newest_backup() {
-  local out s line path_ e
+  local out s line path_ e np=""
+  # When the chart's network rule is on, a store it does not allow (a private address, another port) looks like a storage fault: say so.
+  if [ "$(jq -r '.networkPolicy.enabled // false' "$CONFIG")" = true ]; then
+    np=" (the throwaway pod may only reach DNS and TCP port(s) $(jq -r '.networkPolicy.storePorts | map(tostring) | join(",")' "$CONFIG") on $([ "$(jq -r '.networkPolicy.allowPrivate' "$CONFIG")" = true ] && echo 'any address' || echo 'non-private addresses') by the network policy; if the store is in the cluster, on a private network or on another port, set networkPolicy.allowPrivate / networkPolicy.storePorts, see the README)"
+  fi
   out=$(ch_meta_at "$url/$bset/*/*/metadata.json"); s=$?
-  if [ "$s" = 124 ]; then fail_set "$set" timeout "reading the backup's metadata.json took more than ${rd}s"; return 1; fi
-  if [ "$s" != 0 ]; then fail_set "$set" download "the backup could not be listed or read: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; fi
+  if [ "$s" = 124 ]; then fail_set "$set" timeout "reading the backup's metadata.json took more than ${rd}s$np"; return 1; fi
+  if [ "$s" != 0 ]; then fail_set "$set" download "the backup could not be listed or read: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')$np"; return 1; fi
   line=$(head -n 1 <<<"$out")
   if [ -z "$line" ]; then fail_set "$set" download "no complete backup (no metadata.json) under $bset"; return 1; fi
   path_=$(jq -r '.path' <<<"$line"); meta=$(jq -c '.line | fromjson' <<<"$line" 2>/dev/null) || meta=""
@@ -543,8 +640,8 @@ ch_seal_chain() {
 
 run_set_clickhouse() { # <set>
   local set=$1 name suffix url bset t0 out meta path_ line mver bver chain bid table rows eng e n s ready rd rs target col
-  local img rimg rver def raw tdb tbl worst=exact f final o bend
-  RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""
+  local img rimg rver def raw tdb tbl worst=exact f final o bend z
+  RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""; NOTIME=""
   cfg=$(jq -c --arg s "$set" '.sets[$s]' "$CONFIG")
   url=$(jq -r .url <<<"$cfg"); bset=$(jq -r .backupSet <<<"$cfg")
   ready=$(jq -r .readyTimeoutSeconds <<<"$cfg"); rd=$(jq -r .readTimeoutSeconds <<<"$cfg"); rs=$(jq -r .restoreTimeoutSeconds <<<"$cfg")
@@ -671,15 +768,24 @@ run_set_clickhouse() { # <set>
   # 5b. The seal chain of the restored tables, when the set has one (sealChain).
   if [ "$(jq -r '.sealChain.enabled // false' <<<"$cfg")" = true ]; then ch_seal_chain "$set" "$cfg" || return 1; fi
 
-  # 6. The one meaningful query: the oldest and the newest record of the set (a time column of one table). The newest must not be empty or the
-  #    epoch, the oldest must not be later than it, and the newest must not be later than the backup's own end time (five minutes of slack).
+  # 6. The one meaningful query: the oldest and the newest record of the set (a time column of one table). Rows without a time (ClickHouse
+  #    fills a missing DateTime with 1970-01-01) are left out of the minimum and counted (rows_without_time in the result line); the run is red
+  #    only when ALL rows are like that. The newest must not be the epoch, the oldest must not be later than it, and the newest must not be
+  #    later than the backup's own end time (five minutes of slack); rows beyond it are counted and the distance of the newest is named.
   table=$(jq -r .newest.table <<<"$cfg"); col=$(jq -r .newest.column <<<"$cfg")
   n=$(printf 'SELECT toUnixTimestamp(max(%s)) FROM %s;\n' "$col" "$table" | ch_sql 60 2>/dev/null) || n=""
-  if ! [[ "$n" =~ ^[0-9]+$ ]] || [ "$n" -le 0 ]; then fail_set "$set" verify_failed "the newest value of $table.$col is unreadable or empty"; return 1; fi
-  o=$(printf 'SELECT toUnixTimestamp(min(%s)) FROM %s;\n' "$col" "$table" | ch_sql 60 2>/dev/null) || o=""
+  if ! [[ "$n" =~ ^[0-9]+$ ]]; then fail_set "$set" verify_failed "the newest value of $table.$col is unreadable"; return 1; fi
+  if [ "$n" -le 0 ]; then fail_set "$set" verify_failed "every row of $table has no time in $col (the epoch), or the table is empty: there is no newest record"; return 1; fi
+  z=$(printf 'SELECT countIf(toUnixTimestamp(%s) = 0) FROM %s;\n' "$col" "$table" | ch_sql 60 2>/dev/null) || z=""
+  [[ "$z" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "the rows of $table without a time in $col could not be counted"; return 1; }
+  o=$(printf 'SELECT toUnixTimestamp(minIf(%s, toUnixTimestamp(%s) > 0)) FROM %s;\n' "$col" "$col" "$table" | ch_sql 60 2>/dev/null) || o=""
   if ! [[ "$o" =~ ^[0-9]+$ ]] || [ "$o" -le 0 ] || [ "$o" -gt "$n" ]; then fail_set "$set" verify_failed "the oldest value of $table.$col ($o) is unreadable, the epoch or later than the newest ($n)"; return 1; fi
   bend=$(jq -r '(.end_time // empty) | fromdateiso8601? // empty' <<<"$meta")
-  if [[ "$bend" =~ ^[0-9]+$ ]] && [ "$n" -gt $(( bend + 300 )) ]; then fail_set "$set" verify_failed "the newest value of $table.$col is later than the end of the backup that holds it"; return 1; fi
+  if [[ "$bend" =~ ^[0-9]+$ ]] && [ "$n" -gt $(( bend + 300 )) ]; then
+    f=$(printf 'SELECT countIf(toUnixTimestamp(%s) > %s) FROM %s;\n' "$col" "$(( bend + 300 ))" "$table" | ch_sql 60 2>/dev/null) || f="?"
+    fail_set "$set" verify_failed "$f rows of $table are later than the end of the backup that holds them; the newest value of $col is $(( n - bend )) s after that end"; return 1
+  fi
+  [ "$z" = 0 ] || { NOTIME=$z; log "restore-check: $set $z rows of $table have no time in $col (left out of the oldest value)"; }
   NEWEST=$(jq -rn --argjson e "$n" '$e | todate'); OLDEST=$(jq -rn --argjson e "$o" '$e | todate')
   log "restore-check: $set oldest=$OLDEST newest=$NEWEST backup_id=$BACKUP_ID"
 

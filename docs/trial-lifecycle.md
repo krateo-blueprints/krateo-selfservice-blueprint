@@ -64,6 +64,8 @@ and the saved layout ConfigMap. Any other label value, a missing ledger or an en
 scan (the namespace-triggered policies in `krateo-capability-roles` react at once). Until the identity component sets this label itself, a platform administrator sets it when deactivating a person, before deleting the person's bindings. Signing in treats a ledger that cannot be read as "allowed", generating treats it as "nothing new"; both are on purpose. A ledger that exists but cannot be read changes nothing
 on that run.
 
+What counts as an entry: any non-empty value for the person's key, also one that is not a time. An entry with an empty value, a ledger without data and a missing ledger count as no entry, so the person has access; to remove an entry, delete the key, and to end someone's access write a non-empty value. While the ledger cannot be read, a new administrator gets nothing new either, until the read works again.
+
 Concurrent writers: patching a key is a merge patch and safe in parallel; replacing the whole ConfigMap drops other entries and with them
 access restrictions, so write single keys only.
 
@@ -121,17 +123,24 @@ It never carries the LLM credit state (`llm-credit-state`, rewritten by the reap
    `Vcluster` and parent-side key; deleting only the `Vcluster` would be undone by that
    composition. Then wait until the CRs are gone **and** 0 synced pods remain (by label).
 3. **Revoke the keys again**, in case a composition reconciled one back meanwhile.
-4. **Record the tenant's user in `krateo-system/trial-ledger`, then delete that user's session
-   Secrets.** The user is read from the namespace, never derived from its name (it is
+4. **Record the tenant's user in `krateo-system/trial-ledger`, then take that user's login away:
+   strip the session Secret, delete the step-up Secret.** The user is read from the namespace, never derived from its name (it is
    `tenant-<user>` on some clusters, `<user>` on others, and hashed for long or dotted users):
    annotation `krateo.io/tenant-username` first (tenant-onboarding), then label
    `krateo.io/tenant-user` (the legacy policies). A namespace with neither is recorded under its
    own name and no Secret is touched.
    The candidates are `<user>-clientconfig`, the pre-authn#140 rewrite of it, and
-   `<user>-clientconfig-stepup`. One is deleted only with proof that it is this tenant's: its UID
+   `<user>-clientconfig-stepup`. One is touched only with proof that it is this tenant's: its UID
    is the namespace's `generate.kyverno.io/trigger-uid`, or its `authn.krateo.io/username`
    annotation equals a user that came from the tenant-onboarding annotation. A name match alone
    is never enough (`john.doe`'s legacy `johndoe-clientconfig` is user `johndoe`'s exact name).
+   The step-up Secret is deleted. The session Secret is **stripped, not deleted**: its certificate and key
+   are removed and `authn.krateo.io/credential-stripped-at` is set (what authn itself writes when a
+   credential expires), and the person's name claim, username, groups and labels stay. Bindings that
+   name the person outlive the tenant, and authn refuses a sign-in whose name has such a binding and no
+   claim, so the claim must outlive the trial: an administrator who approves the person again removes
+   the ledger entry and the same identity signs in. See the trial-reaper README, "What the reaper may
+   delete and change".
    authn recreates the Secret on the next login, which could start a fresh trial: a user in the
    ledger is refused that login (the `tenant-trial-relogin` ValidatingPolicy shipped by this
    chart, `reloginPolicy.enabled`, keyed by the user), and the

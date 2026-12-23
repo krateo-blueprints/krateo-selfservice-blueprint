@@ -19,21 +19,42 @@ import json, os, re, subprocess, sys
 
 cases_file, native, previous, work, rec_native, rec_previous = sys.argv[1:7]
 spec = json.load(open(cases_file))
+# The cap on blueprints changed by one write (generated: 202 blueprints are too many for the JSON file). CAP is the chart's default.
+CAP = 200
+if os.path.basename(cases_file) == "cases.json":
+    _old = {}
+    for _i in range(CAP + 2):
+        _old["bp%04d.stage" % _i] = "platform"
+        _old["bp%04d.last-test" % _i] = "Passed;run-1;2026-12-01T10:00:00Z"
+    for _n, _res in ((CAP, "pass"), (CAP + 1, "fail")):
+        _new = dict(_old)
+        for _i in range(_n):
+            _new["bp%04d.last-test" % _i] = "Passed;run-2;2026-12-02T10:00:00Z"
+        _case = {"name": "cap-%s-%d-changed-in-one-write" % ("pass" if _res == "pass" else "fail", _n), "user": "platform", "op": "UPDATE",
+                 "old": _old, "new": _new, "result": _res}
+        if _res == "fail":
+            _case["msg"] = {"kind": "cap", "args": {"n": _n, "cap": CAP}}
+        spec["cases"].append(_case)
 NS, NAME = "krateo-system", "blueprint-rollout"
 BG = "system:serviceaccount:kyverno:kyverno-background-controller"
 USERS = {
-    "approver": {"username": "ops-admin", "groups": ["admins", "system:authenticated"]},
+    "approver": {"username": "ops-admin", "groups": ["admins", "krateo:loa:2", "system:authenticated"]},
     "member": {"username": "alice", "groups": ["tenants", "system:authenticated"]},
     "nogroups": {"username": "alice"},
     "platform": {"username": BG, "groups": ["system:serviceaccounts", "system:serviceaccounts:kyverno"]},
     "platform-approver": {"username": BG, "groups": ["admins", "system:serviceaccounts"]},
-    "admin-a": {"username": "admin-a", "groups": ["admins", "system:authenticated"]},
-    "admin-b": {"username": "admin-b", "groups": ["admins", "system:authenticated"]},
+    "admin-a": {"username": "admin-a", "groups": ["admins", "krateo:loa:2", "system:authenticated"]},
+    "admin-b": {"username": "admin-b", "groups": ["admins", "krateo:loa:2", "system:authenticated"]},
+    "admin-b-nolevel": {"username": "admin-b", "groups": ["admins", "system:authenticated"]},
+    "admin-b-agent-gold": {"username": "admin-b", "groups": ["admins", "krateo:loa:2", "krateo:principal:delegated", "system:authenticated"]},
+    "admin-b-agent": {"username": "admin-b", "groups": ["admins", "krateo:principal:delegated", "system:authenticated"]},
+    "approver-agent": {"username": "ops-admin", "groups": ["admins", "krateo:principal:delegated", "system:authenticated"]},
     "other-sa": {"username": "system:serviceaccount:other:kyverno-background-controller",
                  "groups": ["system:serviceaccounts"]},
 }
 # The exact messages: a contract with the portal. Copied, not derived from the policy.
 MSG = {
+    "cap": "blueprint-rollout: this write changes {n} blueprints; at most {cap} may change in one write. Split it.",
     "unknown": "blueprint-rollout: {name}: unknown stage {new}; use platform, selected or all.",
     "lower": "blueprint-rollout: {name}: lowering the stage from {old} to {new} is not allowed. Withdrawing a blueprint is not supported yet.",
     "remove": "blueprint-rollout: {name}: removing the stage is not allowed. Withdrawing a blueprint is not supported yet.",
@@ -47,6 +68,7 @@ MSG = {
 }
 # The record guard's messages, likewise copied.
 RMSG = {
+    "same-version": "blueprint-rollout: {name}: a version that was approved keeps its digest; a different build needs a new chart.version.",
     "reserved": "blueprint-rollout: {name}: the name is used by a platform component and cannot be registered as a blueprint; register it under another name.",
     "reg-by": "blueprint-rollout: {name}: registered.by must be the username of the person registering.",
     "reg-at": "blueprint-rollout: {name}: registered.at is required when a blueprint is registered.",
@@ -60,6 +82,16 @@ RMSG = {
     "val-together": "blueprint-rollout: {name}: validated.version, validated.digest, validated.by and validated.at are written together.",
     "val-by": "blueprint-rollout: {name}: validated.by must be the username of the person validating.",
     "app-together": "blueprint-rollout: {name}: approved.by, approved.at, approved.version and approved.digest are written together and cannot be removed.",
+    "stepup": "krateo:step-up-required acr=gold capability=blueprint.record.decide; Approving or rejecting a blueprint version",
+    "sub-alone": "blueprint-rollout: {name}: approved.submittedBy changes only together with an approval.",
+    "sub-chart-by": "blueprint-rollout: {name}: approved.submittedBy must be chart.by, the person who submitted the version approved.",
+    "rej-shape": "blueprint-rollout: {name}: rejected.by, at, version, digest and reason are written together; the reason is plain text of 10 to 500 characters.",
+    "rej-who": "blueprint-rollout: {name}: only a rollout approver other than the submitter can reject a version, and rejected.by is the person rejecting.",
+    "rej-current": "blueprint-rollout: {name}: rejected.version and rejected.digest must be the version and the pin of this record.",
+    "rej-approved": "blueprint-rollout: {name}: a version that was approved cannot be rejected.",
+    "rej-change": "blueprint-rollout: {name}: rejected.* are added as a whole rejection and removed only by a new submission.",
+    "rej-approve": "blueprint-rollout: {name}: a rejected version cannot be approved; it has to be submitted again first.",
+    "group-reserved": "blueprint-rollout: {name}: chart.groups and approved.groups cannot name {group}, a group of the platform or of a system component.",
     "app-group": "blueprint-rollout: {name}: only rollout approvers can approve a blueprint version.",
     "app-by": "blueprint-rollout: {name}: approved.by must be the username of the person approving.",
     "four-eyes": "blueprint-rollout: {name}: a version must be approved by a second admin, not the one who submitted it.",

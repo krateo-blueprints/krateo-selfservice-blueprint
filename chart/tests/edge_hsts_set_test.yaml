@@ -1,0 +1,30 @@
+# The tenant edge Gateway sends Strict-Transport-Security on HTTPS responses, from one PreRouting AgentgatewayPolicy named <tenant>-prerouting.
+# The lifetime is the platform key edge-hsts-max-age: absent is 86400, 0 renders nothing, a bad value stops the render.
+suite: the tenant edge HSTS lifetime follows edge-hsts-max-age
+templates:
+  - templates/ingress.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ingress.domain: cmp.example.test
+  childKrateo.ingress.clusterIssuer: issuer
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, edge-hsts-max-age: "3600"}
+tests:
+  - it: 3600 gives max-age=3600 and nothing else changes
+    documentSelector: {path: kind, value: AgentgatewayPolicy}
+    asserts:
+      - equal: {path: "spec.traffic.transformation.response.set[0].value", value: "request.scheme == 'https' ? 'max-age=3600' : null"}

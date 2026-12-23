@@ -148,10 +148,10 @@ A repository chart is fetched anonymously (public repositories only; credentials
 bytes it downloaded against the pin, and the index's `digest` against the pin, before it unpacks anything (see
 [blueprint-sandbox](blueprint-sandbox.md)). The pin is authoritative: an index that disagrees refuses, it is never adopted.
 
-core-provider's CompositionDefinition takes the repository pin as `spec.chart.archiveDigest` (core-provider#929). `spec.chart.digest`
-stays the OCI manifest digest. This repository hands over `chart.archiveDigest` as `spec.chart.archiveDigest` and `chart.digest` as
-`spec.chart.digest`, never one in the other. The child catalog (`rolloutComponents`) still renders only `oci://` records; it skips an
-`https://` record until that field is consumed.
+core-provider's CompositionDefinition has no field for a Helm repository pin yet (core-provider#929 is open). Until it has one, nothing
+downstream of the sandbox pins an `https://` chart: the sandbox runner checks the downloaded bytes against `chart.archiveDigest`, but the
+CompositionDefinition written for the blueprint cannot carry it. `chart.digest` is, and stays, the OCI manifest digest. The child catalog
+(`rolloutComponents`) renders only `oci://` records and skips an `https://` record.
 
 ## The record and its guard
 
@@ -179,6 +179,8 @@ All values are strings.
 | `approved.metering` | the approver, with `approved.*`, equal to the `chart.metering` of the version approved (absent means `host` on both sides) | UPDATE, at approval | only by a new approval (rules 20, 21). It is the mode billing follows |
 | `approved.usage` | the approver, with `approved.*`, equal to the `chart.usage` of the version approved (absent means none, and absent on both sides is equal) | UPDATE, at approval | only by a new approval (rules 24, 25). It is the declaration the sandbox verdict was judged against |
 | `approved.gate`, `approved.groups`, `approved.resource` | the approver, with `approved.*`, equal to `chart.gate`, `chart.groups` and `chart.resource` of the version approved (absent means none, and absent on both sides is equal). The platform generates its refusals from these, never from `chart.*` | UPDATE, at approval | only by a new approval (rules 37, 38). A new version registered WITHOUT a gate removes `chart.gate`, `chart.groups` and `chart.resource` (one unit with `chart.version`); `approved.*` stays as approved until the next approval, which carries the absent values. A policy the platform generated from an earlier approval stays until its explicit retirement |
+| `approved.submittedBy` | the approver, with `approved.*` (optional: absent, or blank, for a record approved before it existed) | UPDATE only, together with an approval | yes: `chart.by` at that moment, the person who submitted the version approved (rules 42 and 43) |
+| `rejected.by`, `rejected.at`, `rejected.version`, `rejected.digest`, `rejected.reason` | a rollout approver other than the submitter, all five together, with the step-up level | UPDATE only | yes: the version and pin of the record, never an approved digest, reason plain text of 10 to 500 characters (no secrets in it: it is shown to the submitter word for word and is in the audit trail); removed only by a new submission (rules 44 to 49) |
 | `contract.version` | the portal at Register (record create), optionally; an approver may change it later with a record PATCH | CREATE, or any later UPDATE | yes: set to `v2`, or remove the key. It is the blueprint's opt-in to the blueprint contract check (see `docs/blueprint-contract.md`): absent means not opted in. Rule 26 |
 
 The rules, in the order a violation is reported (the first wins):
@@ -196,7 +198,7 @@ The rules, in the order a violation is reported (the first wins):
 11. `validated.*` is written together: all four present, or none changed.
 12. `validated.by` is the requester.
 13. `approved.*` is written together and never removed.
-14. The requester is in one of the `approverGroups`.
+14. The requester is in one of the `approverGroups` and does not carry `delegatedGroup`. A credential that carries `delegatedGroup` (default `krateo:principal:delegated`, the group authn puts on a credential issued to act for a person) is never an approver, whatever other groups it carries: approving is a person's decision, and an agent only prepares it. authn guarantees that a person's own sign-in never carries this group and that the level group is never put on such a credential; this check is the second safeguard. Requires authn 0.82.0 or later.
 15. `approved.by` is the requester.
 16. `approved.by` is not `chart.by`: the approver did not submit the version approved (a record with no `chart.by` cannot be approved). This is compared with the submitter of the *current* version, not with `registered.by`: otherwise the approver of version 1 could submit, validate and approve version 2 alone.
 17. `approved.version` equals `validated.version`, and `approved.digest` equals `validated.digest`, which equals the pin digest: `chart.digest` for an `oci://` chart, `chart.archiveDigest` for an `https://` one (see [The chart pin](#the-chart-pin)). `validated.digest`, `approved.digest` and `<name>.tested-digest` carry the pin digest of either shape.
@@ -222,6 +224,18 @@ The rules, in the order a violation is reported (the first wins):
 
 39. A gate restricts only what its capability grants: for every verb of every operation some cover names the operation's group (or `*`), its resource (or `*`, or `<resource>/*` for a subresource) and the verb (or `*`). The covers are part of what is approved, so the approver sees them, and the check cannot be skipped by leaving them out (a gate without covers is refused by rule 30). The chart value `gatedActions.levels` maps a capability's `requiresAcr` (the key) to `acr` (the name the denial text carries) and `group` (what a person must carry); it is the one place the platform translates a level.
 40. `chart.resource` and `approved.resource`, when present, are lower-case letters and digits, at most 63.
+41. **Approving or rejecting needs the second factor.** A decision (an approval written, or a rejection added) by an approver who does not carry `decisionStepUp.group` (default `krateo:loa:2`) is refused with exactly `krateo:step-up-required acr=gold capability=blueprint.record.decide; Approving or rejecting a blueprint version`, which the portal reads to ask for the code. This refusal is not made by the Kyverno policy but by a ValidatingAdmissionPolicy of its own (`templates/record-step-up-policy.yaml`) with reason `Forbidden`, so it is an HTTP 403: the portal asks for the code only on a 403, and a Kyverno webhook denial is a 400 whatever reason it names (measured on v1.19.2). It refuses only a decision by a rollout approver without the level group; a caller that is not an approver, or a delegated credential (see rule 14), passes through it and is refused by rule 14 of the record guard, and every other write is untouched by it. Only a decision is asked for: registering, validating and testing write other keys and are not. **This critical action is not in the installer's gated-actions list, on purpose:** that list matches by resource and verb and would also catch registering and testing, and a literal namespace there would stop guarding if the record namespace moved. An empty group fails the render; there is no switch to turn the rule off.
+42. `approved.submittedBy`, when it changes, changes together with an approval.
+43. At an approval, `approved.submittedBy`, when present, equals `chart.by`.
+44. A rejection writes `rejected.by`, `rejected.at`, `rejected.version`, `rejected.digest` and `rejected.reason` together; the reason is plain text of 10 to 500 characters without control characters, DEL, U+2028 or U+2029. No secrets in it.
+45. A rejection is written by a rollout approver who is not `chart.by`, and `rejected.by` is that approver (the second person, as for an approval).
+46. `rejected.version` and `rejected.digest` are the record's `chart.version` and pin: a rejection is for exactly this digest.
+47. A version that was approved (`approved.digest`) cannot be rejected: taking an approval back is a different action, not built.
+48. `rejected.*` are added as one whole rejection or removed; nothing else changes them. A write that removes them is a new submission (a new `chart.by` and `chart.at`, rules 8 and 9), which is how the same digest is submitted again after a rejection.
+49. A rejected version cannot be approved; an older approval stays in force meanwhile, so tenants keep what they had.
+    After a rejection is removed by a new submission, "submitted by" is the person who removed it (rule 8: `chart.by` is the requester of that write). Rejections are protected only as long as nobody may delete in the record namespace: the approver Role has no `delete`, and a person who may delete a record or a key outside this chart's roles can undo a rejection.
+50. `chart.groups` and `approved.groups` name no reserved group, with the group named in the refusal. Reserved, by exact name: the platform's own API groups (`core.krateo.io`, `templates.krateo.io`, `widgets.templates.krateo.io`, `builders.templates.krateo.io`, `breakglass.krateo.io`, `showback.krateo.io`, `observability.krateo.io`, `selfservice.krateo.io`, `identity.krateo.io`, `audit.krateo.io`, `accessreview.krateo.io`, `marketplace.krateo.io`, `authn.krateo.io`, `oidc.authn.krateo.io`, `serviceaccount.authn.krateo.io`, `basic.authn.krateo.io`, `oauth.authn.krateo.io`, `ldap.authn.krateo.io`, `ogen.krateo.io`, but not its subgroups such as `keycloak.ogen.krateo.io`) and the Kubernetes components' (`apps`, `batch`, `policy`, `autoscaling`, `k8s.io`, `kubernetes.io`, `cilium.io`, `kyverno.io`, `cert-manager.io`, `wgpolicyk8s.io`); and by suffix everything under `.authn.krateo.io`, `.templates.krateo.io`, `.k8s.io`, `.kubernetes.io`, `.cilium.io`, `.kyverno.io` and `.cert-manager.io`. A provider blueprint's own group (`github.krateo.io`, `git.krateo.io`, `keycloak.ogen.krateo.io`) is not reserved. **Third-party operators are not built in**, because exactly such operators are offered as blueprints on platforms that do not run them yet: where the platform itself runs one, add its group to `extraReservedGroups` (examples: `external-secrets.io`, `generators.external-secrets.io`, `postgresql.cnpg.io`, `barmancloud.cnpg.io`, `k8s.keycloak.org`, `agentgateway.dev`, `mongodb.com` with its subgroups, `clickhouse.com`, `kagent.dev`, `kube.cloud.ovh.com`). `extraReservedGroups` adds groups; nothing removes one from the built-in list.
+51. **A version that was approved keeps its digest.** While `chart.version` equals `approved.version`, the pin (`chart.digest`, or `chart.archiveDigest` for an https chart) must be `approved.digest`. Re-submitting the same version with another build is refused; the build needs a new `chart.version`. core-provider enforces the digest the entry carries (a pinned definition shows `Ready` false with `ChartDigestMismatch`, `ChartVersionMismatch` or `ChartUnreadable` and keeps running what it has), and it never changes only the digest at the same version, because hooks and forms do not follow that cleanly.
 
 Who writes a new version into an existing record: today nobody. The portal's register form only creates a record (its own comment calls the new-version update "FUTURE FLOW, not built"), and "update to the latest version" patches the CompositionDefinition, not the record. When the new-version write is built it must write or remove `chart.gate`, `chart.groups` and `chart.resource` in the same write as `chart.version` and `chart.digest`. The guard cannot refuse a stale gate by itself: a new digest with an unchanged `chart.gate` is also what a new version of the same gate looks like. What stops a stale gate is the approval: the approver sees the gate that will be enforced, and `approved.*` must equal it.
 
@@ -284,6 +298,43 @@ to the record namespace: with Kyverno down, writes to records are refused rather
 nothing else is affected. Kyverno's admission controller needs `get` on ConfigMaps in the guarded
 ConfigMap's namespace (rule 13), in addition to what the rollout guard needs.
 
+## Limits and scale
+
+Kyverno evaluates the policy with a fixed CEL cost budget per request, and a request over it is refused
+with `per-program cost limit exceeded` whatever it asked for. The policy is written to stay far under it:
+it works out which blueprints a write changes (it does not look at the others), and reads a key only by
+index, never with `in` over the whole ConfigMap (that costs the size of the map on every use and made
+every write fail at about 50 blueprints before this was fixed).
+
+Measured on kind with Kyverno v1.19.2 and 50 tenants (each figure one write, wall time of the request):
+
+| Blueprints (keys) | Ordinary key, one blueprint, add a blueprint, raise a stage with 1, 10, 50 tenants | Many blueprints in one write |
+|---|---|---|
+| 500 (1500) | all admitted, 0.12 to 0.19 s | 200 admitted; 201 refused by the limit below |
+| 1500 (4500) | all admitted, 0.25 to 0.34 s | 320 admitted; 640, 1000 and 1500 refused by the evaluator's cost limit |
+| 2800 (8400, near the 1 MiB ConfigMap limit) | all admitted, 0.54 to 0.60 s | 200 admitted; 201 refused by the limit below |
+
+So the number of blueprints changed by one write is what costs, and it is bounded here, with room: a
+write that changes more than `maxChangedBlueprints` (default 200; one blueprint counts once however many
+of its keys change) is refused with `this write changes N blueprints; at most 200 may change in one write.
+Split it.` The platform's own writers change one blueprint per write (a test run stamps its blueprint's
+`last-test` and `tested-digest`). The largest permitted record (`chart.usage` 200 entries, `chart.groups`
+100 names) is approved in 0.14 s. CI runs this (`blueprint-rollout-scale-kind`): 500 blueprints, 50
+tenants, a write at the limit admitted, one above it refused by this message and never by the cost limit.
+
+A blueprint that a write does not change is not judged again by that write. So an old inconsistency
+no longer blocks an unrelated change, and one thing is no longer reported at the next write: a
+tenant listed for a `selected` blueprint whose Namespace has since been deleted. Before, every write to the
+ConfigMap was refused with "these tenants do not exist" until someone fixed it; now nothing reports it until
+that blueprint's own keys are written. This is a known limit. Nothing else a later change elsewhere can
+make invalid is lost: a record changed after a raise was never re-checked by a write to the ConfigMap, and
+the other rules (stage lowered or removed, unknown stage, tenants removed, who may write what) only concern
+the keys a write changes.
+
+The sandbox guards were not measured the same way. Their `in` tests are over a request's own small
+record (a fixed set of keys), and `values-guard` refuses values over 4800 bytes before it parses
+anything, so their cost is bounded by the object, not by how many blueprints exist.
+
 ## Withdraw is deliberately unsupported
 
 Nothing here lets a stage go down, a stage key go away, a tenant leave a rollout, or the ConfigMap
@@ -325,6 +376,10 @@ The record rule is unnamed because record names vary and RBAC has no prefix matc
 every ConfigMap in `recordNamespace`, so that namespace must hold only records, each with its
 own guard; this is why the settings (which list the approver groups) render in `settingsNamespace`, where an
 approver can only read them, and why the chart fails to render with `settingsNamespace` equal to `recordNamespace`.
+
+The same namespace also holds `blueprint-sandbox-values-*` ConfigMaps (the typed test values), which are not records: their own guard is in the blueprint-sandbox chart, and approvers can patch them there (and create them, where that chart's typed test values are on). Anything that lists the records must select `<recordPrefix>*` names only.
+
+The settings ConfigMap (`settingsName`) also carries `decide.reject: "true"`. It is a fact about the release, not a setting: a constant of the template, present because the record guard rendered with it enforces the rejection rules (the rules that govern `rejected.*` and its removal by a new submission, and that stop an approved digest being rejected or a rejected one approved). The guard has no switch, so the key is always there in a release that has the rules; the portal shows "Reject" only when it is `"true"` and greys it out, with the reason, when it is missing. An approver can read it and cannot change it.
 A test asserts that no ConfigMap of the chart lands in `recordNamespace`, and the kind test patches as a user of an
 approver group to show the guard still evaluates the write.
 
@@ -358,6 +413,9 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | `approverRbac.enabled` | `true` | render the approver Roles and RoleBindings (see "Approver RBAC"); set `false` when the platform grants them itself |
 | `valuesGuard.enabled` | `false` | render rule 18b (a pass counts only for the typed test values it was tested with) and the rollout keys only the platform writes; set it together with `blueprint-sandbox`'s `valuesGuard.enabled` (`hack/check-values-guard-switch.sh` runs in CI) |
 | `approverGroups` | `["admins"]` | groups allowed to change a stage or tenants, and to approve a blueprint version |
+| `delegatedGroup` | `krateo:principal:delegated` | a caller carrying it is never an approver (stage, tenants, approval) |
+| `decisionStepUp.group`, `decisionStepUp.acr` | `krateo:loa:2`, `gold` | the level group a decision needs, and the acr the refusal asks the portal for (rule 41) |
+| `extraReservedGroups` | `[]` | API groups added to the reserved list of rule 50 |
 | `reservedNames` | `[]` | blueprint names a record may not take (see the record guard); supplied by the platform installer |
 | `backgroundController.namespace`, `.name` | `kyverno`, `kyverno-background-controller` | the one identity allowed to write `last-test` and `tested-digest` |
 
@@ -462,3 +520,9 @@ Tests: `chart/tests/child_rollout_*_test.yaml` (helm-unittest with a faked clust
   script swaps that single expression for a read of a mocked ConfigMap holding the case's old data,
   and fails unless exactly one line differs from the chart's render. CREATE and DELETE cases run the
   render unchanged.
+
+### What an approval does and does not pin
+
+- An approval pins the chart's OCI manifest (`approved.digest`), not the images the chart names. A chart that names an image by tag can still change in content; the approval page should list `status.chartImages` and mark the images without a digest (a later change, a note only).
+- **Never delete an approved version from the registry.** A tenant's definition that cannot fetch the pinned digest goes not Ready (`ChartUnreadable`) and keeps what it runs.
+- A pinned definition gets a controller of its own in core-provider (about 50m CPU and 128Mi), even when pools are on: fine for customers' blueprints, not for platform components.

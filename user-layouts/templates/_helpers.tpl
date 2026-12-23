@@ -66,8 +66,9 @@ variables:
 The one place that says "this person gets nothing new" (same two sources as tenant-onboarding, kept in step with it).
   - ledger: an entry for the person in <noAccess.ledger.namespace>/<noAccess.ledger.configMap> (the trial ledger); key = the
     Secret's name without "-clientconfig" (the expression tenant-trial-relogin uses); administrators exempt, by the groups
-    annotation with or without the slash. A missing ledger allows. A ledger that cannot be read or is garbled fails the
-    evaluation: nothing is generated or changed on that run, the next sign-in or scan retries.
+    annotation with or without the slash. A missing ledger, a ledger without data, an entry
+    with an EMPTY value and a person without an entry all allow. A non-empty value of any kind (also one that is not a time) is an entry.
+    A ledger that cannot be read fails the evaluation: nothing is generated or changed on that run, the next sign-in or scan retries.
   - mark: label identity.krateo.io/access=none on the person's namespace tenant-<username label> (a person without that
     label or without the namespace is not marked). Any other value or no label is access.
 A third source later (authn's Person object) is one more variable and one more `||` in `noAccess`, here only.

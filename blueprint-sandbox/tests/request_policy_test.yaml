@@ -65,7 +65,7 @@ tests:
     asserts:
       - equal:
           path: spec.variables[?(@.name == "isApprover")].expression
-          value: 'has(request.userInfo.groups) && ["admins"].exists(g, g in request.userInfo.groups)'
+          value: 'has(request.userInfo.groups) && ["admins"].exists(g, g in request.userInfo.groups) && !("krateo:principal:delegated" in request.userInfo.groups)'
         documentIndex: 1
       - equal:
           path: spec.variables[?(@.name == "isPlatform")].expression

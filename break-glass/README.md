@@ -132,6 +132,8 @@ is accepted; the default `cluster-admin` does.
 | `Active`, `Expired`, and the `Requested` stamp | the controller's ServiceAccount only |
 | spec change | nobody (immutable) |
 
+A caller that carries `delegatedGroup` (default `krateo:principal:delegated`, the group authn puts on a credential issued to act for a person) is not a member of `adminGroups` for any of the above, whatever other groups it carries: emergency access is a person's decision. authn guarantees that a person's own sign-in never carries the group and that the level group is never put on such a credential; this is the second safeguard. Requires authn 0.82.0 or later.
+
 The two refusals for a missing step-up group (approve and deny) start with the machine marker the portal's step-up flow reads in a 403,
 `krateo:step-up-required acr=<stepUpAcr> capability=break-glass-approve;` (or `break-glass-deny`), then the text. `stepUpAcr` (default
 `gold`) is the ID-token acr that earns the group: one of the OIDCConfig's `stepUp.acrValues` (`child-parent-sso` defaults to `gold`);
@@ -179,6 +181,14 @@ The binding is named after the grant, not the bare grant name, so a grant called
 built-in object of that name. A scope removed from values while a grant still uses it leaves that grant's binding unreachable by the
 controller: remove scopes only when no grant of that scope is active (the ownerReference still removes the binding if the grant is
 deleted, and the orphan sweep covers only scopes still declared).
+
+**Memory, and a restart.** The controller holds no cache of cluster objects: each read is its own `kubectl` process, and the only things the script
+keeps between passes are three small maps (`SEEN`, `SEEND`, `SEENT`) that remember, per grant, the last line it logged so that it logs only a change.
+What the container's memory shows is therefore the `kubectl` process of the moment (a Go binary, about 100 MiB at its peak), not a store that grows with
+customers; the two cluster-wide reads are `get rolebindings -A -l <grant label>` (filtered by the server to the bindings the controller made) and the
+list of grants. A restart loses only those maps (a log line may repeat). Whether a grant is active, and when it ends, is in the Grant's status
+(`expiresAt`), written with the resourceVersion that was read, and every pass decides from a live read, so a new process carries on; a grant that
+has run out while the controller was down is torn down on its first pass.
 
 ## The credential namespace
 

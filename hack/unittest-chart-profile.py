@@ -39,6 +39,9 @@ PLACEHOLDERS = [
 ]
 
 
+def gateway_crd(served):
+    return {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": {"name": "agentgatewaypolicies.agentgateway.dev"},
+            "spec": {"group": "agentgateway.dev", "versions": [{"name": "v1alpha1", "served": served, "storage": True}]}}
 TOKEN = "@profile.childKrateo.installer.version@"  # in an assertion value: the installer version of THIS test's profile
 
 
@@ -86,6 +89,11 @@ for f in sorted(glob.glob(tests_dir + "/*.yaml")):
         suite_over = suite.pop("profile", None)
         # The scheme is read from the suite level (a test-level scheme is ignored), the objects add up across levels.
         suite.setdefault("kubernetesProvider", {}).setdefault("scheme", {}).update(SCHEME)
+        # A cluster that runs the platform's gateway has the AgentgatewayPolicy CRD: every suite sees it unless it says `gatewayCrd: absent` (no
+        # such CRD) or `gatewayCrd: unserved` (v1alpha1 not served), so a missing object is never an accident of the harness.
+        mode = suite.pop("gatewayCrd", "served")
+        if mode != "absent":
+            suite["kubernetesProvider"].setdefault("objects", []).append(gateway_crd(mode != "unserved"))
         for t in suite.get("tests", []):
             cr = copy.deepcopy(default)
             apply(cr["spec"], suite_over)

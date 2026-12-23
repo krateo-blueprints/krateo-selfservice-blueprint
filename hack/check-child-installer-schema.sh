@@ -69,4 +69,25 @@ else
 fi
 
 python3 -I "$(dirname "$0")/check-child-installer-schema.py" "$schema" "$tmp"/*.yaml
+
+# incident-provider closedReason.writers is rendered only for a child installer at or above 0.3.980, the first whose schema declares it
+# (the schema refuses an undeclared key). Each of these renders is checked against the schema of ITS OWN installer version: the last one
+# below the gate must carry no key, the first at the gate must carry it. Kept out of the glob above, which is the pinned version's.
+schema_of() { # schema_of VERSION: prints the path of that installer chart's values.schema.json
+  local v="$1" d
+  d="$(curl -fsS "${auth[@]}" -H "Accept: application/vnd.oci.image.manifest.v1+json" "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$v" \
+    | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["layers"][0]["digest"])')"
+  mkdir -p "$tmp/inst-$v"; curl -fsSL "${auth[@]}" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$d" -o "$tmp/inst-$v.tgz"
+  tar -xzf "$tmp/inst-$v.tgz" -C "$tmp/inst-$v"; echo "$tmp/inst-$v/installer/values.schema.json"
+}
+mkdir -p "$tmp/cr"
+for v in ${CLOSED_REASON_VERSIONS:-0.3.979 0.3.980}; do
+  profile_chart "$tmp/chart-cr-$v" --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com --set "childKrateo.installer.version=$v"
+  helm template ci "$tmp/chart-cr-$v" "${base[@]}" > "$tmp/cr/$v.yaml"
+  python3 -I "$(dirname "$0")/check-child-installer-schema.py" "$(schema_of "$v")" "$tmp/cr/$v.yaml"
+  if grep -q "closedReason" "$tmp/cr/$v.yaml"; then has=yes; else has=no; fi
+  if python3 -I -c 'import sys;a=sys.argv[1].split(".");sys.exit(0 if tuple(map(int,a))>=(0,3,980) else 1)' "$v"; then want=yes; else want=no; fi
+  [ "$has" = "$want" ] || { echo "::error::installer $v: closedReason rendered=$has, want $want"; exit 1; }
+  echo "installer $v: closedReason rendered=$has (as expected)"
+done
 python3 -I "$(dirname "$0")/check-child-eso-pin.py" "$tmp/installer/installer" child-platform-profile/values.yaml
