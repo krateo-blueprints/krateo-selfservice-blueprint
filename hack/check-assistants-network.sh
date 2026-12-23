@@ -135,7 +135,9 @@ manifest() {
 # 1 when it is not answered, 2 when the name did not resolve (a failed lookup must never pass for a refusal)
 try() {
   local out
-  out=$(kubectl -n "$1" exec "$2" -- wget -T 2 -O /dev/null "http://$3:$4${URLPATH:-/}" 2>&1) && return 0
+  local hdr=()
+  [ -n "${XHDR:-}" ] && hdr=(--header "X-Agent-Name: x" --header "X-User-Id: someone")
+  out=$(kubectl -n "$1" exec "$2" -- wget -T 2 "${hdr[@]}" -O /dev/null "http://$3:$4${URLPATH:-/}" 2>&1) && return 0
   case "$out" in *"bad address"*) return 2 ;; esac
   return 1
 }
@@ -214,6 +216,8 @@ rules() {
   want "$t gateway -> controller:8083" $A gateway kagent-controller.$A 8083 ok
   want "$t assistant -> controller:8083" $A agent kagent-controller.$A 8083 ok
   want "$t foreign pod, same customer -> controller:8083" $A foreign kagent-controller.$A 8083 refused
+  XHDR=1 want "$t foreign pod, same customer -> controller:8083 with the headers X-Agent-Name and X-User-Id (no connection)" $A foreign kagent-controller.$A 8083 refused
+  XHDR=1 want "$t gateway -> controller:8083 with the headers X-Agent-Name and X-User-Id (connects)" $A gateway kagent-controller.$A 8083 ok
   want "$t dashboard -> controller:8083" $A ui kagent-controller.$A 8083 refused
   want "$t kagent-tools -> controller:8083" $A tools kagent-controller.$A 8083 refused
   want "$t portal web server -> controller:8083" $A web kagent-controller.$A 8083 refused
