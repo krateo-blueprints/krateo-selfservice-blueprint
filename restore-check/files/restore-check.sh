@@ -45,12 +45,12 @@ CH_POD=""        # the throwaway ClickHouse pod of the set being run, "" when th
 RUN_ID=""        # the run being made, for the label and the lines
 CURRENT_NAME=""  # the name of the scratch objects being made (rc-<set>-<suffix>)
 # What is known of the run so far; "" means unknown and the field is left out of the line.
-RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""; DATA_CHECKSUMS=""
+RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""; DATA_CHECKSUMS=""; NOTIME=""
 EVENT=krateo.backup.restore_check   # the daily light check prints krateo.backup.backup_probe
 
 emit() { # <set> <result> <reason>
   jq -nc --arg set "$1" --arg result "$2" --arg reason "$3" --arg run "$RUN_ID" --arg bid "$BACKUP_ID" --arg newest "$NEWEST" \
-    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" --arg ev "$EVENT" --arg oldest "$OLDEST" --arg seals "$SEALS" --arg dcs "$DATA_CHECKSUMS" \
+    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" --arg ev "$EVENT" --arg oldest "$OLDEST" --arg seals "$SEALS" --arg dcs "$DATA_CHECKSUMS" --arg nt "$NOTIME" \
     '{event: $ev, set: $set, result: $result, reason: $reason}
      + (if $bid != "" then {backup_id: $bid} else {} end)
      + (if $newest != "" then {newest: $newest} else {} end)
@@ -61,6 +61,7 @@ emit() { # <set> <result> <reason>
      + (if $oldest != "" then {oldest: $oldest} else {} end)
      + (if $seals != "" then {chain_seals: ($seals | tonumber)} else {} end)
      + (if $dcs != "" then {data_checksums: $dcs} else {} end)
+     + (if $nt != "" then {rows_without_time: ($nt | tonumber)} else {} end)
      + {run_id: $run}' >&3
 }
 fail_set() { # <set> <reason> [detail for people, on stderr]
@@ -235,14 +236,14 @@ kc_integrity() { # <set>: sets DATA_CHECKSUMS; 0 = intact, 1 = failed (fail_set 
   left=$(( budget - ($(now) - c0) )); [ "$left" -ge 1 ] || { fail_set "$set" check_timeout "the integrity check took more than ${budget}s (before pg_amcheck)"; return 1; }
   # Out of the pod come only: relation names (heap table / btree index, as db.schema.name) and the tool's own messages (lines that start
   # with "pg_amcheck:", which say why it could not run); the rest of its output (it can quote values) stays in files that are removed.
-  names=$(k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c 'pg_amcheck -U postgres --all --heapallindexed --install-missing >/tmp/amcheck.out 2>/tmp/amcheck.err; rc=$?; '"$KC_AM_FILTER"' /tmp/amcheck.out | head -5; grep "^pg_amcheck:" /tmp/amcheck.err | head -3 | cut -c1-200 | sed "s/^/TOOL /"; rm -f /tmp/amcheck.out /tmp/amcheck.err; exit $rc' 2>/dev/null); s=$?
+  names=$(k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c 'pg_amcheck -U postgres --all --heapallindexed --install-missing >/tmp/amcheck.out 2>/tmp/amcheck.err; rc=$?; '"$KC_AM_FILTER"' /tmp/amcheck.out | head -5; grep "^pg_amcheck:" /tmp/amcheck.err | grep -v "DETAIL\|)=(\|Key (" | head -3 | cut -c1-200 | sed "s/^/TOOL /"; rm -f /tmp/amcheck.out /tmp/amcheck.err; exit $rc' 2>/dev/null); s=$?
   if [ "$s" = 124 ]; then fail_set "$set" check_timeout "pg_amcheck took more than the ${budget}s budget"; return 1; fi
   if [ "$s" = 127 ]; then fail_set "$set" verify_failed "pg_amcheck is not in the copy's image"; return 1; fi
   if [ "$s" != 0 ]; then
     if grep -q '^TOOL ' <<<"$names" && ! grep -qE '^(heap table|btree index) ' <<<"$names"; then
       fail_set "$set" verify_failed "pg_amcheck could not run to its end: $(grep '^TOOL ' <<<"$names" | head -2 | tr '\n' ';')"; return 1
     fi
-    fail_set "$set" data_corrupt "pg_amcheck finds damage in the restored copy${names:+: $(grep -v '^TOOL ' <<<"$names" | tr '\n' ';')}"; return 1
+    fail_set "$set" data_corrupt "pg_amcheck (exit $s) finds damage in the restored copy${names:+: $(grep -v '^TOOL ' <<<"$names" | tr '\n' ';')}"; return 1
   fi
   log "restore-check: $set integrity ok: complete read of $(grep -c . <<<"$dbs") database(s), pg_amcheck clean, data_checksums=$DATA_CHECKSUMS"
   return 0
@@ -528,10 +529,14 @@ ch_read_definition() { # <url>/<set>/<chain> <db> <table>
 # are not matched, and the greatest path is the newest chain's newest backup. Needs a running throwaway server ($CH_POD), $cfg, $rd, $set.
 # Sets meta, chain, bid, mver, BACKUP_ID and RPO (the backup's age in seconds); on a failure it prints the result line and returns 1.
 ch_newest_backup() {
-  local out s line path_ e
+  local out s line path_ e np=""
+  # When the chart's network rule is on, a store it does not allow (a private address, another port) looks like a storage fault: say so.
+  if [ "$(jq -r '.networkPolicy.enabled // false' "$CONFIG")" = true ]; then
+    np=" (the throwaway pod may only reach DNS and TCP port(s) $(jq -r '.networkPolicy.storePorts | map(tostring) | join(",")' "$CONFIG") on $([ "$(jq -r '.networkPolicy.allowPrivate' "$CONFIG")" = true ] && echo 'any address' || echo 'non-private addresses') by the network policy; if the store is in the cluster, on a private network or on another port, set networkPolicy.allowPrivate / networkPolicy.storePorts, see the README)"
+  fi
   out=$(ch_meta_at "$url/$bset/*/*/metadata.json"); s=$?
-  if [ "$s" = 124 ]; then fail_set "$set" timeout "reading the backup's metadata.json took more than ${rd}s"; return 1; fi
-  if [ "$s" != 0 ]; then fail_set "$set" download "the backup could not be listed or read: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; fi
+  if [ "$s" = 124 ]; then fail_set "$set" timeout "reading the backup's metadata.json took more than ${rd}s$np"; return 1; fi
+  if [ "$s" != 0 ]; then fail_set "$set" download "the backup could not be listed or read: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')$np"; return 1; fi
   line=$(head -n 1 <<<"$out")
   if [ -z "$line" ]; then fail_set "$set" download "no complete backup (no metadata.json) under $bset"; return 1; fi
   path_=$(jq -r '.path' <<<"$line"); meta=$(jq -c '.line | fromjson' <<<"$line" 2>/dev/null) || meta=""
@@ -604,7 +609,7 @@ ch_seal_chain() {
 run_set_clickhouse() { # <set>
   local set=$1 name suffix url bset t0 out meta path_ line mver bver chain bid table rows eng e n s ready rd rs target col
   local img rimg rver def raw tdb tbl worst=exact f final o bend
-  RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""
+  RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""; NOTIME=""
   cfg=$(jq -c --arg s "$set" '.sets[$s]' "$CONFIG")
   url=$(jq -r .url <<<"$cfg"); bset=$(jq -r .backupSet <<<"$cfg")
   ready=$(jq -r .readyTimeoutSeconds <<<"$cfg"); rd=$(jq -r .readTimeoutSeconds <<<"$cfg"); rs=$(jq -r .restoreTimeoutSeconds <<<"$cfg")
@@ -731,15 +736,24 @@ run_set_clickhouse() { # <set>
   # 5b. The seal chain of the restored tables, when the set has one (sealChain).
   if [ "$(jq -r '.sealChain.enabled // false' <<<"$cfg")" = true ]; then ch_seal_chain "$set" "$cfg" || return 1; fi
 
-  # 6. The one meaningful query: the oldest and the newest record of the set (a time column of one table). The newest must not be empty or the
-  #    epoch, the oldest must not be later than it, and the newest must not be later than the backup's own end time (five minutes of slack).
+  # 6. The one meaningful query: the oldest and the newest record of the set (a time column of one table). Rows without a time (ClickHouse
+  #    fills a missing DateTime with 1970-01-01) are left out of the minimum and counted (rows_without_time in the result line); the run is red
+  #    only when ALL rows are like that. The newest must not be the epoch, the oldest must not be later than it, and the newest must not be
+  #    later than the backup's own end time (five minutes of slack); rows beyond it are counted and the distance of the newest is named.
   table=$(jq -r .newest.table <<<"$cfg"); col=$(jq -r .newest.column <<<"$cfg")
   n=$(printf 'SELECT toUnixTimestamp(max(%s)) FROM %s;\n' "$col" "$table" | ch_sql 60 2>/dev/null) || n=""
-  if ! [[ "$n" =~ ^[0-9]+$ ]] || [ "$n" -le 0 ]; then fail_set "$set" verify_failed "the newest value of $table.$col is unreadable or empty"; return 1; fi
-  o=$(printf 'SELECT toUnixTimestamp(min(%s)) FROM %s;\n' "$col" "$table" | ch_sql 60 2>/dev/null) || o=""
+  if ! [[ "$n" =~ ^[0-9]+$ ]]; then fail_set "$set" verify_failed "the newest value of $table.$col is unreadable"; return 1; fi
+  if [ "$n" -le 0 ]; then fail_set "$set" verify_failed "every row of $table has no time in $col (the epoch), or the table is empty: there is no newest record"; return 1; fi
+  z=$(printf 'SELECT countIf(toUnixTimestamp(%s) = 0) FROM %s;\n' "$col" "$table" | ch_sql 60 2>/dev/null) || z=""
+  [[ "$z" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "the rows of $table without a time in $col could not be counted"; return 1; }
+  o=$(printf 'SELECT toUnixTimestamp(minIf(%s, toUnixTimestamp(%s) > 0)) FROM %s;\n' "$col" "$col" "$table" | ch_sql 60 2>/dev/null) || o=""
   if ! [[ "$o" =~ ^[0-9]+$ ]] || [ "$o" -le 0 ] || [ "$o" -gt "$n" ]; then fail_set "$set" verify_failed "the oldest value of $table.$col ($o) is unreadable, the epoch or later than the newest ($n)"; return 1; fi
   bend=$(jq -r '(.end_time // empty) | fromdateiso8601? // empty' <<<"$meta")
-  if [[ "$bend" =~ ^[0-9]+$ ]] && [ "$n" -gt $(( bend + 300 )) ]; then fail_set "$set" verify_failed "the newest value of $table.$col is later than the end of the backup that holds it"; return 1; fi
+  if [[ "$bend" =~ ^[0-9]+$ ]] && [ "$n" -gt $(( bend + 300 )) ]; then
+    f=$(printf 'SELECT countIf(toUnixTimestamp(%s) > %s) FROM %s;\n' "$col" "$(( bend + 300 ))" "$table" | ch_sql 60 2>/dev/null) || f="?"
+    fail_set "$set" verify_failed "$f rows of $table are later than the end of the backup that holds them; the newest value of $col is $(( n - bend )) s after that end"; return 1
+  fi
+  [ "$z" = 0 ] || { NOTIME=$z; log "restore-check: $set $z rows of $table have no time in $col (left out of the oldest value)"; }
   NEWEST=$(jq -rn --argjson e "$n" '$e | todate'); OLDEST=$(jq -rn --argjson e "$o" '$e | todate')
   log "restore-check: $set oldest=$OLDEST newest=$NEWEST backup_id=$BACKUP_ID"
 

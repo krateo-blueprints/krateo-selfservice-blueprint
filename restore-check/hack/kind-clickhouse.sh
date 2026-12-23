@@ -584,6 +584,13 @@ grep -qF "krateo.audit.status" "$S/run.log" && fail "the verifier's JSON line is
 nopods "chain_broken (middle seal)"
 mcr rm a/bkt/pre/audit/c6/c6/metadata.json >/dev/null && pass "c6's metadata.json is hidden again" || fail "hide c6"
 
+step "3h0. the queries for rows without a time, on a real ClickHouse (a planted row with the epoch and one in the future)"
+echo "CREATE TABLE default.nt_probe (event_time DateTime) ENGINE = MergeTree ORDER BY event_time; INSERT INTO default.nt_probe VALUES (0), (toDateTime('2026-12-01 10:00:00', 'UTC')), (toDateTime('2026-12-02 10:00:00', 'UTC')), (toDateTime('2036-01-01 00:00:00', 'UTC'))" | chq >/dev/null
+check "rows without a time are counted (one planted)" "$(printf 'SELECT countIf(toUnixTimestamp(%s) = 0) FROM %s;\n' event_time default.nt_probe | chq)" 1
+check "the oldest value leaves them out (the first of December, not 1970)" "$(printf 'SELECT toUnixTimestamp(minIf(%s, toUnixTimestamp(%s) > 0)) FROM %s;\n' event_time event_time default.nt_probe | chq)" "$(date -u -d '2026-12-01 10:00:00' +%s)"
+check "rows beyond a given end are counted (one planted)" "$(printf 'SELECT countIf(toUnixTimestamp(%s) > %s) FROM %s;\n' event_time "$(date -u -d '2026-12-10' +%s)" default.nt_probe | chq)" 1
+echo "DROP TABLE default.nt_probe SYNC" | chq >/dev/null
+
 step "3h. time and memory of CHECK TABLE on a larger table (the source ClickHouse, same image)"
 # 30 million rows of an audit-shaped table (a time, an id, two strings and a value), merged to a few parts, checked once; the figures come from the
 # server's own query log, and are printed, not asserted (except that the check passes).

@@ -1,0 +1,2 @@
+### Fixed
+- **restore-check no longer fails a good restore because of rows without a time.** ClickHouse fills a missing `DateTime` with 1970-01-01; one such row made the oldest-value check fail every run. Those rows are now left out of the oldest value and counted (`rows_without_time` in the result line, only when there are any); the run fails only when ALL rows of the table are like that. A newest value later than the end of its backup stays a failure, and the message now names how many rows are later and by how many seconds the newest value is after the end of the backup.

@@ -7,7 +7,7 @@ path. The script refuses to create one that has either.
 */}}
 {{- $s3 := .Values.s3Reader }}
 {{- $ttl := ternary (.Values.testing.ttlSeconds | int) (mul (.Values.ttlHours | int) 3600) (gt (.Values.testing.ttlSeconds | int) 0) }}
-{{- $cfg := dict "scratchNamespace" .Values.scratchNamespace "ttlSeconds" $ttl "rpoTargetSeconds" .Values.rpoTargetSeconds "sets" (list) -}}
+{{- $cfg := dict "scratchNamespace" .Values.scratchNamespace "ttlSeconds" $ttl "rpoTargetSeconds" .Values.rpoTargetSeconds "networkPolicy" .Values.networkPolicy "sets" (list) -}}
 {{- $sets := dict -}}
 {{- with .Values.sets.keycloak }}
 {{-   if .enabled }}

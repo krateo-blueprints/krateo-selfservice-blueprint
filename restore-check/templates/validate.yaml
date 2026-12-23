@@ -62,4 +62,24 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{- if gt (int $need) (int .Values.activeDeadlineSeconds) -}}
 {{-   fail (printf "the switched-on sets can take %d s one after the other (their ready, read, restore and integrity time limits, plus 600 s each) but activeDeadlineSeconds is %d: raise activeDeadlineSeconds to at least %d, or lower the time limits of the sets" (int $need) (int .Values.activeDeadlineSeconds) (int $need)) -}}
 {{- end -}}
+{{- /* The network rule (networkPolicy, on by default) lets the throwaway ClickHouse pods reach only DNS and the store port(s) on a NON-private
+   address. A store the rule does not allow fails every weekly run and daily probe with what looks like a storage fault, so it is refused here. */ -}}
+{{- if .Values.networkPolicy.enabled -}}
+{{-   range $n := (include "restore-check.chsets" . | fromJsonArray) -}}
+{{-     $u := (index $.Values.sets $n).store.url -}}
+{{-     $m := regexFind "^[a-z]+://([^/:?#]+|\\[[0-9a-fA-F:]+\\])(:[0-9]+)?" ($u | lower) -}}
+{{-     $hostport := regexReplaceAll "^[a-z]+://" $m "" -}}
+{{-     $host := regexReplaceAll ":[0-9]+$" $hostport "" -}}
+{{-     $port := trimPrefix ":" (regexFind ":[0-9]+$" $hostport) -}}
+{{-     if not $port -}}{{ $port = ternary "443" "80" (hasPrefix "https://" ($u | lower)) }}{{- end -}}
+{{-     $private := or (regexMatch "^(10\\.|127\\.|192\\.168\\.|169\\.254\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.)" $host) (regexMatch "(^localhost$|\\.svc$|\\.svc\\.cluster\\.local$|\\.cluster\\.local$|^[^.]+$|^\\[)" $host) -}}
+{{-     if and $private (not $.Values.networkPolicy.allowPrivate) -}}
+{{-       fail (printf "sets.%s.store.url (%s) points at a private address or a name inside the cluster, but networkPolicy allows only non-private addresses: set networkPolicy.allowPrivate: true (and networkPolicy.storePorts to the store's port), or networkPolicy.enabled: false" $n $u) -}}
+{{-     end -}}
+{{-     $ports := list -}}{{- range $.Values.networkPolicy.storePorts -}}{{ $ports = append $ports (toString .) }}{{- end -}}
+{{-     if not (has $port $ports) -}}
+{{-       fail (printf "sets.%s.store.url (%s) uses port %s, but networkPolicy.storePorts allows only %s: add the port to networkPolicy.storePorts, or set networkPolicy.enabled: false" $n $u $port (join "," $ports)) -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
 {{- end -}}
