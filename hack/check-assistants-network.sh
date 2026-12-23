@@ -78,7 +78,7 @@ spec:
   containers:
     - name: c
       image: $IMAGE
-      command: ["sh", "-c", "mkdir -p /www; echo ok > /www/index.html; for p in $ports; do httpd -f -p \$p -h /www & done; wait"]
+      command: ["sh", "-c", "mkdir -p /www/agentiko; echo ok > /www/index.html; echo ok > /www/agentiko/index.html; for p in $ports; do httpd -f -p \$p -h /www & done; wait"]
 EOF
 }
 svc() { # svc <name> <port> <label-key=value>
