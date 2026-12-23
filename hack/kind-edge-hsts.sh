@@ -188,20 +188,6 @@ for v in abc -1 1.5 31536001; do setkey "$v"; if render "$work/chart" "$work/bad
 setkey 31536000; render "$work/chart" "$work/max.yaml" templates/ingress.yaml || die "the cap itself did not render"
 pass "STEP 6: abc, -1, 1.5 and 31536001 are refused naming the key; 31536000 renders"
 
-echo "STEP 8: a cluster that does not serve AgentgatewayPolicy"
-K delete crd agentgatewaypolicies.agentgateway.dev >/dev/null
-for i in $(seq 1 30); do K api-resources --api-group=agentgateway.dev 2>/dev/null | grep -q agentgatewaypolicies || break; sleep 1; done
-for v in - "" 0; do
-  setkey "$v"; if [ "$v" = "" ]; then K -n "$bns" patch configmap selfservice-platform --type=merge -p '{"data":{"edge-hsts-max-age":""}}' >/dev/null; fi
-  render "$work/chart" "$work/unserved.yaml" templates/ingress.yaml || die "unserved render with key '${v:-empty}' failed: $(tr '\n' ' ' < "$work/render.err" | cut -c1-300)"
-  grep -q "AgentgatewayPolicy" "$work/unserved.yaml" && die "an object renders without the kind (key '${v:-empty}')"
-  grep -q "kind: HTTPRoute" "$work/unserved.yaml" || die "the routes are missing without the kind (key '${v:-empty}')"
-done
-setkey 3600
-if render "$work/chart" "$work/unserved.yaml" templates/ingress.yaml; then die "an explicit lifetime rendered without the kind"; fi
-grep -q "can't set the header from here; set it at the gateway itself, or set edge-hsts-max-age to 0" "$work/render.err" || die "the refusal is not the expected sentence: $(tr '\n' ' ' < "$work/render.err" | cut -c1-300)"
-pass "STEP 8: without the kind, key absent, empty or 0 renders the edge without the object; an explicit lifetime stops the render with the one sentence"
-
 echo "STEP 7: the customer's control plane is untouched: templates/vcluster.yaml renders byte for byte the same whatever the key"
 for v in - 0 3600 86400 31536000; do setkey "$v"; render "$work/chart" "$work/vc-$v.yaml" templates/vcluster.yaml || die "vcluster render ($v)"; done
 render "$work/chart" "$work/vc-again.yaml" templates/vcluster.yaml || die "vcluster render (again)"
@@ -222,4 +208,18 @@ if [ -n "${BASE_REF:-}" ]; then
 else
   pass "STEP 7: identical across the five key values ($(wc -c < "$work/vc--.yaml") bytes); no BASE_REF given, the base comparison was not run"
 fi
+echo "STEP 8: a cluster that does not serve AgentgatewayPolicy"
+K delete crd agentgatewaypolicies.agentgateway.dev >/dev/null
+for i in $(seq 1 30); do K api-resources --api-group=agentgateway.dev 2>/dev/null | grep -q agentgatewaypolicies || break; sleep 1; done
+for v in - "" 0; do
+  setkey "$v"; if [ "$v" = "" ]; then K -n "$bns" patch configmap selfservice-platform --type=merge -p '{"data":{"edge-hsts-max-age":""}}' >/dev/null; fi
+  render "$work/chart" "$work/unserved.yaml" templates/ingress.yaml || die "unserved render with key '${v:-empty}' failed: $(tr '\n' ' ' < "$work/render.err" | cut -c1-300)"
+  grep -q "AgentgatewayPolicy" "$work/unserved.yaml" && die "an object renders without the kind (key '${v:-empty}')"
+  grep -q "kind: HTTPRoute" "$work/unserved.yaml" || die "the routes are missing without the kind (key '${v:-empty}')"
+done
+setkey 3600
+if render "$work/chart" "$work/unserved.yaml" templates/ingress.yaml; then die "an explicit lifetime rendered without the kind"; fi
+grep -q "can't set the header from here; set it at the gateway itself, or set edge-hsts-max-age to 0" "$work/render.err" || die "the refusal is not the expected sentence: $(tr '\n' ' ' < "$work/render.err" | cut -c1-300)"
+pass "STEP 8: without the kind, key absent, empty or 0 renders the edge without the object; an explicit lifetime stops the render with the one sentence"
+
 echo "ALL EXPECTATIONS HELD"
