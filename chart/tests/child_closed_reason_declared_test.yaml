@@ -1,0 +1,21 @@
+# incident-provider closedReason.writers: the account the alert pipeline writes as, rendered under the incident-provider node only for a
+# child installer at or above 0.3.980, the first whose schema declares the key (the schema is closed and refuses it below).
+suite: a child installer that declares closedReason (0.3.980)
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+profile:
+  childKrateo.installer.version: "0.3.980"
+tests:
+  - it: "gets closedReason.writers beside checks"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "\\n  incident-provider:\\n    checks:\\n      createNamespace: false\\n    closedReason:\\n      writers:\\n        - system:serviceaccount:krateo-system:krateo-alert-provider\\n"

@@ -65,9 +65,11 @@ controller:
   # The liveness probe fails when the loop has not completed a pass or a grant for this long (seconds); keep it well above
   # intervalSeconds plus requestTimeout.
   livenessStaleSeconds: 300
+  # The loop starts one kubectl process per read (a Go binary, about 100 MiB at its peak, measured on a platform with hardly any use),
+  # so the limit sits well above that; the controller itself holds no cache of objects (see README, "Memory").
   resources:
-    requests: {cpu: 10m, memory: 32Mi}
-    limits: {memory: 128Mi}
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 256Mi}
 
 # TEST ONLY. Lets a grant last as little as 10s instead of 1m so a live test can watch an expiry. Never on in a real install.
 testing:

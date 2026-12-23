@@ -50,8 +50,8 @@ ns = opt("-n")
 out = opt("-o")
 # the one jsonpath the reaper may use to read a person's identity (trial-reaper.sh, read_identity)
 IDENTITY_FIELDS = 'jsonpath={.metadata.uid}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/strategy}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/username}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/groups}'
-# the one jsonpath the teardown may use on a session Secret (trial-teardown.sh)
-SESSION_FIELDS = 'jsonpath={.metadata.uid}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/username}'
+# the one jsonpath the teardown may use on a session Secret (see trial-teardown.sh, JP)
+SESSION_FIELDS = 'jsonpath={.metadata.uid}{"\\t"}{.metadata.resourceVersion}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/username}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/claim}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/credential-stripped-at}{"\\t"}{.metadata.labels.authn\\.krateo\\.io/username-label}'
 
 if verb == "get" and kind in ("namespaces", "namespace"):
     if name:
@@ -87,10 +87,11 @@ if kind == "secret":
         if out is None:  # a plain get: the table of names, no content
             print(name)
         elif out == SESSION_FIELDS:
-            # exactly the two fields the teardown's decision needs; the rest of the metadata (the annotation last-applied-configuration holds a
-            # whole object) and any content are never printed
-            m = o["metadata"]; a = m.get("annotations") or {}
-            sys.stdout.write("\t".join([m.get("uid", ""), a.get("authn.krateo.io/username", "")]))
+            # exactly the six fields the strip decision needs; the rest of the metadata (the annotation last-applied-configuration holds a whole object)
+            # and any content are never printed
+            m = o["metadata"]; a = m.get("annotations") or {}; lb = m.get("labels") or {}
+            sys.stdout.write("\t".join([m.get("uid", ""), m.get("resourceVersion", ""), a.get("authn.krateo.io/username", ""), a.get("authn.krateo.io/claim", ""),
+                                        a.get("authn.krateo.io/credential-stripped-at", ""), lb.get("authn.krateo.io/username-label", "")]))
         elif out == IDENTITY_FIELDS:
             # metadata only, the reaper's person/admin check: uid, strategy, username, groups (TAB-separated)
             m = o["metadata"]; a = m.get("annotations") or {}
@@ -99,6 +100,22 @@ if kind == "secret":
         else:
             sys.stderr.write("FAKE KUBECTL: the reaper asked for a Secret's content (-o %s); it may ask for metadata only\n" % out); sys.exit(99)
         sys.exit(0)
+    if verb == "patch":  # the session strip: a JSON merge patch (null removes a data key), with the resourceVersion read
+        o = st["claims"].get(key) or notfound("secrets", name)
+        pe = o.get("_patch_error") or o.get("metadata", {}).get("_patch_error")
+        if pe == "policy":
+            sys.stderr.write("Error from server (Invalid): admission webhook: ValidatingAdmissionPolicy 'trial-reaper-delete' with binding 'trial-reaper-delete' denied request: refused\n"); sys.exit(1)
+        if pe:
+            sys.stderr.write("Error from server (%s): secrets \"%s\" is forbidden\n" % (pe, name)); sys.exit(1)
+        p = json.loads(opt("-p"))
+        if p.get("metadata", {}).get("resourceVersion") not in (None, o["metadata"].get("resourceVersion")):
+            sys.stderr.write("Error from server (Conflict): Operation cannot be fulfilled on secrets \"%s\"\n" % name); sys.exit(1)
+        # content is not kept here: only WHICH keys the patch removes is recorded, for the test to read
+        o.setdefault("_removed", []).extend(k for k, v in (p.get("data") or {}).items() if v is None)
+        for k, v in (p.get("metadata", {}).get("annotations") or {}).items():
+            if v is None: o["metadata"].setdefault("annotations", {}).pop(k, None)
+            else: o["metadata"].setdefault("annotations", {})[k] = v
+        save(); log("patch secret " + key); sys.exit(0)
     if verb == "delete":
         o = st["claims"].get(key)
         if o: o["_delete_error"] = o.get("_delete_error") or o.get("metadata", {}).get("_delete_error")

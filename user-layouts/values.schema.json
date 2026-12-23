@@ -27,6 +27,21 @@
         "schedule": {"type": "string", "minLength": 1, "description": "Cron schedule of the sweep (default every 5 minutes)."}
       }
     },
+    "noAccess": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ledger": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "namespace": {"type": "string", "minLength": 1, "description": "Namespace of the trial ledger ConfigMap."},
+            "configMap": {"type": "string", "minLength": 1, "description": "Name of the trial ledger ConfigMap. Read by name only."},
+            "adminGroups": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "Administrator groups, exempt from the ledger, with or without the leading slash."}
+          }
+        }
+      }
+    },
     "kyvernoRbac": {
       "type": "object",
       "additionalProperties": false,
