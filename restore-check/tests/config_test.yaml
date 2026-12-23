@@ -84,10 +84,10 @@ tests:
     asserts:
       - notMatchRegex: {path: "data[\"config.json\"]", pattern: "(?i)password|secret|token|accesskey"}
       - notMatchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "(?i)password|secret|token"}
-  - it: the RPO targets are per set, audit 2 h and every other set 26 h
+  - it: the RPO targets are per set; keycloak 26 h, and no default for the ClickHouse sets (they must name it)
     asserts:
-      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"rpoTargetSeconds\":\\{\"audit\":7200,\"billing\":93600,\"hyperdx\":93600,\"keycloak\":93600\\}"}
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"rpoTargetSeconds\":\\{\"hyperdx\":93600,\"keycloak\":93600\\}"}
   - it: the RPO target of a set follows its own value and no other
     set: {rpoTargetSeconds: {keycloak: 3600}}
     asserts:
-      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"audit\":7200,\"billing\":93600,\"hyperdx\":93600,\"keycloak\":3600"}
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"hyperdx\":93600,\"keycloak\":3600"}

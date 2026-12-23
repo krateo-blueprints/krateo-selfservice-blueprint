@@ -1,0 +1,43 @@
+name: tenant-onboarding-no-access-kind
+
+# Proof that tenant-onboarding and user-layouts generate nothing new for a person with no access: a trial-ledger entry, or the label
+# identity.krateo.io/access=none on the person's namespace. Throw-away kind cluster, Kyverno chart 3.9.2 (app v1.19.2, what the platform
+# runs), the charts of this checkout replacing each of the releases 0.2.169 and 0.2.170 (0.2.168 has the same templates as 0.2.169). tenant-onboarding/hack/no-access-e2e.sh checks:
+# existing objects keep their UIDs; no ledger and no label change nothing; an entry or the label stops new objects (an administrator is
+# exempt from the ledger); a binding deleted once stays deleted; removing the label gives the objects back; a person whose session Secret
+# loses certificate and key, before or after the namespace is deleted, gets nothing while an entry exists (a person with access does).
+on:
+  pull_request:
+    paths:
+      - "tenant-onboarding/**"
+      - "user-layouts/**"
+      - ".github/workflows/tenant-onboarding-no-access-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    name: kind (no access)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: onb-no-access
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: No access (tenant-onboarding/hack/no-access-e2e.sh)
+        run: |
+          kind export kubeconfig --name onb-no-access --kubeconfig "$RUNNER_TEMP/kc"
+          KUBECONFIG="$RUNNER_TEMP/kc" bash tenant-onboarding/hack/no-access-e2e.sh

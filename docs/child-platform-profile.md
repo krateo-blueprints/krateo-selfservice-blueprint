@@ -74,7 +74,7 @@ path under `spec`:
 `childKrateo.exposure`, `childKrateo.nodes`, `childKrateo.coreProvider`, `childKrateo.snowplow`,
 `childKrateo.blueprintRollout`, `childKrateo.platformStatus`, `childKrateo.voiceUi`, `childKrateo.telemetryGateway`,
 `childKrateo.gatedActions`, `childKrateo.agents.registryPull.repo`, `childKrateo.agents.registryPull.username`,
-`childKrateo.agents.kagentSettle.image`, `childKrateo.serviceDesk.platform`, `childKrateo.ssoFederation.chart`, `childKrateo.ssoFederation.openstack.adoptExisting`, `childKrateo.ssoFederation.openstack.caBundleRef`,
+`childKrateo.agents.kagentSettle.image`, `childKrateo.serviceDesk.platform`, `childKrateo.ssoFederation.chart`, `childKrateo.ssoFederation.openstack.adoptExisting`, `childKrateo.ssoFederation.openstack.auditNotifications`, `childKrateo.ssoFederation.openstack.caBundleRef`,
 `childKrateo.ssoFederation.identityChart`, `childKrateo.ssoFederation.keystoneImage`.
 
 `global` stays declared on the composition schema: Helm and the Composition Dynamic Controller inject it at install, and
@@ -129,6 +129,18 @@ node reaches existing children on their next reconcile, and the child installer'
 `enabled` is false, so its ValidatingAdmissionPolicies, bindings, ConfigMap `krateo-gated-actions` and Role go away. The installer's
 `componentValuesUnset` is not used: it takes `<component>.<key>` of a pinned component, and `gatedActions` is not one. The installer's schema
 node is closed and has no required key, so `{enabled: false}` alone validates (`hack/check-child-gated-actions-schema.sh` renders the off case, validates it and plants controls).
+
+## What a change of the profile does
+
+The profile is read by every render of every existing customer platform, not only by new ones, so **a change of the profile applies to
+every existing customer platform at the next pass of its controller** (the composition's resync, three minutes by default), also with
+`upgradePolicy: Manual`: that setting only holds back the chart version of the definition, not what the render reads from the profile.
+
+- If the change alters the configuration of the platform's vcluster (its helm list or any other value of the `Vcluster` object), that
+  platform's control plane restarts once: the portal kept serving in a rehearsal, the platform's own API is briefly unavailable.
+- A changed `childKrateo.installer.version` also makes the installer inside each customer platform update to it.
+- Before changing the profile in a live installation, render the `Vcluster` of an existing customer with the new profile and compare it with
+  the one that exists; no difference means nothing restarts.
 
 ## Moving a deployment
 

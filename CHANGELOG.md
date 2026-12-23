@@ -4,6 +4,84 @@
 
 ## Unreleased
 
+## 0.2.170
+
+### Added
+
+- **A tenant's platform now writes its audit trail.** In a child three writers had their audit switch off, so a tenant's compositions and portal actions left
+  no record in the tenant's own store. One platform-owned profile key, `childKrateo.auditRecords` (default `true`), now turns them all on in the child's
+  installer values: snowplow `env.OTEL_LOGS_ENABLED: "true"`, the generated REST controllers `oasgen-provider.rdc.env.OTEL_LOGS_ENABLED: "true"`
+  (`OTEL_ENABLED` and `OTEL_TRACING_ENABLED` do not turn the audit trail on), and core-provider with the composition controllers, in the one root
+  `core-provider:` block, `otel.enabled: true` and `otel.auditLogs: true`. `otel.tracing: false` is written explicitly beside them: the chart's own default
+  is true, and with it every controller writes a trace marker on all of a composition's child objects, which counts as a change, so every composition would
+  get one new Helm revision with its hooks. The endpoint of core-provider needs nothing here (the installer's default is the child's collector Service).
+  `false` turns them off, also for a customer that already has them on: it is written explicitly (`OTEL_LOGS_ENABLED: "false"`; `otel.enabled`, `otel.auditLogs` and `otel.tracing` `false`), because an omitted key keeps its value when an existing customer's componentValues is merged. `otel.enabled` also brings the metrics of core-provider and the composition controllers (every 30 seconds) to the collector along with the audit records. The address prepared for `krateo-sse-proxy` is only prepared: sending from it is off.
+
+  **Before you upgrade.** This restarts snowplow, core-provider, the composition controllers and the generated REST controllers in every tenant. It needs
+  the change that gives snowplow, authn and the REST controllers the collector Service as endpoint (#318); without an endpoint the records go to the
+  node's address and are dropped. If the collector cannot be reached the records are dropped without a message, so a check has to look at the tenant's
+  store, not at a controller's log.
+- **`tenant-onboarding`: proof that a display name set on a tenant's Namespace survives, and that a customer cannot set it.** The portal shows a tenant by the annotation `krateo.io/display-name` when it is set. `hack/prepared-tenant-e2e.sh` (step 7) now annotates a namespace the policy created and a prepared one, signs in again and runs a background scan: the annotation, the UID and `tenant-username` stay, and the policy itself never writes or removes the display name. The same step asks the API server as the customer (`patch` and `update` on its own and on somebody else's Namespace, and a change of its own quota): all refused, with a cluster administrator as the positive control. The policy, the chart and the Kyverno policy are unchanged; the check of the value is the namespace guard's. `docs/tenant-onboarding.md` has a section "The name the portal shows for a tenant".
+- **The blueprint record can carry a blueprint's critical actions, and the guard checks them.** The record guard of `blueprint-rollout` has eleven new rules (30 to 40) for `chart.gate`, `chart.groups` and `chart.resource` (written by the registrar) and `approved.gate`, `approved.groups` and `approved.resource` (written by the approval): the shape, a gate only on the blueprint's own kind or a CRD the chart ships (group and plural), never the core, `rbac.authorization.k8s.io`, `admissionregistration.k8s.io`, `apiextensions.k8s.io` or `*`, only the verbs admission can refuse, a level that is a key of the new value `gatedActions.levels`, and an approval equal to the submission. A record without these keys is judged as before. Nothing refuses an action yet: the generator that turns an approved gate into a policy is a later change.
+  **Before you upgrade:** nothing to set. The new value `gatedActions.levels` has a default (`urn:krateo:loa:2` is `gold`, the group `krateo:loa:2`); change it only together with the authn configuration. Install this guard before the registrar starts to write `chart.gate`.
+- **A platform can call its customers "organization" instead of "tenant".** New optional value `tenancy.word` (`tenant`, the default, or `organization`; any other word is refused) in the charts announcements, tenant-admission,
+  tenant-placement, tenant-onboarding and trial-reaper. It changes whole sentences, never single words, and only where the sentence means the customer (a sentence about namespaces, such as "the quota every tenant namespace gets", keeps "tenant"); the form field that picks the namespace of a notice is titled "Organization" and lists namespaces, so the page names one thing once. It changes only what a person reads: labels, namespaces, value names and the stored scope `tenant` stay. In announcements each affected text
+  has a second catalog key ending in `-organization`, and `tenancy.label` (default `krateo.io/tenant`) says by which label the form finds the namespaces it offers.
+
+  **Before you upgrade:** nothing to set; without the value every text is as before. A tenant's own platform does not inherit it.
+- **A tenant whose platform has not come up now shows why, and `childPlatform` no longer looks healthy while it is being installed.** When the child's
+  installer cannot read its chart (for example the child's name server does not answer, so `ghcr.io` does not resolve), `status.health` of the
+  SelfserviceKrateo now carries the installer's own reason and message ("Cause: CompositionDefinition/installer is Unavailable: ... lookup ... server
+  misbehaving"), with a hint ("check tenant-isolation nodeResolverCIDRs and outgoing port 443") for a name that does not resolve, an address that times out or a
+  host that does not exist. One small pod in the child (`installer-cause`, 5m CPU / 24Mi, read-only, not root) reads the two conditions every 30 seconds and
+  writes a ConfigMap only when the text changed; vcluster copies it to the host. The host masks credentials (user:password in an address, a token in a URL,
+  Bearer and Basic values), removes control characters and cuts the text, because the child's administrator can write that ConfigMap; a cause not refreshed for 5
+  minutes is shown as "last known". `status.childPlatform` counts an expected part with no pod (frontend, authn and snowplow while the portal feature is on, none
+  when it is off) as not ready and has a new field `installing`. selfservice-status renders a fifth stage `childCause` and two changed stages; the component
+  entry file changes (`health`, `childPlatform`), and the platform installer must carry the new file. See docs/child-cause.md.
+
+  **Before you upgrade:** the platform installer must carry the new `selfservice-krateo.component-entry.yaml` from this release; with the old one nothing breaks, the cause
+  just does not show. The child gets one new Deployment in its init manifests, so each existing child's control plane restarts once on its next reconcile.
+- **The child's platform parts are read only in the platform namespace.** A tenant's own app named `frontend`, `authn` or `snowplow` in another namespace of its child no longer stands in for a missing platform part (before, it could make a broken child look healthy) and no longer holds a healthy one back; a pod without the namespace label counts as missing. An empty `expected-parts` annotation now means the three parts, like an absent one; only `-` means none. A child without a portal is not held back, and a fresh installer report is shown in `status.health.message` without any `ready` key (the expression never projects `ready: true`).
+
+### Changed
+
+- **A tenant's control plane now reserves the memory it uses: request 3Gi (was 256Mi) and 750m CPU (was 2).** Measured over a day on a live tenant, the
+  control plane (`syncer`) used 1.9 GiB of memory at the median and 2.1 GiB at most against a request of 256Mi, so under memory pressure it was among
+  the first pods the node would evict, and with it the whole tenant platform; its CPU was 518m at the median, 646m at the 95th percentile and 1,556m in
+  the highest minute against a request of 2. The limits do not change (6 CPU, 4Gi). A tenant's quota counts requests: each child now asks 2.75Gi more memory
+  and 1.25 CPU less. With the usual 24Gi quota a tenant of about 15 Gi requested stays at about 18 Gi, and an etcd child's restart surge (one more control-plane pod
+  beside the old one) now needs 3Gi of headroom, so `tenant-onboarding`'s `resourceQuota.etcdSurge.max.memory` follows it (320Mi to 3136Mi; the CPU cap stays).
+  Trial and standard tenants have the same quota in this chart; a per-tenant override in `resourceQuota.overrides` is counted on top as before.
+
+  **Before you upgrade.** Every existing child gets the new requests with the update, which restarts its control plane once (about a minute; etcd and data
+  are untouched). Check that the nodes have room for 3Gi more per control plane and that no tenant has a quota override below about 20Gi of memory.
+- **`git-provider-token`: a parent-only token (`tenantStore.enabled: false`) has no default permission; every permission must be named, and `tokenStoreName` is no longer required then.** The docs said to unset the default with `permissions.administration: null`. With plain helm that works; as a Composition the API server drops the null (the field is a plain string in the schema), and the chart's default `administration: write` came back, so the parent-only token held `administration: write` plus `organization_custom_properties: admin`, more than it needs. The defaults (`administration: write`, `metadata: read`) are now applied by the templates and only with `tenantStore.enabled: true`, where nothing changes (the rendered objects are byte-identical). With `tenantStore.enabled: false` the render is refused, naming `permissions`, when none is set. **Before you upgrade:** a release with `tenantStore.enabled: false` must name its permissions, for the property-definitions token `permissions: {metadata: read, organization_custom_properties: admin}`, and drop `permissions.administration: null` from its values. A release that did not name `metadata` used to get it by default and will not now. Proof: `hack/kind-git-provider-token-null.sh` (workflow `git-provider-token-kind`) stores custom resources typed by the chart's schema on kind and renders the chart from what the API server stored.
+
+### Fixed
+
+- **The rest of a tenant's own telemetry reaches the child's collector too.** The same profile key, `childKrateo.otlpEndpoint`, now also sets
+  `krateo-sse-proxy` `otel.endpoint` and, for the REST controllers that oasgen-provider generates, `oasgen-provider` `rdc.otel.nodeLocalEndpoint: false`
+  together with `rdc.env` `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_TRACING_ENABLED: "true"` (both keys are needed: with the node-local switch on, the
+  node address silently overrides `rdc.env`). The address is written from one place in the template. krateo-clickstack is deliberately not set: its
+  telemetry is HyperDX's own environment list, and a value here would replace that list whole.
+
+  **Before you upgrade.** In every tenant this restarts snowplow, authn and sse-proxy, and rolls the child's control plane once (the generated REST
+  controllers restart with it). The child installer must declare `krateo-sse-proxy.otel.endpoint`, `oasgen-provider.rdc.otel` and `oasgen-provider.rdc.env`
+  (0.3.937, the current pin, and 0.3.960 do).
+- **The consent to end trial tenants is also asked for when the render cannot see the cluster.** `trial.acceptEndingAtHours` was only demanded when the
+  render could list the tenant namespaces. A render that lists none (`helm template`, a GitOps renderer without the right to list Namespaces) counted zero
+  tenants and let a first length with `dryRun: false` through, so the reaper would have ended every trial tenant older than the length at its next pass.
+  Such a render now treats the tenants as unknown and asks for the same consent; the message says it could not see the cluster.
+
+  **Before you upgrade.** `dryRun` is `true` by default; set it to `false` only after reading the reaper's "would tear down" lines, together with
+  `trial.acceptEndingAtHours` equal to `trial.durationHours`.
+
+### Security
+
+- **The trial reaper can delete only a tenant's keys and a person's session.** Its Role holds `delete` on every Secret of the gateway namespace, because the names it removes derive from tenant data. A `ValidatingAdmissionPolicy` now narrows the reaper's ServiceAccount, and only it, to `<cluster>-llm-client-key`, `<cluster>-llm-client-key-b`, `<user>-clientconfig` and `<user>-clientconfig-stepup`. A session Secret is deleted only when it carries the label `authn.krateo.io/principal=human` and none of its groups is an administrator group (`adminGroups`). A machine's session, an administrator's session and any other Secret are refused. Deletion is narrowed, reading is not: the Role still holds `get` on every Secret of that namespace and an admission policy cannot prevent a read (the scripts read only two fields of a session Secret and print nothing, which is discipline, not a barrier); removing the general `get` is planned for the next release. An administrator group counts in both spellings, `admins` and `/admins`, in the delete policy, in the re-login policy and in the reaper's own administrator exemption, through one shared rule (before, on a cluster whose identity source sends `/admins`, an administrator was neither exempt from the reaper nor from the re-login refusal). A live test makes the deletes as the reaper's ServiceAccount, and shows that without the binding the same delete goes through.
+  **Before you upgrade:** nothing to set on a cluster whose sessions authn labelled (exact naming on). A session Secret without the `principal` label is no longer deleted by the reaper; the teardown warns, leaves it and goes on (the namespace is still deleted, the ledger still refuses the sign-in): relabel it, or set `deletePolicy.personLabel` to empty (only the administrator test remains). `deletePolicy.enabled: false` removes the policy; it needs Kubernetes 1.30 or later.
+
 ## 0.2.169
 
 ### Added

@@ -1,0 +1,35 @@
+{{- if and .Values.enabled .Values.networkPolicy.enabled (include "restore-check.chsets" . | fromJsonArray) }}
+{{- /*
+The throwaway ClickHouse pods (label app.kubernetes.io/managed-by: restore-check, the label of their template) take no connection at all
+(ingress is empty; the server also listens on localhost only) and may only open: DNS, and the storage port(s) for the backup. Nothing else:
+not the platform's ClickHouse, not the Kubernetes API, not other namespaces' services. Without `allowPrivate` the storage must be reachable
+on a public address (a managed store); private ranges are excluded then. The CNI must enforce NetworkPolicy for this to hold.
+*/ -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restore-check-clickhouse
+  namespace: {{ .Values.scratchNamespace }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: restore-check
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- if not .Values.networkPolicy.allowPrivate }}
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+            {{- end }}
+      ports:
+        {{- range .Values.networkPolicy.storePorts }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+{{- end }}
