@@ -22,8 +22,8 @@ pass() { echo "PASS: $1"; }
 
 cp -R "$root/chart" "$work/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 base="$cl.ci.example.test"
-render() { # render <chartdir> <out> <template>
-  H template "$cl" "$1" --dry-run=server -n "$ns" -f "$1/ci/render-values.yaml" --set instanceName="$cl" --set childAdmin.password=ci-fixed-not-a-secret --set childKrateo.agents.clientKey=ci-fixed-placeholder -s "$3" > "$2" 2> "$work/render.err"
+render() { # render <chartdir> <out> <template> : a fresh Helm cache each time, so the cluster's served kinds are read now, not from a cache of an earlier call
+  HELM_CACHE_HOME="$work/helm-cache-$RANDOM$RANDOM" H template "$cl" "$1" --dry-run=server -n "$ns" -f "$1/ci/render-values.yaml" --set instanceName="$cl" --set childAdmin.password=ci-fixed-not-a-secret --set childKrateo.agents.clientKey=ci-fixed-placeholder -s "$3" > "$2" 2> "$work/render.err"
 }
 setkey() { # setkey <value|-> : the platform key edge-hsts-max-age (- removes it)
   if [ "$1" = "-" ]; then K -n "$bns" patch configmap selfservice-platform --type=json -p '[{"op":"remove","path":"/data/edge-hsts-max-age"}]' >/dev/null 2>&1 || true
