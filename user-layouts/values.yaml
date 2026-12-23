@@ -15,6 +15,15 @@ gc:
   # Cron, how often the cleanup controller sweeps. A removed person's objects disappear at the next run.
   schedule: "*/5 * * * *"
 
+# Who gets nothing new: the trial ledger (an entry for the person, administrators exempt; a missing ConfigMap allows) or the
+# mark label identity.krateo.io/access=none on the person's namespace. Same two sources as tenant-onboarding; keep the values equal.
+noAccess:
+  ledger:
+    namespace: krateo-system
+    configMap: trial-ledger
+    adminGroups:
+      - admins
+
 kyvernoRbac:
   # Kyverno 1.19.2 reports a GeneratingPolicy ready only if its REPORTS controller can get, list and
   # watch the trigger kind cluster-wide (pkg/controllers/policystatus/controller.go:558-574, at

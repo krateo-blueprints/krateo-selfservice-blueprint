@@ -11,16 +11,33 @@ tests:
     documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
     asserts:
       - equal: {path: spec.failurePolicy, value: Fail}
-      - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: [DELETE]}
+      - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: [DELETE, UPDATE]}
       - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [secrets]}
       - equal: {path: "spec.matchConditions[0].expression", value: "request.userInfo.username == \"system:serviceaccount:krateo-system:trial-reaper\""}
 
-  - it: "allows exactly four name forms, and a session only when it is a person's"
+  - it: "DELETE: the two client keys, a person's step-up Secret, and a session Secret that has no owner to keep (no claim)"
     documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
     asserts:
-      - matchRegex: {path: "spec.validations[0].expression", pattern: "endsWith\\('-llm-client-key'\\) \\|\\| variables.name.endsWith\\('-llm-client-key-b'\\) \\|\\|\\s+\\(variables.isPerson && \\(variables.name.endsWith\\('-clientconfig'\\) \\|\\| variables.name.endsWith\\('-clientconfig-stepup'\\)\\)\\)$"}
+      - matchRegex: {path: "spec.validations[0].expression", pattern: "endsWith\\('-llm-client-key'\\) \\|\\| variables.name.endsWith\\('-llm-client-key-b'\\) \\|\\|\\s+\\(variables.isPerson && variables.name.endsWith\\('-clientconfig-stepup'\\)\\) \\|\\|"}
+      - matchRegex: {path: "spec.validations[0].expression", pattern: "\\|\\|\\s+\\(variables.isPerson && variables.name.endsWith\\('-clientconfig'\\) && variables.ownerless\\)$"}
+      - matchRegex: {path: "spec.variables[3].name", pattern: "^ownerless$"}
+      - matchRegex: {path: "spec.variables[3].expression", pattern: "authn.krateo.io/claim'\\]\\.orValue\\(''\\) == ''"}
       - matchRegex: {path: "spec.variables[2].expression", pattern: "\"authn.krateo.io/principal\"\\]\\.orValue\\(''\\) == \"human\" && !variables.isAdmin"}
       - matchRegex: {path: "spec.variables[1].expression", pattern: "split\\('\\\\n'\\)\\.exists\\(g, \\(g\\.startsWith\\('/'\\) \\? g\\.substring\\(1\\) : g\\) in \\[\"admins\"\\]\\)"}
+
+  - it: "UPDATE: only the strip of a person's session Secret (certificate and key gone, the rest unchanged, the marker added)"
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    asserts:
+      - matchRegex: {path: "spec.validations[1].expression", pattern: "^request.operation != 'UPDATE' \\|\\| \\(\\s*variables.isPerson && variables.name.endsWith\\('-clientconfig'\\)"}
+      - matchRegex: {path: "spec.validations[1].expression", pattern: "oldAnn\\[\\?'authn.krateo.io/claim'\\]\\.orValue\\(''\\) != ''"}
+      - matchRegex: {path: "spec.validations[1].expression", pattern: "newAnn\\[\\?'authn.krateo.io/credential-stripped-at'\\]\\.orValue\\(''\\) != ''"}
+      - matchRegex: {path: "spec.validations[1].expression", pattern: "variables.newAnn.all\\(k, k == 'authn.krateo.io/credential-stripped-at' \\|\\| \\(k in variables.oldAnn && variables.oldAnn\\[k\\] == variables.newAnn\\[k\\]\\)\\)"}
+      - matchRegex: {path: "spec.validations[1].expression", pattern: "variables.oldAnn.all\\(k, k == 'authn.krateo.io/credential-stripped-at' \\|\\| k == 'kubectl.kubernetes.io/last-applied-configuration' \\|\\| k in variables.newAnn\\)"}
+      - matchRegex: {path: "spec.validations[1].expression", pattern: "!\\('kubectl.kubernetes.io/last-applied-configuration' in variables.newAnn\\)"}
+      - matchRegex: {path: "spec.validations[1].expression", pattern: "variables.newLab == variables.oldLab"}
+      - matchRegex: {path: "spec.validations[1].expression", pattern: "!\\('client-certificate-data' in variables.newData\\) && !\\('client-key-data' in variables.newData\\)"}
+      - matchRegex: {path: "spec.validations[1].expression", pattern: "variables.newData.all\\(k, k in variables.oldData && variables.oldData\\[k\\] == variables.newData\\[k\\]\\)"}
+      - matchRegex: {path: "spec.validations[1].expression", pattern: "ownerReferences"}
 
   - it: "the administrator groups are the chart's adminGroups"
     documentSelector: {path: kind, value: ValidatingAdmissionPolicy}

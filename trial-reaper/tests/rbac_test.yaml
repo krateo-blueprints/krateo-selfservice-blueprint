@@ -28,3 +28,13 @@ tests:
             - kind: ServiceAccount
               name: trial-reaper
               namespace: krateo-system
+
+  - it: the reaper's Role in the credit namespace patches Secrets (the session strip) and deletes them (keys, step-up); the delete policy narrows both
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal:
+          path: rules[0]
+          value:
+            apiGroups: [""]
+            resources: [secrets]
+            verbs: [get, patch, delete]

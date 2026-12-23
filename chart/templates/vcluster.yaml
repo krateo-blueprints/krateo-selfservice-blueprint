@@ -559,6 +559,7 @@ GONE under vcluster's syncer.
 {{-   $serviceDeskOwned = printf "%s\n  - keycloak" $serviceDeskOwned -}}
 {{-   $serviceDeskValues = printf "%s\n%s" $serviceDeskValues (dict "keycloak" $kcNode | toYaml | indent 2) -}}
 {{- end -}}
+{{/* HyperDX's usage statistics are switched off on every customer platform: a STRING, as the installer's schema types hyperdx.config as a map of strings. Not a setting; written beside defaultAlerts in componentValues.krateo-observability, so the node merges. */}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -658,6 +659,10 @@ componentValues:
   krateo-observability:
     defaultAlerts:
       containerLogs: false
+    clickstack:
+      hyperdx:
+        config:
+          USAGE_STATS_ENABLED: "false"
   # One controller per GitHub kind: all of them take 33 of a tenant's 100 pods, refusing
   # others in start order (frontend, on one child). Publishing needs exactly these two, and
   # the installer refuses to render a list without them.

@@ -5,7 +5,7 @@ tests:
   - it: renders its Role, RoleBinding and three ClusterRoles at defaults, with no values set (planted control)
     asserts:
       - hasDocuments:
-          count: 5
+          count: 6
       - isKind:
           of: Role
         documentIndex: 0
@@ -53,7 +53,7 @@ tests:
       enabled: true
     asserts:
       - hasDocuments:
-          count: 5
+          count: 6
       - equal:
           path: metadata.labels["rbac.kyverno.io/aggregate-to-background-controller"]
           value: "true"
@@ -82,7 +82,7 @@ tests:
       enabled: true
     asserts:
       - hasDocuments:
-          count: 5
+          count: 6
       - notEqual: {path: kind, value: ClusterRoleBinding}
         documentIndex: 0
       - notEqual: {path: kind, value: ClusterRoleBinding}
@@ -116,7 +116,7 @@ tests:
       kyvernoRbac.backgroundControllerRbacRead: false
     asserts:
       - hasDocuments:
-          count: 2
+          count: 3
 
   - it: the Roles and RoleBindings read synchronize needs is cluster-wide, read-only, aggregated into the background controller
     set:
@@ -134,3 +134,27 @@ tests:
             - apiGroups: [rbac.authorization.k8s.io]
               resources: [roles, rolebindings]
               verbs: [get, list, watch]
+
+  - it: the no-access read is by name, read-only, aggregated into Kyverno
+    set:
+      enabled: true
+    asserts:
+      - equal:
+          path: metadata.name
+          value: krateo-user-layouts:kyverno-background-no-access
+        documentIndex: 5
+      - equal:
+          path: metadata.labels["rbac.kyverno.io/aggregate-to-background-controller"]
+          value: "true"
+        documentIndex: 5
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [namespaces]
+              verbs: [get]
+            - apiGroups: [""]
+              resources: [configmaps]
+              resourceNames: [trial-ledger]
+              verbs: [get]
+        documentIndex: 5

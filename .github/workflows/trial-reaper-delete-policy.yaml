@@ -1,9 +1,11 @@
 name: trial-reaper-delete-policy
 
-# End-to-end test of the reaper's delete policy (a ValidatingAdmissionPolicy on DELETE of Secrets for the reaper's ServiceAccount) on a
-# throw-away kind cluster: the reaper's deletes are made as its ServiceAccount; a tenant's keys and a person's session go, an administrator's
-# or a machine's session and any other Secret stay, and with the binding removed the same delete goes through (the policy is really bound).
-# The offline render tests are in lint.yaml (helm unittest trial-reaper).
+# End-to-end test of the reaper's delete and strip policy (a ValidatingAdmissionPolicy on DELETE and UPDATE of Secrets for the reaper's
+# ServiceAccount) on a throw-away kind cluster: the reaper's requests are made as its ServiceAccount; a tenant's keys and a person's step-up
+# Secret go; a person's session Secret is never deleted, it may only be stripped of its certificate and key (the claim, username, groups and labels
+# stay), and an administrator's or a machine's session and any other Secret stay; with the binding removed the same requests go through (the
+# policy is really bound). The Secret the strip leaves is then handed to authn's own name guard (a checkout of authn at a release tag, run in a
+# golang container): the same identity gets back in, another is refused. The offline render tests are in lint.yaml (helm unittest trial-reaper).
 on:
   pull_request:
     paths:
