@@ -15,7 +15,7 @@ tests:
       - equal: {path: spec.timeZone, value: Etc/UTC}
       - equal: {path: spec.startingDeadlineSeconds, value: 3600}
       - equal: {path: spec.jobTemplate.spec.backoffLimit, value: 0}
-      - equal: {path: spec.jobTemplate.spec.activeDeadlineSeconds, value: 10800}
+      - equal: {path: spec.jobTemplate.spec.activeDeadlineSeconds, value: 14400}
   - it: the sweeper runs hourly and never overlaps itself
     documentIndex: 1
     asserts:
