@@ -168,7 +168,7 @@ spec:
         request.userInfo.username == {{ include "blueprint-sandbox.bgUser" . | quote }}
     - name: isApprover
       expression: >-
-        has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups)
+        has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups) && !({{ .Values.delegatedGroup | quote }} in request.userInfo.groups)
     - name: blueprint
       expression: >-
         has(object.data) && "blueprint" in object.data ? string(object.data["blueprint"]) : ""

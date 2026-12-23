@@ -84,7 +84,7 @@ tests:
     asserts:
       - equal:
           path: spec.variables[?(@.name == "isApprover")].expression
-          value: has(request.userInfo.groups) && ["admins"].exists(g, g in request.userInfo.groups)
+          value: has(request.userInfo.groups) && ["admins"].exists(g, g in request.userInfo.groups) && !("krateo:principal:delegated" in request.userInfo.groups)
 
   - it: reads the blueprint record and the tenant namespaces through the resource library
     asserts:
@@ -160,7 +160,7 @@ tests:
           value: request.userInfo.username == "system:serviceaccount:policy-engine:bg"
       - equal:
           path: spec.variables[?(@.name == "isApprover")].expression
-          value: has(request.userInfo.groups) && ["ops","platform:admins"].exists(g, g in request.userInfo.groups)
+          value: has(request.userInfo.groups) && ["ops","platform:admins"].exists(g, g in request.userInfo.groups) && !("krateo:principal:delegated" in request.userInfo.groups)
       - matchRegex:
           path: spec.variables[?(@.name == "state")].expression
           pattern: 'resource\.Get\("v1", "configmaps", "records-ns", "svc-" \+ s\)'

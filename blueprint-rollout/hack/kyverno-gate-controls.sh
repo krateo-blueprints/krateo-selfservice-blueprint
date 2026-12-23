@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Controls for the gate rules (30 to 38) of the record guard (tests/kyverno/cases.json, the cases named g1-*): each mutant of the RENDERED
+# Controls for the gate rules (30 to 38) of the record guard (tests/kyverno/cases.json, the cases named g1-* and g2-*): each mutant of the RENDERED
 # record guard is one deliberate defect and the g1 cases must fail on it. Needs the kyverno CLI on PATH. Mutations are literal replacements
 # (hack/mutate.py); one that matches nothing is a failure.
 set -euo pipefail
@@ -22,7 +22,7 @@ inject "$work/record-native.yaml" "$work/record-previous.yaml"
 python3 - "$here/tests/kyverno/cases.json" "$work/g1-cases.json" <<'PY'
 import json, sys
 spec = json.load(open(sys.argv[1]))
-spec["cases"] = [c for c in spec["cases"] if c["name"].startswith("g1-")]
+spec["cases"] = [c for c in spec["cases"] if c["name"].startswith(("g1-", "g2-"))]
 assert len(spec["cases"]) > 50, len(spec["cases"])
 json.dump(spec, open(sys.argv[2], "w"))
 PY
@@ -71,5 +71,34 @@ mutant "the approved shape is never refused"        '+ (!variables.appGateOk || 
 mutant "approved.gate may change alone"             'variables.appGateChanged && !variables.appChanged' 'false'
 mutant "the approval need not carry the gate"       'variables.new["approved.gate"] == variables.new["chart.gate"] && variables.new["approved.groups"] == variables.new["chart.groups"]' 'true'
 mutant "a gate change is not a new submission"      '|| variables.gateChanged' '|| false'
+mutant "a delegated credential may approve"         ' && !("krateo:principal:delegated" in request.userInfo.groups)' ''
+mutant "a decision never asks for the level"        'variables.isDecision && variables.isApprover && !variables.hasLevel' 'false && variables.isApprover'
+mutant "a rejection never asks for the level"       '(variables.appChanged && !variables.appMissing) || variables.rejAdded' '(variables.appChanged && !variables.appMissing)'
+mutant "a non-approver is asked for the level first" 'variables.isDecision && variables.isApprover && !variables.hasLevel' 'variables.isDecision && !variables.hasLevel'
+mutant "submittedBy may change alone"               'variables.old["approved.submittedBy"] != variables.new["approved.submittedBy"] && !variables.appChanged' 'false'
+mutant "submittedBy may differ from chart.by"       ' && variables.new["approved.submittedBy"] != variables.new["chart.by"]' ' && false'
+mutant "a reason may be shorter than 10"            '{10,500}' '{1,500}'
+mutant "a reason may be longer than 500"            '{10,500}' '{10,900}'
+mutant "a reason may hold a newline"                '[^\\x00-\\x1f\\x7f' '[^\\x0b-\\x1f\\x7f'
+mutant "a reason may hold DEL"                      '\\x7f\\x{2028}\\x{2029}]{10,500}' '\\x{2028}\\x{2029}]{10,500}'
+mutant "a reason may hold a line separator"         '\\x7f\\x{2028}\\x{2029}]{10,500}' '\\x7f\\x{2029}]{10,500}'
+mutant "the submitter may reject"                   'variables.new["rejected.by"] == variables.new["chart.by"])' 'false)'
+mutant "a non-approver may reject"                  '(!variables.isApprover || variables.new["rejected.by"] != variables.user' '(false || variables.new["rejected.by"] != variables.user'
+mutant "rejected.by may be someone else"            '|| variables.new["rejected.by"] != variables.user ||' '|| false ||'
+mutant "a rejection may be for another digest"      '&& variables.new["rejected.digest"] == variables.pin)' ')'
+mutant "a rejection may be for another version"     'variables.new["rejected.version"] == variables.new["chart.version"] &&' ''
+mutant "an approved digest may be rejected"         'variables.rejAdded && variables.new["approved.digest"] != ""' 'false'
+mutant "a rejection may change in place"            'variables.rejChanged && !variables.rejAdded && !variables.rejRemoved' 'false'
+mutant "a rejected digest may be approved"          'variables.appChanged && !variables.appMissing && variables.rejNew' 'false'
+mutant "removing a rejection is not a new submission" 'variables.rejRemoved || ["chart.version"' '["chart.version"'
+mutant "the same bytes again may change by and at alone" '!variables.isCreate && !variables.verChanged && variables.subChanged' 'false'
+mutant "an approval may be removed while a rejection is added" 'variables.appChanged && variables.appMissing' 'false'
+mutant "a submission need not be by its author"     '!variables.isCreate && variables.verChanged && variables.new["chart.by"] != variables.user' 'false'
+mutant "a submission need not carry a new time"     '(variables.new["chart.at"] == "" || variables.new["chart.at"] == variables.old["chart.at"])' 'false'
+mutant "a reserved group is never named"            'size(hit) > 0 ? hit[0] : ""' '""'
+mutant "no suffix group is reserved"                '.exists(x, g.endsWith(x))' '.exists(x, false)'
+mutant "no exact group is reserved"                 'names.filter(g, g in ' 'names.filter(g, false && g in '
+mutant "every krateo.io group is reserved"          'names.filter(g, g in ' 'names.filter(g, g.endsWith(".krateo.io") || g in '
+mutant "an approved version may change its digest"  '!variables.isCreate && variables.new["approved.version"] != "" && variables.new["chart.version"]' 'false && variables.new["chart.version"]'
 echo "$n mutants, $bad survived"
 [ "$bad" = 0 ]

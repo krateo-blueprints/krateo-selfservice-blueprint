@@ -129,6 +129,8 @@ is accepted; the default `cluster-admin` does.
 | approve (`Requested` to `Approved`, `status.approvedBy` = themselves) | a DIFFERENT member of one of `adminGroups` who also carries `stepUpGroup` (`krateo:loa:2`) |
 | deny | the same people as approval |
 | revoke (`Approved` or `Active` to `Revoked`, `status.revokedBy` = themselves) | any member of one of `adminGroups` |
+
+A caller that carries `delegatedGroup` (default `krateo:principal:delegated`, the group authn puts on a credential issued to act for a person) is not a member of `adminGroups` for any of the above, whatever other groups it carries: emergency access is a person's decision. authn guarantees that a person's own sign-in never carries the group and that the level group is never put on such a credential; this is the second safeguard. Two limits: authn 0.82.0 or later is required, so update authn first and only then switch agents on; and a program that uses a person's OWN token looks like the person, so only the step-up level protects against that.
 | `Active`, `Expired`, and the `Requested` stamp | the controller's ServiceAccount only |
 | spec change | nobody (immutable) |
 

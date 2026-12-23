@@ -64,6 +64,7 @@ Install it after `blueprint-rollout`, with the same `approverGroups`, `recordNam
 | `config.namespace`, `config.name` | `krateo-system`, `blueprint-rollout` | the rollout ConfigMap the result is written to |
 | `recordPrefix`, `recordNamespace` | `blueprint-record-`, `krateo-blueprint-records` | the records read |
 | `approverGroups` | `["admins"]` | who may start a run |
+| `delegatedGroup` | `krateo:principal:delegated` | a caller carrying it may neither start a run nor write the typed test values, whatever else it carries. A credential that carries `delegatedGroup` (default `krateo:principal:delegated`, the group authn puts on a credential issued to act for a person) is never an approver, whatever other groups it carries: approving is a person's decision, and an agent only prepares it. authn guarantees that a person's own sign-in never carries this group and that the level group is never put on such a credential; this check is the second safeguard. |
 | `tenantUsername` | `sandbox-test` | the `krateo.io/tenant-username` of every run namespace |
 | `backgroundController.*`, `cleanupController.*` | `kyverno` / `kyverno-background-controller`, `kyverno-cleanup-controller` | Kyverno's service accounts; the background controller alone stamps and writes the result |
 | `rbac.aggregateToKyverno` | `true` | render the grants below as ClusterRoles Kyverno aggregates into its own |

@@ -113,6 +113,9 @@
         "enabled": {"type": "boolean", "title": "Allow approvers to create the typed values object", "default": false}
       }
     },
+    "decisionStepUp": {"type": "object", "additionalProperties": false, "required": ["group", "acr"], "title": "Step-up for a decision", "description": "The level group a writer must carry to approve or reject a blueprint version, and the acr name the refusal asks the portal for.", "properties": {"group": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$"}, "acr": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9]+$"}}},
+    "extraReservedGroups": {"type": "array", "uniqueItems": true, "maxItems": 100, "title": "Extra reserved groups", "description": "API groups added to the built-in reserved list that no blueprint may claim to ship.", "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"}},
+    "delegatedGroup": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$", "title": "Delegated group", "description": "The group authn puts on a credential issued to act for a person. A caller carrying it is never an approver, whatever else it carries."},
     "approverGroups": {
       "type": "array",
       "title": "Approver groups",

@@ -19,6 +19,11 @@ recordNamespace: krateo-blueprint-records
 approverGroups:
   - admins
 
+# The group authn puts on a credential issued to act for a person (an agent's). It never decides: a caller carrying it is not an approver, whatever other
+# groups it carries, because approving is a person's decision. authn guarantees the person's own sign-in never carries it and that the level group is
+# never on such a credential; this check is the second safeguard. Needs authn 0.82.0 or later.
+delegatedGroup: krateo:principal:delegated
+
 # The test values a person types in the portal (ConfigMap blueprint-sandbox-values-<blueprint> in recordNamespace): the guard that is
 # the only protection of that object (docs/blueprint-sandbox.md, "Test values typed in the portal"). OFF by default: with it off nothing
 # below renders (no policy, no create right, no marker). The create right is rendered only while the guard policy is in the cluster; without it the page offers nothing.

@@ -109,7 +109,7 @@ spec:
         request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" $bg.namespace $bg.name | quote }}
     - name: isApprover
       expression: >-
-        has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups)
+        has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups) && !({{ .Values.delegatedGroup | quote }} in request.userInfo.groups)
     # Every blueprint named by a key of the old or the new object, once each (the order comes from the final
     # sort in `violations`; distinct only saves repeated record reads).
     - name: names
