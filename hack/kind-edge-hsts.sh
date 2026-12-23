@@ -22,8 +22,8 @@ pass() { echo "PASS: $1"; }
 
 cp -R "$root/chart" "$work/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 base="$cl.ci.example.test"
-render() { # render <chartdir> <out> <template> : the edge template is rendered with --validate, because helm template reads the cluster's served kinds (.Capabilities) only then, as an install does; fresh Helm and discovery caches each time, so the cluster's served kinds are read now, not from a cache of an earlier call
-  c="$work/cache-$RANDOM$RANDOM"; HELM_CACHE_HOME="$c" KUBECACHEDIR="$c" H template "$cl" "$1" --dry-run=server $([ "$3" = templates/ingress.yaml ] && echo --validate) -n "$ns" -f "$1/ci/render-values.yaml" --set instanceName="$cl" --set childAdmin.password=ci-fixed-not-a-secret --set childKrateo.agents.clientKey=ci-fixed-placeholder -s "$3" > "$2" 2> "$work/render.err"
+render() { # render <chartdir> <out> <template> : helm template does not read the cluster's served kinds into .Capabilities (an install does), so the kind is passed with --api-versions exactly when the cluster serves it; fresh Helm and discovery caches each time, so the cluster's served kinds are read now, not from a cache of an earlier call
+  c="$work/cache-$RANDOM$RANDOM"; HELM_CACHE_HOME="$c" KUBECACHEDIR="$c" H template "$cl" "$1" --dry-run=server $(K get crd agentgatewaypolicies.agentgateway.dev >/dev/null 2>&1 && echo --api-versions agentgateway.dev/v1alpha1/AgentgatewayPolicy) -n "$ns" -f "$1/ci/render-values.yaml" --set instanceName="$cl" --set childAdmin.password=ci-fixed-not-a-secret --set childKrateo.agents.clientKey=ci-fixed-placeholder -s "$3" > "$2" 2> "$work/render.err"
 }
 setkey() { # setkey <value|-> : the platform key edge-hsts-max-age (- removes it)
   if [ "$1" = "-" ]; then K -n "$bns" patch configmap selfservice-platform --type=json -p '[{"op":"remove","path":"/data/edge-hsts-max-age"}]' >/dev/null 2>&1 || true
@@ -67,7 +67,7 @@ pass "STEP 1: installed"
 echo "STEP 2: the chart's platform objects, the edge render, stub backends, a certificate Secret"
 for f in "$root"/chart/ci/crds/*.yaml; do [ "$(basename "$f")" = rendered-kinds.yaml ] || K apply -f "$f" >/dev/null; done
 # The stand-in kinds of chart/ci/crds/rendered-kinds.yaml that the cluster does not already serve for real (Gateway API and agentgateway are real
-# here): helm validates every rendered kind of the chart against the cluster, as an install does, and the edge render is validated that way.
+# here), so the rendered edge (a Certificate among them) can be applied.
 python3 -I - "$root/chart/ci/crds/rendered-kinds.yaml" "$work/standins.yaml" "$(K get crd -o name | sed 's|.*/||' | tr '\n' ' ')" <<'PY'
 import sys, yaml
 have = set(sys.argv[3].split())
