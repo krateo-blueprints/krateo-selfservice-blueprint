@@ -108,7 +108,7 @@ H upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno --v
 K create namespace krateo-system >/dev/null
 # ONB_REF (a tag, e.g. the one the installer pins): take tenant-onboarding and child-parent-sso from that release instead of this checkout.
 chartsrc="$root"
-if [ -n "${ONB_REF:-}" ]; then git -C "$root" worktree add --detach "$work/onbref" "$ONB_REF" >/dev/null 2>&1 && chartsrc="$work/onbref" || { fail "cannot check out ONB_REF $ONB_REF"; exit 1; }; echo "   part B charts from ${ONB_REF}"; fi
+if [ -n "${ONB_REF:-}" ]; then git -C "$root" cat-file -e "${ONB_REF}^{commit}" 2>/dev/null || git -C "$root" fetch -q --depth 1 https://github.com/krateo-blueprints/krateo-selfservice-blueprint "$ONB_REF" >/dev/null 2>&1 || true; git -C "$root" worktree add --detach "$work/onbref" "$(git -C "$root" rev-parse --verify -q "${ONB_REF}^{commit}" || echo FETCH_HEAD)" >/dev/null 2>&1 && chartsrc="$work/onbref" || { fail "cannot check out ONB_REF $ONB_REF"; exit 1; }; echo "   part B charts from ${ONB_REF}"; fi
 mkchart "$chartsrc/tenant-onboarding" "$work/onb"; rm -rf "$work/onb/hack"
 mkchart "$chartsrc/child-parent-sso" "$work/sso"
 admin_binding() { H template sso "$work/sso" -s templates/admin-binding.yaml -f "$work/$1-sso.yaml" 2>"$work/ab.err"; }  # the real child-parent-sso values of the ON / OFF render
