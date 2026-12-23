@@ -279,5 +279,14 @@ signin jo; echo "   jo, ledger readable again: namespace after $(waitFor 60 "\$(
 expect "readable again: the new person gets the namespace" "$([ -n "$(nsUid jo)" ] && echo yes)" yes
 k -n krateo-system patch configmap trial-ledger --type merge -p '{"data":{"somebody":null}}' >/dev/null
 
+step "8. a ledger entry with a value that is not a time (garbled): it counts as an entry, an empty value does not"
+k -n krateo-system create configmap trial-ledger --from-literal=ned='%%not-a-time%%' --from-literal=oda= --dry-run=client -o yaml | k apply -f - >/dev/null
+sleep 3
+signinCert ned; signinCert oda; sleep 40
+echo "   ned (garbled value): $(area ned)"; echo "   oda (empty value): $(area oda)"
+expect "garbled value: no namespace" "$(nsUid ned)" ""; expect "garbled value: no onboarding binding" "$(obRb ned)" ""; expect "garbled value: no layout binding" "$(lyRb ned)" ""
+expect "empty value: the namespace is generated" "$([ -n "$(nsUid oda)" ] && echo yes)" yes
+k -n krateo-system delete configmap trial-ledger --ignore-not-found >/dev/null
+
 echo; [ "$FAIL" = 0 ] && echo "NO-ACCESS E2E: ALL EXPECTATIONS HELD" || echo "NO-ACCESS E2E: $FAIL FAILED"
 exit $FAIL
