@@ -68,6 +68,6 @@ tests:
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'tenantOnboarding|tenant-onboarding|tenantGroups'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: 'tenantOnboarding|tenant-onboarding|tenantGroups'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[6].values', pattern: 'adminGroups:\n- child:alpha.dev:member\n'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[6].values', pattern: 'allowedGroups:\n- child:alpha.dev:member\n[a-zA-Z]'}

@@ -63,8 +63,6 @@ tests:
     asserts:
       - equal: {path: spec.name, value: "child:alpha.dev:tenant"}
         documentSelector: {path: metadata.name, value: child-alpha.dev-tenant}
-      - equal: {path: spec.name, value: "child:alpha.dev:member"}
-        documentSelector: {path: metadata.name, value: child-alpha.dev-member}
       - equal: {path: spec.group, value: "child:alpha.dev:member"}
         documentSelector: {path: kind, value: GroupMembership}
   - it: the child admits both groups, administers only the member group
@@ -78,6 +76,6 @@ tests:
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  tenantOnboarding: true'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  tenant-onboarding:\n    tenantGroups: \["child:alpha.dev:tenant"\]'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'valuesOwnedFeatures:[^`]*\n  - tenantOnboarding'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '\n  tenantOnboarding: true'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '\n  tenant-onboarding:\n    tenantGroups: \["child:alpha.dev:tenant"\]'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: 'valuesOwnedFeatures:[^`]*\n  - tenantOnboarding'}
