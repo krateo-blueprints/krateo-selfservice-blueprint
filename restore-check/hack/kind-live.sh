@@ -64,7 +64,7 @@ job_done() { # <job> : Complete or Failed
   local st; st=$(k -n restore-check-system get job "$1" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null)
   [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
 run_job() { # <job> <cronjob> <timeout in 5 s units>: starts it, waits, leaves its log in $S/<job>.log
-  k -n restore-check-system create job "$1" --from="cronjob/$2" >/dev/null || return 1
+  k -n restore-check-system create job "$1" --from="cronjob/$2" >/dev/null || { fail "the job $1 could not be created"; exit 1; }
   waitFor "$3" job_done "$1" || { echo "job $1 did not finish"; k -n restore-check-system get pods -o wide; }
   k -n restore-check-system logs "job/$1" --tail=-1 > "$S/$1.log" 2>&1 || true
 }
@@ -404,20 +404,20 @@ step "3j. checksums OFF: structural damage is found (pg_amcheck), a changed row 
 # The page of 'realm' is never touched after the base backup (only user_entity and client get rows after it), so no full-page image in
 # the replayed WAL repairs the flipped byte.
 out=$(flip src "$REALM_PATH" lp) && pass "a byte of the first line pointer of realm is flipped in the base backup ($out)" || { fail "flip lp: $out"; exit 1; }
-run_job rcA restore-check 360
-check "the recovery itself succeeded (the copy was created and came up): the reason is not restore/timeout" "$(jq1 "$S/rcA.log" '.reason | IN("restore","timeout","verify_failed") | not')" true
-check "the run is red with data_corrupt, data_checksums off" "$(jq1 "$S/rcA.log" '[.result,.reason,.data_checksums]')" '["failed","data_corrupt","off"]'
-has "the log names the database" "$(cat "$S/rcA.log")" "database app"
-hasnt "the log holds no row text" "$(cat "$S/rcA.log")" "master"
+run_job rca restore-check 360
+check "the recovery itself succeeded (the copy was created and came up): the reason is not restore/timeout" "$(jq1 "$S/rca.log" '.reason | IN("restore","timeout","verify_failed") | not')" true
+check "the run is red with data_corrupt, data_checksums off" "$(jq1 "$S/rca.log" '[.result,.reason,.data_checksums]')" '["failed","data_corrupt","off"]'
+has "the log names the database" "$(cat "$S/rca.log")" "database app"
+hasnt "the log holds no row text" "$(cat "$S/rca.log")" "master"
 check "nothing of the copy is left" "$(scratch_left)" ""
 out=$(flip src "$REALM_PATH" lp) && pass "the byte is put back ($out)" || fail "flip back: $out"
 out=$(flip src "$REALM_PATH" tuple) && pass "now one character of the first realm's name is changed in the base backup ($out)" || { fail "flip tuple: $out"; exit 1; }
-run_job rcB restore-check 360
-check "checksums off: a changed value inside a row is NOT found: the run passes, and says data_checksums off" "$(jq1 "$S/rcB.log" '[.result,.reason,.data_checksums]')" '["ok","none","off"]'
-has "and it says what is not covered" "$(cat "$S/rcB.log")" "NOT noticed by this check"
+run_job rcb restore-check 360
+check "checksums off: a changed value inside a row is NOT found: the run passes, and says data_checksums off" "$(jq1 "$S/rcb.log" '[.result,.reason,.data_checksums]')" '["ok","none","off"]'
+has "and it says what is not covered" "$(cat "$S/rcb.log")" "NOT noticed by this check"
 out=$(flip src "$REALM_PATH" tuple) && pass "the byte is put back ($out)" || fail "flip back: $out"
-run_job rcC restore-check 360
-check "with the bytes back the run is green again" "$(jq1 "$S/rcC.log" '[.result,.reason]')" '["ok","none"]'
+run_job rcc restore-check 360
+check "with the bytes back the run is green again" "$(jq1 "$S/rcc.log" '[.result,.reason]')" '["ok","none"]'
 
 step "3k. checksums ON (a second source cluster made with data checksums): a changed row value is found by the complete read"
 k apply -f - >/dev/null <<EOF
@@ -467,17 +467,17 @@ waitFor 90 archived2 || { fail "WAL of the second source was not archived"; exit
 pass "a base backup of the second source completed and its WAL is archived"
 REALM2_PATH=$(psqlx src src2-1 app "select pg_relation_filepath('realm')")
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.serverName=src2 --set sets.keycloak.source.clusterName=src2 --wait --timeout 3m > "$S/rc.log" 2>&1 || { tail -5 "$S/rc.log"; fail "helm upgrade to the second source"; exit 1; }
-run_job rcD restore-check 360
-check "the second source restores and passes, data_checksums on" "$(jq1 "$S/rcD.log" '[.result,.reason,.data_checksums]')" '["ok","none","on"]'
+run_job rcd restore-check 360
+check "the second source restores and passes, data_checksums on" "$(jq1 "$S/rcd.log" '[.result,.reason,.data_checksums]')" '["ok","none","on"]'
 out=$(flip src2 "$REALM2_PATH" tuple) && pass "one character of the first realm's name is changed in the base backup ($out)" || { fail "flip tuple on: $out"; exit 1; }
-run_job rcE restore-check 360
-check "the recovery succeeded, and the run is red with data_corrupt (the complete read finds the bad page checksum)" "$(jq1 "$S/rcE.log" '[.result,.reason,.data_checksums]')" '["failed","data_corrupt","on"]'
-has "the log names the database" "$(cat "$S/rcE.log")" "database app"
-hasnt "the log holds no row text" "$(cat "$S/rcE.log")" "master"
+run_job rce restore-check 360
+check "the recovery succeeded, and the run is red with data_corrupt (the complete read finds the bad page checksum)" "$(jq1 "$S/rce.log" '[.result,.reason,.data_checksums]')" '["failed","data_corrupt","on"]'
+has "the log names the database" "$(cat "$S/rce.log")" "database app"
+hasnt "the log holds no row text" "$(cat "$S/rce.log")" "master"
 check "nothing of the copy is left" "$(scratch_left)" ""
 out=$(flip src2 "$REALM2_PATH" tuple) && pass "the byte is put back ($out)" || fail "flip back: $out"
-run_job rcF restore-check 360
-check "with the byte back the run is green again (nothing of the damaged copy is left over)" "$(jq1 "$S/rcF.log" '[.result,.reason]')" '["ok","none"]'
+run_job rcf restore-check 360
+check "with the byte back the run is green again (nothing of the damaged copy is left over)" "$(jq1 "$S/rcf.log" '[.result,.reason]')" '["ok","none"]'
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.serverName=src --set sets.keycloak.source.clusterName=src --wait --timeout 3m > "$S/rc.log" 2>&1 || { tail -5 "$S/rc.log"; fail "helm upgrade back to the first source"; exit 1; }
 
 step "3l. what a Cluster made like the production one reports: PostgreSQL 18.6, bootstrap.initdb WITHOUT dataChecksums"
