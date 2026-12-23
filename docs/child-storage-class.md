@@ -44,8 +44,7 @@ refused by the API and the upgrade would fail. So what the namespace holds decid
 
 ## Refusals (new platforms only)
 
-- A class the cluster does not have: vcluster rewrites the class name of a claim made inside the child to a prefixed name,
-  and the claim stays Pending without a word. The render names the class and says the cluster has none of that name.
+- A class the cluster does not have: a claim that names it stays Pending without a word (measured with vcluster 0.37.9: a claim made inside the child keeps the name it was given, and nothing binds it). The render names the class and says the cluster has none of that name.
 - A `childKrateo.installer.version` older than the first that accepts the class keys of every volume it creates.
 - Volume claims of this platform's components (vcluster's managed-by label) that are still in the namespace on another class, from an earlier platform of the same name: a new platform would take them over, old data included. The sentence names them and says to back them up or remove them first. Claims on the asked class, and claims without the label, do not stop it.
 - A name that is not a StorageClass name (a render with no cluster can check only this).

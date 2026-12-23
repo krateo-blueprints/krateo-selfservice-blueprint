@@ -841,9 +841,9 @@ moved the class of a platform that exists would be refused by the API and the up
   - no StatefulSet but its claim (data-<child>-0, data-<child>-etcd-0) is there (the StatefulSet was deleted by hand for a
     repair) -> `claim-only`: applied is "". The claim carries a class even when none was named (the default is written
     into it), so what was named can't be read from it, and naming one could differ from the volume's;
-  - neither -> `new`: applied is the key. Only then is the class checked: it must exist in the cluster (a class that does
-    not exist makes vcluster rewrite the name of a volume claim made inside the child, which then sits Pending without a
-    word), and childKrateo.installer.version must be at least the one that accepts the class keys. A render
+  - neither -> `new`: applied is the key. Only then is the class checked: it must exist in the cluster (a volume claim that names a class the cluster
+    does not have sits Pending without a word, in the control store and in a claim made inside the child alike;
+    measured on kind with vcluster 0.37.9), and childKrateo.installer.version must be at least the one that accepts the class keys. A render
     with no cluster can check only the format.
 `no-cluster` is told from `new` by the answer, not by its content: a collection lookup that reached a cluster returns an
 object with `items` (empty when nothing is there), a render with no cluster returns an empty object. A cluster that
