@@ -72,9 +72,9 @@ key that file does not list. Empty when the ConfigMap has no such key.
 {{- end -}}
 
 {{/*
-The Strict-Transport-Security lifetime, in seconds, of every tenant edge Gateway (templates/ingress.yaml): the platform key edge-hsts-max-age
-of the ConfigMap selfservice-platform. Absent or empty is 86400 (one day); 0 turns the header off; anything else must be a whole number
-of seconds up to 31536000 (a year), or the render stops.
+The Strict-Transport-Security lifetime, in seconds, that the platform key edge-hsts-max-age of the ConfigMap selfservice-platform asks for
+(templates/ingress.yaml): empty when the key is absent or empty, else a whole number of seconds from 0 (off) to 31536000 (a year); anything
+else stops the render. The default (86400, one day) and what an empty answer means are decided where the value is used.
 */}}
 {{- define "selfservice-krateo.edgeHstsMaxAge" -}}
 {{- $p := dict -}}
@@ -82,7 +82,7 @@ of seconds up to 31536000 (a year), or the render stops.
 {{-   $p = .data | default dict -}}
 {{- end -}}
 {{- $v := include "selfservice-krateo.platformKey" (list . $p "edge-hsts-max-age") | trim -}}
-{{- if not $v -}}86400
+{{- if not $v -}}
 {{- else if not (regexMatch "^[0-9]{1,8}$" $v) -}}
 {{-   fail (printf "selfservice-platform key edge-hsts-max-age is %q: a whole number of seconds from 0 (off) to 31536000 is required" $v) -}}
 {{- else if gt ($v | int) 31536000 -}}
@@ -1130,5 +1130,24 @@ is refused, naming the key. Returns the line "keystoneImage: <ref>\n" for the re
 {{-     fail (printf "childKrateo.ssoFederation.keystoneImage %q must carry a digest (name@sha256:<64 hex>): empty means the image the pinned child-sso-federation chart names, and a replacement must be pinned exactly" $v) -}}
 {{-   end -}}
 {{ printf "keystoneImage: %s\n" $v }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+assistantsNeedGateway: takes the finished child installer values (a YAML string) and stops the render when they do not parse as YAML, when features.coreAgents
+is on with features.agentGateway off, or when the kagent controller's auth mode is present and is not trusted-proxy. The auth mode is checked whatever the
+assistants' switch says: no other mode is right on a customer platform. Nothing is printed back from the values.
+*/}}
+{{- define "selfservice-krateo.assistantsNeedGateway" -}}
+{{- $iv := . | fromYaml -}}
+{{- if hasKey $iv "Error" -}}
+{{-   fail "the child installer values do not parse as YAML" -}}
+{{- end -}}
+{{- if and (dig "features" "coreAgents" false $iv) (not (dig "features" "agentGateway" false $iv)) -}}
+{{-   fail "assistants need the agent gateway: features.coreAgents is on in the child installer values while features.agentGateway is off" -}}
+{{- end -}}
+{{- $mode := dig "componentValues" "kagent" "kagentapp" "controller" "auth" "mode" "" $iv -}}
+{{- if and $mode (ne $mode "trusted-proxy") -}}
+{{-   fail "componentValues.kagent.kagentapp.controller.auth.mode must be trusted-proxy when the assistants' gateway is used" -}}
 {{- end -}}
 {{- end -}}

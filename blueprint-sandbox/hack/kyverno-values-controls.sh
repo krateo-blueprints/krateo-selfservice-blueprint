@@ -22,6 +22,7 @@ mutant() { # <name> <old> <new>: every occurrence of the literal <old> becomes <
   if ! python3 "$here/hack/mutate.py" "$work/values-guard.yaml" "$d/values-guard.yaml" "$2" "$3"; then echo "FAIL  $name: the mutation does not apply"; bad=$((bad+1)); return; fi
   if run "$d"; then echo "FAIL  $name: SURVIVED (every case still passes)"; bad=$((bad+1)); else echo "ok    $name: killed"; fi
 }
+mutant "a delegated credential may write the values" ' && !("krateo:principal:delegated" in variables.groups)' ''
 mutant "an item may start with & * ! ?"       '[^\s\[{,&*!?"'"'"'#][^\s\[{,]*' '[^\s\[{,"'"'"'#][^\s\[{,]*'
 mutant "double quotes are not recognised"  '"(?:[^"\\]|\\.)*"|' ''
 mutant "an escaped quote ends the string"  '"(?:[^"\\]|\\.)*"' '"(?:[^"])*"'

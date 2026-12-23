@@ -1,2 +1,0 @@
-### Fixed
-- **The age of the child access token no longer depends on the time zone of the process that renders the chart.** The stored rotation time ("...Z") was read as local time, so the rotation moment moved by the zone's offset from UTC: up to 14 hours early east of UTC and up to 12 hours late west of it. It is now read as UTC. `hack/check-child-access-timezone.sh` renders a stored time just before and just after the due moment in four zones and requires the same answer.

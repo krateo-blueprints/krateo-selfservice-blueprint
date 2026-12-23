@@ -1,0 +1,81 @@
+{{- /*
+Blueprint record: the second factor for a decision (rule 41 of templates/record-policy.yaml, docs/blueprint-rollout.md).
+
+A decision is an approval written (approved.by, approved.at, approved.version and approved.digest all present, and one of them changed) or a
+rejection added (the rejected.* keys going from none to some). A rollout approver who makes one without carrying decisionStepUp.group is refused with
+"krateo:step-up-required acr=<acr> capability=blueprint.record.decide; Approving or rejecting a blueprint version", the text the portal turns into the
+request for the code.
+
+This is a ValidatingAdmissionPolicy of its own, with reason Forbidden, because the portal asks for the code only on an HTTP 403 and a Kyverno webhook
+denial reaches the caller as HTTP 400 (measured on Kyverno 1.19.2: a validation that names reason Forbidden is still a 400). It is the same pattern as
+break-glass's krateo-break-glass-grants. It refuses ONLY this case; everybody else (a non-approver, a delegated credential, an ordinary write of the
+record) passes through here and gets the reason of Kyverno's own rules, as before. A caller that carries delegatedGroup is not an approver (rule 14),
+so it is not asked for the level. failurePolicy Fail, like the record guard.
+*/}}
+{{- $ns := .Values.recordNamespace }}
+{{- $prefix := .Values.recordPrefix }}
+{{- $appKeys := list "approved.by" "approved.at" "approved.version" "approved.digest" }}
+{{- $rejKeys := list "rejected.by" "rejected.at" "rejected.version" "rejected.digest" "rejected.reason" }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-blueprint-record-decision-level
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns | quote }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+  matchConditions:
+    - name: record-namespace
+      expression: >-
+        request.namespace == {{ $ns | quote }}
+    - name: record-name
+      expression: >-
+        object.metadata.name.startsWith({{ $prefix | quote }})
+  variables:
+    - name: oldData
+      expression: >-
+        oldObject != null && has(oldObject.data) ? dyn(oldObject.data) : dyn({})
+    - name: newData
+      expression: >-
+        has(object.data) ? dyn(object.data) : dyn({})
+    - name: appChanged
+      expression: >-
+        {{ $appKeys | toJson }}.exists(k, (k in variables.oldData ? string(variables.oldData[k]) : "") != (k in variables.newData ? string(variables.newData[k]) : ""))
+    - name: appMissing
+      expression: >-
+        {{ $appKeys | toJson }}.exists(k, !(k in variables.newData) || string(variables.newData[k]) == "")
+    - name: rejOld
+      expression: >-
+        {{ $rejKeys | toJson }}.exists(k, k in variables.oldData && string(variables.oldData[k]) != "")
+    - name: rejNew
+      expression: >-
+        {{ $rejKeys | toJson }}.exists(k, k in variables.newData && string(variables.newData[k]) != "")
+    - name: isDecision
+      expression: >-
+        (variables.appChanged && !variables.appMissing) || (!variables.rejOld && variables.rejNew)
+    - name: isApprover
+      expression: >-
+        has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups) && !({{ .Values.delegatedGroup | quote }} in request.userInfo.groups)
+    - name: hasLevel
+      expression: >-
+        has(request.userInfo.groups) && {{ .Values.decisionStepUp.group | quote }} in request.userInfo.groups
+  validations:
+    - expression: >-
+        !(variables.isDecision && variables.isApprover) || variables.hasLevel
+      reason: Forbidden
+      message: "krateo:step-up-required acr={{ .Values.decisionStepUp.acr }} capability=blueprint.record.decide; Approving or rejecting a blueprint version"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-blueprint-record-decision-level
+spec:
+  policyName: krateo-blueprint-record-decision-level
+  validationActions: [Deny]

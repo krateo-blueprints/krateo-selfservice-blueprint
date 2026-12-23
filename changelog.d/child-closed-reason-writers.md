@@ -1,2 +1,0 @@
-### Fixed
-- **An incident closed after a failed analysis is no longer recorded as "closed by a person" on a customer's platform.** The child installer's values now carry `incident-provider.closedReason.writers` with the alert-provider's account (`system:serviceaccount:krateo-system:krateo-alert-provider`), for a child installer from 0.3.980, the first whose schema declares the key; an older child installer gets nothing rendered, since its closed schema refuses the key.

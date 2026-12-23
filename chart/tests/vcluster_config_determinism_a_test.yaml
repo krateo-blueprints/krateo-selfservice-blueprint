@@ -58,6 +58,10 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchSnapshot: {path: spec}
+  - it: no list is published, so no host ConfigMap <cluster>-tag-properties (side e has one)
+    asserts:
+      - containsDocument: {kind: ConfigMap, apiVersion: v1, name: acme-tag-properties, namespace: tenant-acme}
+        not: true
   - it: the host ConfigMap carries the 48h deadline
     documentSelector: {path: metadata.name, value: acme-trial-info}
     asserts:
