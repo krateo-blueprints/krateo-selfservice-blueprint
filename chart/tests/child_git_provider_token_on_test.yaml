@@ -1,6 +1,6 @@
 # The GitHub token the platform delivers into a child: platform keys git-provider-token-store and git-provider-token-secret.
 # With both set, the tenant's HOST namespace gets an ExternalSecret <cluster>-git-provider (a copy of the one-hour token the parent's
-# git-provider-token chart mints, read through the tenant-only ClusterSecretStore, refreshed every 50m) and vcluster syncs that one Secret
+# git-provider-token chart mints, read through the tenant-only ClusterSecretStore, re-read every 5m) and vcluster syncs that one Secret
 # into the child as git-provider-credentials in the child's namespace. A faked parent cluster: the ConfigMap is read with `lookup`.
 suite: a platform with the GitHub token keys delivers the token into the tenant host namespace and the child
 templates:
@@ -40,7 +40,8 @@ tests:
     asserts:
       - equal: {path: metadata.name, value: acme-git-provider}
       - equal: {path: metadata.namespace, value: tenant-acme}
-      - equal: {path: spec.refreshInterval, value: 50m}
+      # 5m, not 50m: parent interval (50m) + this one must stay under the token's 60m life, or a tenant holds an expired token
+      - equal: {path: spec.refreshInterval, value: 5m}
       - equal: {path: spec.secretStoreRef, value: {kind: ClusterSecretStore, name: git-token-store}}
       - equal: {path: spec.target.name, value: acme-git-provider}
       - equal: {path: "spec.data[0].secretKey", value: token}

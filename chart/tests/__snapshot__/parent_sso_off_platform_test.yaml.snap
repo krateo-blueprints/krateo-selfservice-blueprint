@@ -263,7 +263,9 @@ renders the Vcluster as before:
                     # others in start order (frontend, on one child). Publishing needs exactly these two, and
                     # the installer refuses to render a list without them.
                     github-provider-kog:
-                      kinds: [Repository, PullRequest]
+                      kinds: [Repository, PullRequest, RepoCustomPropertyValue]
+                    github-provider-kog-config:
+                      kinds: [Repository, PullRequest, RepoCustomPropertyValue]
                     # The platform creates the checks namespace (see the init manifests).
                     incident-provider:
                       checks:
@@ -717,6 +719,7 @@ renders the Vcluster as before:
             enabled: true
             mappings:
               byName:
+                /dev-tag-properties: krateo-system/cmp-tag-properties
                 /dev-trial-info: krateo-system/tenant-trial-info
                 /tenant-credit: krateo-system/tenant-credit
           nodes:

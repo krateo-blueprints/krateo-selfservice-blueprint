@@ -83,6 +83,10 @@ tests:
           path: spec.variables[?(@.name == "isApprover")].expression
           pattern: '\["ops","leads"\]'
         documentIndex: 1
+      - matchRegex:
+          path: spec.variables[?(@.name == "isApprover")].expression
+          pattern: '&& !\("krateo:principal:delegated" in variables.groups\)'
+        documentIndex: 1
   - it: the stamp writes the three stamps from the platform's own facts
     set:
       valuesGuard:

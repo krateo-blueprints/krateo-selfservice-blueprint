@@ -1,0 +1,9 @@
+{{- /* Test-only (chart/tests is not packaged): hack/unittest-chart.sh copies this into the templates of the test copy, so the helper can be driven with a planted
+       input, which a test supplies as the ConfigMap probe/assistants-values (key values) through kubernetesProvider. */ -}}
+{{- with (lookup "v1" "ConfigMap" "probe" "assistants-values") -}}
+{{- include "selfservice-krateo.assistantsNeedGateway" (index .data "values") }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: probe-result
+{{- end -}}
