@@ -1,2 +1,2 @@
 ### Fixed
-- **Sign-in on a new installation no longer depends on a Role of authn's own in the break-glass credentials namespace.** The Role `authn-credentials` that this chart creates there now also lets authn `get` a Secret (still no list, no watch, no update). This chart owns the namespace and every right in it.
+- **Sign-in on a new installation no longer depends on a Role of authn's own in the break-glass credentials namespace.** The Role `authn-credentials` that this chart creates there now lets authn `get` a Secret (one right added) and no longer lets it `delete` one (one right taken away, authn never deletes there); still no list, no watch, no update. The controller keeps its own Role for deleting. This chart owns the namespace and every right in it.

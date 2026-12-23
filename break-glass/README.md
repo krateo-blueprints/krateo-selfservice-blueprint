@@ -195,7 +195,7 @@ has run out while the controller was down is torn down on its first pass.
 | Identity | Secrets there |
 |---|---|
 | the PAM gateway's ServiceAccount (`pamHop.serviceAccount`, **no default name**, expected form `<gateway release fullname>-pam-hop`; render fails while empty) | `get` (no list, no watch) |
-| authn's ServiceAccount (`authn.serviceAccount`) | `create`, `get`, `delete` (no list, no watch, no update) |
+| authn's ServiceAccount (`authn.serviceAccount`) | `get`, `create` (no list, no watch, no update, no delete) |
 | this chart's controller | `delete` |
 
 This chart owns the namespace and every right in it: another chart that adds a Role of its own there is refused by the scope guard, so authn's chart must not carry one (the Role above is the one that applies). Nobody else is bound to anything in the namespace. (A cluster-admin of the cluster can of course read it: that is what a cluster-admin is.)
