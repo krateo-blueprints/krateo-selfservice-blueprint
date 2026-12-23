@@ -66,16 +66,16 @@ pass "STEP 1: installed"
 
 echo "STEP 2: the chart's platform objects, the edge render, stub backends, a certificate Secret"
 for f in "$root"/chart/ci/crds/*.yaml; do [ "$(basename "$f")" = rendered-kinds.yaml ] || K apply -f "$f" >/dev/null; done
-K apply -f - >/dev/null <<'YAML'
-apiVersion: apiextensions.k8s.io/v1
-kind: CustomResourceDefinition
-metadata: {name: certificates.cert-manager.io}
-spec:
-  group: cert-manager.io
-  scope: Namespaced
-  names: {kind: Certificate, listKind: CertificateList, plural: certificates, singular: certificate}
-  versions: [{name: v1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]
-YAML
+# The stand-in kinds of chart/ci/crds/rendered-kinds.yaml that the cluster does not already serve for real (Gateway API and agentgateway are real
+# here): helm validates every rendered kind of the chart against the cluster, as an install does, and the edge render is validated that way.
+python3 -I - "$root/chart/ci/crds/rendered-kinds.yaml" "$work/standins.yaml" "$(K get crd -o name | sed 's|.*/||' | tr '\n' ' ')" <<'PY'
+import sys, yaml
+have = set(sys.argv[3].split())
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["metadata"]["name"] not in have]
+yaml.safe_dump_all(docs, open(sys.argv[2], "w"))
+print(len(docs), "stand-in CRDs for kinds the cluster does not serve")
+PY
+K apply -f "$work/standins.yaml" >/dev/null
 K wait --for=condition=Established crd --all --timeout=120s >/dev/null
 K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
 K create namespace "$ns" >/dev/null
