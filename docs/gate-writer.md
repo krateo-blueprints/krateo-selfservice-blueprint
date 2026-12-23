@@ -1,3 +1,11 @@
+---
+type: Configuration
+title: Gate writer (critical actions of an approved blueprint)
+description: The gate-writer program and chart of the platform-writers module, which turns the approved gate of a blueprint record into admission-policy slots with fixed names.
+tags: [blueprint, gate, admission, platform-writers]
+timestamp: 2026-12-23T00:00:00Z
+---
+
 # gate-writer
 
 A blueprint can declare critical actions (`gate`, see the blueprint contract and [blueprint-rollout](./blueprint-rollout.md), rules 30 to 40).
