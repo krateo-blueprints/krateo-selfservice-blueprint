@@ -35,6 +35,7 @@ PLACEHOLDERS = [
 ]
 
 
+GATEWAY_POLICY_KIND = "agentgateway.dev/v1alpha1/AgentgatewayPolicy"
 TOKEN = "@profile.childKrateo.installer.version@"  # in an assertion value: the installer version of THIS test's profile
 
 
@@ -82,6 +83,10 @@ for f in sorted(glob.glob(tests_dir + "/*.yaml")):
         suite_over = suite.pop("profile", None)
         # The scheme is read from the suite level (a test-level scheme is ignored), the objects add up across levels.
         suite.setdefault("kubernetesProvider", {}).setdefault("scheme", {}).update(SCHEME)
+        # A cluster that runs the platform's gateway serves AgentgatewayPolicy: every test sees that kind unless the suite or one of its tests
+        # sets `capabilities:` itself (the tests that render without it do, so a missing object is never an accident of the harness).
+        if "capabilities" not in suite and not any("capabilities" in t for t in suite.get("tests", [])):
+            suite["capabilities"] = {"apiVersions": [GATEWAY_POLICY_KIND]}
         for t in suite.get("tests", []):
             cr = copy.deepcopy(default)
             apply(cr["spec"], suite_over)

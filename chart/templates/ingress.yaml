@@ -265,8 +265,15 @@ spec:
        on this Gateway goes into this object (same name, same namespace). It sets Strict-Transport-Security on HTTPS responses only (a `set` whose
        expression gives no value drops the header), replacing a value a backend sent, so the header arrives once. No includeSubDomains, no
        preload. The lifetime is the platform key edge-hsts-max-age; 0 renders nothing. */}}
-{{- $hsts := include "selfservice-krateo.edgeHstsMaxAge" $ | int -}}
-{{- if gt $hsts 0 }}
+{{- $hstsKey := include "selfservice-krateo.edgeHstsMaxAge" $ -}}
+{{- $hsts := ternary 86400 ($hstsKey | int) (eq $hstsKey "") -}}
+{{- /* The object needs a cluster that serves AgentgatewayPolicy (another gateway class does not): without it nothing is rendered for an absent,
+       empty or 0 key, and an explicit lifetime stops the render, so the header is never silently missing and a release is never held on an unserved kind. */ -}}
+{{- $served := $.Capabilities.APIVersions.Has "agentgateway.dev/v1alpha1/AgentgatewayPolicy" -}}
+{{- if and (not $served) (gt ($hstsKey | int) 0) -}}
+{{-   fail (printf "selfservice-platform key edge-hsts-max-age is %s, but this cluster does not serve agentgateway.dev/v1alpha1 AgentgatewayPolicy: this gateway can't set the header from here; set it at the gateway itself, or set edge-hsts-max-age to 0" $hstsKey) -}}
+{{- end -}}
+{{- if and $served (gt $hsts 0) }}
 ---
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
