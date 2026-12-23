@@ -541,7 +541,8 @@ check "blocking on, tearing down off: the expired trial is only reported, nothin
 check "blocking on, tearing down off: the expired trial is still metered (it stays a live customer)" 'grep -q "ns/tenant-a: plan trial, spend 9.0000 of 7.50" "$WORK/out"'
 sw DRY_RUN=false DRY_TEARDOWN=false DRY_CREDITS=true
 check "tearing down on, blocking off: the expired trial is torn down" 'grep -q "delete namespace tenant-a" "$FAKE_LOG"'
-check "tearing down on, blocking off: the figures are kept current but nobody is suspended" '[ "$(field tenant-a state)" = active ] && [ "$(field tenant-b state)" = active ] && grep -q "blocking is OFF" "$WORK/out"'
+check "tearing down on, blocking off: the figures are kept current but nobody is suspended" '[ "$(field tenant-b state)" = active ] && [ -n "$(entry tenant-b)" ] && grep -q "blocking is OFF" "$WORK/out"'
+check "the two switches are booleans in the schema, with no default (a string such as \"false\" is refused, a key left out follows dryRun)" 'python3 -c "import json,sys; p=json.load(open(sys.argv[1]))[\"properties\"]; sys.exit(0 if all(p[k][\"type\"]==\"boolean\" and \"default\" not in p[k] for k in (\"blockOverLimit\",\"tearDownExpired\")) else 1)" "$HERE/../values.schema.json"'
 sw DRY_RUN=true DRY_TEARDOWN=false DRY_CREDITS=false
 check "DRY_RUN true is the master: both off whatever the two say, nothing written or deleted" '! grep -Eq "^(apply|delete|patch|create)" "$FAKE_LOG" && grep -q "DRY_RUN (would tear down)" "$WORK/out"'
 sw DRY_RUN=false

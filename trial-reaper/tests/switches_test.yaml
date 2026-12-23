@@ -375,18 +375,6 @@ tests:
     asserts:
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "true"}}
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "true"}}
-  - it: "the string \"false\" is refused (blockOverLimit)"
-    set: {"blockOverLimit": "false"}
-    template: templates/reaper.yaml
-    documentIndex: 6
-    asserts:
-      - failedTemplate: {}
-  - it: "the string \"false\" is refused (tearDownExpired)"
-    set: {"tearDownExpired": "false"}
-    template: templates/reaper.yaml
-    documentIndex: 6
-    asserts:
-      - failedTemplate: {}
 ---
 suite: "switches - trial-reaper-state tells the other charts whether expired trials are torn down"
 values:

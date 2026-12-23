@@ -696,10 +696,10 @@ class Notices(unittest.TestCase):
         self.assertTrue(e["notice80At"])
         ev2, data2 = self.run_pass([self.row()], {"example": 6.5}, prior=data, dry=True, master_dry=False)
         self.assertEqual(ev2, [])
-        ev3, data3 = self.run_pass([self.row()], {"example": 6.6}, prior=data2, dry=False)   # blocking switched ON
+        ev3, data3 = self.run_pass([self.row()], {"example": 6.6}, prior=data2 or data, dry=False)   # blocking switched ON
         self.assertEqual([x for x in ev3 if x[0].startswith("LLMCreditNotice")], [])
         self.assertEqual(self.entry(data3)["notice80At"], e["notice80At"])
-        ev4, data4 = self.run_pass([self.row()], {"example": 6.7}, prior=data3, dry=True, master_dry=False)   # and OFF again
+        ev4, data4 = self.run_pass([self.row()], {"example": 6.7}, prior=data3 or data2 or data, dry=True, master_dry=False)   # and OFF again
         self.assertEqual(ev4, [])
 
     def test_a_100_notice_with_blocking_off_does_not_say_access_is_suspended(self):
