@@ -116,8 +116,8 @@ spec:
     - name: names
       expression: >-
         cel.bind(od, variables.oldData, cel.bind(nd, variables.newData,
-        (nd.map(k, k).filter(k, nd[k] != od[?k].orValue("\u0001"))
-        + od.map(k, k).filter(k, nd[?k].orValue("\u0001") == "\u0001"))
+        (nd.map(k, k).filter(k, !od[?k].hasValue() || nd[k] != od[k])
+        + od.map(k, k).filter(k, !nd[?k].hasValue()))
         .filter(k, k.endsWith(".stage") || k.endsWith(".tenants") || k.endsWith(".last-test") || k.endsWith(".tested-digest") || k.endsWith(".tested-contract") || k.endsWith(".tested-values-chart") || k.endsWith(".tested-values-typed"))
         .map(k, k.substring(0, k.lastIndexOf(".")))
         .distinct()))
@@ -220,4 +220,4 @@ spec:
   validations:
     - expression: "size(variables.violations) == 0"
       messageExpression: >-
-        variables.violations[0].split("\u0001")[2]
+        variables.violations[0].split("\u0001", 3)[2]

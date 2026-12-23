@@ -105,7 +105,7 @@ tests:
           value: size(variables.violations) == 0
       - equal:
           path: spec.validations[0].messageExpression
-          value: variables.violations[0].split("\u0001")[2]
+          value: variables.violations[0].split("\u0001", 3)[2]
 
   - it: carries each message of the portal contract word for word
     asserts:

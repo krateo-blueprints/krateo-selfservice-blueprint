@@ -168,6 +168,15 @@ expect "deny:registered.by, registered.at and chart.url cannot be changed" "the 
 expect "deny:are written together and cannot be removed" "the record guard refuses a partial approval from an approver" -- asU -n "$ns" patch configmap blueprint-record-m1 --type merge -p "{\"data\":{\"approved.by\":\"$me\"}}"
 expect "deny:the sandbox test has not passed" "the record guard refuses an approval without a passing sandbox test" -- asU -n "$ns" patch configmap blueprint-record-m1 --type merge -p "{\"data\":{\"approved.by\":\"$me\",\"approved.at\":\"2026-12-05T11:00:00Z\",\"approved.version\":\"1\",\"approved.digest\":\"sha256:$A\",\"approved.metering\":\"adapter\"}}"
 
+# The refusal of a decision by an approver without the level group is what the portal turns into the request for the code: it carries the
+# marker; the HTTP status is recorded. Everything else about the write is valid or refused later in order.
+out="$(K -n "$ns" --as "$me" --as-group "$appr" -v=8 patch configmap blueprint-record-m1 --type merge -p "{\"data\":{\"approved.by\":\"$me\",\"approved.at\":\"2026-12-05T11:00:00Z\",\"approved.version\":\"1\",\"approved.digest\":\"sha256:$A\",\"approved.metering\":\"adapter\"}}" 2>&1 || true)"
+if [[ "$out" == *"krateo:step-up-required acr=gold capability=blueprint.record.decide;"* ]]; then pass=$((pass+1)); echo "ok   a decision without the level group carries the step-up marker"; else fail=$((fail+1)); echo "FAIL a decision without the level group: no marker: $(head -c 400 <<<"$out")"; fi
+code="$(grep -aoE '"code":[0-9]+' <<<"$out" | tail -1 | tr -d '"code:' || true)"; reason="$(grep -aoE '"reason":"[A-Za-z]+"' <<<"$out" | tail -1 || true)"
+echo "     HTTP status of that refusal: ${code:-unknown} ${reason}"
+# Kyverno answers a denial with HTTP 400, whatever `reason` the validation names (measured on v1.19.2: a validation with reason Forbidden is still a 400).
+if [ "$code" = 400 ]; then pass=$((pass+1)); echo "ok   that refusal is an HTTP 400 (a Kyverno webhook denial; the portal must read the marker in it)"; else fail=$((fail+1)); echo "FAIL the status of that refusal changed: ${code:-unknown} ${reason}"; fi
+
 # Teardown: deleting the namespace is the one delete that passes; the namespace controller must empty it.
 K delete namespace "$ns" --wait=false >/dev/null
 gone=no; for i in $(seq 60); do K get namespace "$ns" >/dev/null 2>&1 || { gone=yes; break; }; sleep 2; done

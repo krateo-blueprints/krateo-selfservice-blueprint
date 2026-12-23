@@ -626,4 +626,4 @@ spec:
   validations:
     - expression: "size(variables.violations) == 0"
       messageExpression: >-
-        variables.violations[0].split("\u0001")[1]
+        variables.violations[0].split("\u0001", 2)[1]

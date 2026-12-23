@@ -129,10 +129,10 @@ is accepted; the default `cluster-admin` does.
 | approve (`Requested` to `Approved`, `status.approvedBy` = themselves) | a DIFFERENT member of one of `adminGroups` who also carries `stepUpGroup` (`krateo:loa:2`) |
 | deny | the same people as approval |
 | revoke (`Approved` or `Active` to `Revoked`, `status.revokedBy` = themselves) | any member of one of `adminGroups` |
-
-A caller that carries `delegatedGroup` (default `krateo:principal:delegated`, the group authn puts on a credential issued to act for a person) is not a member of `adminGroups` for any of the above, whatever other groups it carries: emergency access is a person's decision. authn guarantees that a person's own sign-in never carries the group and that the level group is never put on such a credential; this is the second safeguard. Requires authn 0.82.0 or later.
 | `Active`, `Expired`, and the `Requested` stamp | the controller's ServiceAccount only |
 | spec change | nobody (immutable) |
+
+A caller that carries `delegatedGroup` (default `krateo:principal:delegated`, the group authn puts on a credential issued to act for a person) is not a member of `adminGroups` for any of the above, whatever other groups it carries: emergency access is a person's decision. authn guarantees that a person's own sign-in never carries the group and that the level group is never put on such a credential; this is the second safeguard. Requires authn 0.82.0 or later.
 
 The two refusals for a missing step-up group (approve and deny) start with the machine marker the portal's step-up flow reads in a 403,
 `krateo:step-up-required acr=<stepUpAcr> capability=break-glass-approve;` (or `break-glass-deny`), then the text. `stepUpAcr` (default
