@@ -29,4 +29,4 @@ tests:
   - it: the render stops with one sentence that names the key, the kind and the two ways out
     asserts:
       - failedTemplate:
-          errorPattern: "edge-hsts-max-age is 3600, but this cluster does not serve agentgateway.dev/v1alpha1 AgentgatewayPolicy: this gateway can't set the header from here; set it at the gateway itself, or set edge-hsts-max-age to 0"
+          errorPattern: "edge-hsts-max-age is not 0, but this cluster does not serve agentgateway.dev/v1alpha1 AgentgatewayPolicy: this gateway can't set the header from here; set it at the gateway itself, or set edge-hsts-max-age to 0"

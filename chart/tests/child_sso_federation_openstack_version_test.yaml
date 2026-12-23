@@ -68,7 +68,7 @@ tests:
     profile:
       childKrateo.ssoFederation.chart.version: "0.1.25"
     asserts:
-      - failedTemplate: {errorPattern: 'ssoFederation\.chart\.version 0\.1\.25 is below 0\.1\.26'}
+      - failedTemplate: {errorPattern: 'ssoFederation\.chart\.version is below 0\.1\.26'}
   - it: with federation off nothing is passed and the old chart is not refused
     documentSelector: {path: kind, value: Vcluster}
     set:
@@ -128,7 +128,7 @@ tests:
       childKrateo.ssoFederation.chart.version: 0.3.0
       childKrateo.ssoFederation.openstack.auditNotifications: true
     asserts:
-      - failedTemplate: {errorPattern: 'auditNotifications is set but childKrateo\.ssoFederation\.chart\.version 0\.3\.0 is below 0\.4\.0'}
+      - failedTemplate: {errorPattern: 'auditNotifications is set but childKrateo\.ssoFederation\.chart\.version is below 0\.4\.0'}
   - it: a tenant cannot set audit records, the composition schema refuses it
     set:
       childKrateo.ssoFederation.openstack.auditNotifications: true

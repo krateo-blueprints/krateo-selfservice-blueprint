@@ -34,7 +34,7 @@ All three lookups are COLLECTION reads filtered by name here (chart-inspector gr
 {{- if $found.s -}}
 {{-   if eq (dig "metadata" "labels" "krateo.io/admin-password-source" "" $found.s) "adopted" -}}
 {{-     $b64 = dig "data" "password" "" $found.s -}}
-{{-     if not $b64 -}}{{- fail (printf "the adopted child admin Secret %s/%s has no key password: refusing to render it empty, which would replace the password the child admin signs in with" $ns $name) -}}{{- end -}}
+{{-     if not $b64 -}}{{- fail "the adopted child admin Secret of this release has no key password: refusing to render it empty, which would replace the password the child admin signs in with" -}}{{- end -}}
 {{-     $mode = "adopt" -}}
 {{-   end -}}
 {{- else -}}
@@ -58,7 +58,7 @@ All three lookups are COLLECTION reads filtered by name here (chart-inspector gr
 {{-         if contains "name: admin-password" $m -}}
 {{-           $blk := regexFind `(?s)name: admin-password\n.*?\n  password: "(?:[^"\\]|\\.)*"` $m -}}
 {{-           $q := regexFind `"(?:[^"\\]|\\.)*"$` $blk -}}
-{{-           if not $q -}}{{- fail (printf "the Vcluster %s/%s seeds an admin-password Secret in its init manifests, but no password could be read from it, so it cannot be carried to the generated Secret %s. Refusing to generate a new one: it would replace the password the child admin signs in with." $ns $cluster $name) -}}{{- end -}}
+{{-           if not $q -}}{{- fail "the Vcluster of this release seeds an admin-password Secret in its init manifests, but no password could be read from it, so it cannot be carried to the generated Secret. Refusing to generate a new one: it would replace the password the child admin signs in with." -}}{{- end -}}
 {{-           $legacy = (printf "{\"v\": %s}" $q | fromJson).v -}}
 {{-         end -}}
 {{-       end -}}
@@ -68,7 +68,7 @@ All three lookups are COLLECTION reads filtered by name here (chart-inspector gr
 {{-     $b64 = b64enc $legacy -}}
 {{-     $mode = "adopt" -}}
 {{-   else if and .Release.IsUpgrade (not (lookup "v1" "Namespace" "" $ns)) -}}
-{{-     fail (printf "refusing to generate a child admin password: this is an upgrade and the namespace %s cannot be read, so lookups are not answering and a missing Secret %s proves nothing. A new password would replace the one the child admin signs in with. The next resync renders again." $ns $name) -}}
+{{-     fail "refusing to generate a child admin password: this is an upgrade and the namespace of this release cannot be read, so lookups are not answering and a missing child admin Secret proves nothing. A new password would replace the one the child admin signs in with. The next resync renders again." -}}
 {{-   end -}}
 {{- end -}}
 {{- dict "mode" $mode "name" $name "dataB64" $b64 | toJson -}}

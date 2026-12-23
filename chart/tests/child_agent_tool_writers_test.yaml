@@ -76,7 +76,7 @@ tests:
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'childKrateo\.installer\.version 0\.3\.792 is below 0\.3\.800'
+          errorPattern: 'childKrateo\.installer\.version is below 0\.3\.800'
 
   - it: agents off, parent SSO on - no toolWriters and no guard, at the lowest installer the chart accepts
     profile:

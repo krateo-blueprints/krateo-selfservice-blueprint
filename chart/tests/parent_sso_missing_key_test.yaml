@@ -43,4 +43,4 @@ tests:
   - it: fails, naming the missing key
     template: templates/vcluster.yaml
     asserts:
-      - failedTemplate: {errorPattern: 'has no parent-sso-hook-secret-key'}
+      - failedTemplate: {errorPattern: 'a required key parent-sso-<name> is missing'}
