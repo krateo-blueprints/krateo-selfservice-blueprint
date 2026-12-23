@@ -3,6 +3,8 @@ package gatewriter
 import (
 	"sort"
 	"strings"
+
+	"github.com/krateo-blueprints/krateo-selfservice-blueprint/platform-writers/internal/shared/record"
 )
 
 // Owner is the identity of a gate in a slot: "<record>/<capability>".
@@ -22,11 +24,14 @@ type Slot struct {
 	Owner string // empty: free
 	Print string // fingerprint of the live spec (computed from the live object, not read from the annotation)
 	Want  string // fingerprint the writer last wrote (the annotation); empty if free
+	// WrittenFrom is the mark record.WrittenFrom: the UID of the record the slot was filled from.
+	WrittenFrom string
 }
 
 // Record is what the plan needs to know of one record.
 type Record struct {
 	Name string
+	UID  string
 	// State: Approved with a readable, valid gate (Caps is the full list, possibly empty = explicit withdrawal of every gate);
 	// Invalid: an approval exists but its declaration cannot be used; keep what is there;
 	// Unapproved: no approval is written; keep what is there.
@@ -56,6 +61,7 @@ type Action struct {
 	Owner string
 	Cap   Capability
 	Level Level
+	UID   string // the UID of the owning record, written as the mark record.WrittenFrom
 }
 
 // Finding is something to report, never to act on.
@@ -71,6 +77,7 @@ const (
 	KeptUnapproved = "NoApproval"
 	KeptInvalid    = "InvalidGate"
 	SlotsFull      = "SlotsFull"
+	SlotForeign    = "ForeignObject" // the slot is filled from another record UID (or has no mark): never overwritten, never emptied
 	SlotDrift      = "SlotChangedByHand"
 )
 
@@ -89,12 +96,14 @@ func Plan(slots []Slot, records []Record, listed bool, levels Levels, released m
 		byName[r.Name] = r
 	}
 	desired := map[string]Capability{} // owner -> capability, from approved records only
+	uidOf := map[string]string{}
 	for _, r := range records {
 		if r.State != StateApproved {
 			continue
 		}
 		for _, c := range r.Caps {
 			desired[Owner(r.Name, c.Capability)] = c
+			uidOf[Owner(r.Name, c.Capability)] = r.UID
 		}
 	}
 	placed := map[string]bool{}
@@ -118,6 +127,11 @@ func Plan(slots []Slot, records []Record, listed bool, levels Levels, released m
 		switch {
 		case released[s.Owner]:
 			release(s.Name, s.Owner)
+		case known && record.CheckOwnership(map[string]string{record.WrittenFrom: s.WrittenFrom}, &record.Record{UID: r.UID}) == record.ReasonForeignObject:
+			// the ownership check runs before every write and every removal: this slot is not this record's. An owner that is wanted is
+			// counted as placed, so it is not written into a second slot. An administrator's release (above) is the way out.
+			placed[s.Owner] = true
+			finds = append(finds, Finding{Reason: SlotForeign, Owner: s.Owner, Record: rec, Detail: s.Name + " is not marked with this record's UID"})
 		case want:
 			placed[s.Owner] = true
 			lv := levels[c.ACR]
@@ -125,7 +139,7 @@ func Plan(slots []Slot, records []Record, listed bool, levels Levels, released m
 				if s.Want != "" && s.Print != s.Want {
 					finds = append(finds, Finding{Reason: SlotDrift, Owner: s.Owner, Record: rec, Detail: s.Name})
 				}
-				acts = append(acts, Action{Kind: Write, Slot: s.Name, Owner: s.Owner, Cap: c, Level: lv})
+				acts = append(acts, Action{Kind: Write, Slot: s.Name, Owner: s.Owner, Cap: c, Level: lv, UID: uidOf[s.Owner]})
 			}
 		case known && r.State == StateApproved:
 			// an approval of this record without this capability: the explicit way a gate is lifted
@@ -157,7 +171,7 @@ func Plan(slots []Slot, records []Record, listed bool, levels Levels, released m
 			finds = append(finds, Finding{Reason: SlotsFull, Owner: o, Record: SplitOwner(o)})
 			continue
 		}
-		acts = append(acts, Action{Kind: Write, Slot: free[0], Owner: o, Cap: c, Level: levels[c.ACR]})
+		acts = append(acts, Action{Kind: Write, Slot: free[0], Owner: o, Cap: c, Level: levels[c.ACR], UID: uidOf[o]})
 		free = free[1:]
 	}
 	return acts, finds

@@ -15,7 +15,22 @@ const (
 	ReasonNotTested           Reason = "not_tested"
 	ReasonSamePerson          Reason = "same_person"
 	ReasonSecondPersonMissing Reason = "second_person_missing"
+	ReasonForeignObject       Reason = "foreign_object"
 )
+
+// WrittenFrom is the mark (an annotation) every writer puts on an object it writes from a record: the UID of that record.
+const WrittenFrom = "blueprints.krateo.io/written-from"
+
+// CheckOwnership says whether an object may be written or removed on behalf of the record: its marks must carry the UID of THIS record.
+// A missing mark, an empty one, a record without a UID and another record's UID (including a record of the same name that was deleted and
+// created again) are all foreign_object. It is the one place this is decided; every command calls it before every write and before every
+// removal of an object it finds, and on every pass, deletion included. marks is the object's annotations (or labels, where a writer marks that way).
+func CheckOwnership(marks map[string]string, r *Record) Reason {
+	if r == nil || r.UID == "" || marks[WrittenFrom] == "" || marks[WrittenFrom] != r.UID {
+		return ReasonForeignObject
+	}
+	return ReasonNone
+}
 
 // Action is what the caller is about to do with the record.
 type Action string
@@ -43,6 +58,8 @@ var (
 // The submitter is approved.submittedBy when present; when blank it is chart.by, and only while approved.digest equals chart.digest (a newer
 // submission may have replaced chart.by since). Publish and update need two people; withdraw only needs an approved record, because its own
 // rule (an approver other than install.presentBy) is the record guard's. The registry check stays with the command that writes definitions.
+// Check says nothing about WHICH object is written or removed: the ownership check (CheckOwnership) must run before every write and every
+// removal, on every pass, and a withdraw is no exception.
 func Check(r *Record, ro *Rollout, action Action) Reason {
 	if r == nil || !r.IsApproved() {
 		return ReasonNotApproved

@@ -56,3 +56,11 @@ Events. The lint workflow renders the chart and fails if any rule differs.
 
 Gates in force keep working: they are policies in the API server. Only changes wait (a new gate, a withdrawal). The program is one replica
 with a `Recreate` strategy; the next start reads every record and reconciles.
+
+## Ownership of a slot
+
+Every slot the program fills carries the annotation `blueprints.krateo.io/written-from` with the UID of the record it was filled from. Before every
+write and every emptying, the program compares that mark with the UID of the record named by the slot's owner (`record.CheckOwnership`, shared with the
+other platform writers). A slot whose mark is missing, empty or another UID (for example the record was deleted and created again under the same name) is
+reported as `ForeignObject` and is neither rewritten nor emptied, and its gate is not written a second time into another slot. An explicit release (the
+`gate-writer-releases` ConfigMap) is the way to empty such a slot.

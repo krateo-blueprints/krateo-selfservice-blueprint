@@ -54,7 +54,7 @@ func (w *Writer) readSlots(ctx context.Context) ([]Slot, error) {
 		if _, err := w.Core.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings().Get(ctx, name, metav1.GetOptions{}); err != nil {
 			return nil, kube.NewAbstain("read binding "+name, err)
 		}
-		out = append(out, Slot{Name: name, Owner: vap.Annotations[AnnOwner], Print: Print(vap.Spec), Want: vap.Annotations[AnnPrint]})
+		out = append(out, Slot{Name: name, Owner: vap.Annotations[AnnOwner], Print: Print(vap.Spec), Want: vap.Annotations[AnnPrint], WrittenFrom: vap.Annotations[record.WrittenFrom]})
 	}
 	return out, nil
 }
@@ -76,7 +76,7 @@ func (w *Writer) readReleases(ctx context.Context) (map[string]bool, error) {
 func (w *Writer) buildRecords(rs []*record.Record) []Record {
 	var out []Record
 	for _, r := range rs {
-		rec := Record{Name: r.Name}
+		rec := Record{Name: r.Name, UID: r.UID}
 		if !r.IsApproved() {
 			rec.State = StateUnapproved
 			out = append(out, rec)
@@ -158,9 +158,11 @@ func (w *Writer) apply(ctx context.Context, a Action) error {
 	if a.Kind == Write {
 		vap.Spec = SpecFor(a.Level, a.Cap)
 		vap.Annotations[AnnOwner] = a.Owner
+		vap.Annotations[record.WrittenFrom] = a.UID
 	} else {
 		vap.Spec = EmptySpec()
 		delete(vap.Annotations, AnnOwner)
+		delete(vap.Annotations, record.WrittenFrom)
 	}
 	vap.Annotations[AnnPrint] = Print(vap.Spec)
 	if _, err := api.Update(ctx, vap, metav1.UpdateOptions{}); err != nil {

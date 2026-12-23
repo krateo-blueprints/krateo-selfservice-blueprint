@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -104,6 +105,9 @@ func slotsOf(owners ...string) []Slot {
 	var out []Slot
 	for i, o := range owners {
 		s := Slot{Name: SlotName(i + 1), Owner: o}
+		if o != "" {
+			s.WrittenFrom = "uid-" + SplitOwner(o)
+		}
 		if o == "" {
 			s.Print = Print(EmptySpec())
 		}
@@ -113,7 +117,7 @@ func slotsOf(owners ...string) []Slot {
 }
 
 func approved(name string, caps ...Capability) Record {
-	return Record{Name: name, State: StateApproved, Caps: caps}
+	return Record{Name: name, UID: "uid-" + name, State: StateApproved, Caps: caps}
 }
 
 func kinds(a []Action) string {
@@ -147,7 +151,7 @@ func TestPlanUnreadableListChangesNothingAndReportsNothingGone(t *testing.T) {
 
 func TestPlanPendingOrInvalidKeepsTheGate(t *testing.T) {
 	for _, st := range []string{StateUnapproved, StateInvalid} {
-		acts, f := Plan(slotsOf("alpha/a"), []Record{{Name: "alpha", State: st}}, true, levels, nil)
+		acts, f := Plan(slotsOf("alpha/a"), []Record{{Name: "alpha", UID: "uid-alpha", State: st}}, true, levels, nil)
 		if len(acts) != 0 || len(f) != 1 {
 			t.Fatalf("%s: acts=%v finds=%v", st, acts, f)
 		}
@@ -230,7 +234,7 @@ func cluster(t *testing.T, slots int, recs map[string]map[string]string) (*fake.
 		_, _ = cs.CoreV1().ConfigMaps(ownNS).Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: ownNS}}, metav1.CreateOptions{})
 	}
 	for n, d := range recs {
-		_, _ = cs.CoreV1().ConfigMaps(recNS).Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: recPrefix + n, Namespace: recNS}, Data: d}, metav1.CreateOptions{})
+		_, _ = cs.CoreV1().ConfigMaps(recNS).Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: recPrefix + n, Namespace: recNS, UID: types.UID("uid-" + n)}, Data: d}, metav1.CreateOptions{})
 	}
 	return cs, &Writer{Core: cs, Levels: levels, Slots: slots, Namespace: ownNS,
 		Records: &record.Reader{Core: cs, Namespace: recNS, Prefix: recPrefix}, Events: &events.Recorder{Core: cs, Component: "gate-writer"}}
@@ -281,7 +285,7 @@ func TestReconcileLifecycle(t *testing.T) {
 		t.Fatalf("a deleted record lifted the gate: %+v", rd)
 	}
 	// the record comes back, pending only: still kept
-	_, _ = cs.CoreV1().ConfigMaps(recNS).Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: recPrefix + "alpha", Namespace: recNS}, Data: map[string]string{"chart.url": "oci://example.test/c/w"}}, metav1.CreateOptions{})
+	_, _ = cs.CoreV1().ConfigMaps(recNS).Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: recPrefix + "alpha", Namespace: recNS, UID: types.UID("uid-alpha-recreated")}, Data: map[string]string{"chart.url": "oci://example.test/c/w"}}, metav1.CreateOptions{})
 	if rd := w.Reconcile(ctx); rd.Cleared != 0 {
 		t.Fatalf("a record without approval lifted the gate: %+v", rd)
 	}
@@ -337,4 +341,61 @@ func TestReleasesLiftAGate(t *testing.T) {
 	if rd := w.Reconcile(ctx); rd.Cleared != 1 || slotOwner(t, cs, 1) != "" {
 		t.Fatalf("%+v", rd)
 	}
+}
+
+// ---- ownership: a slot filled from another record UID is never overwritten or emptied
+
+func TestPlanForeignSlotIsNeverTouched(t *testing.T) {
+	c := capJSON("a", "urn:krateo:loa:2")
+	for _, mark := range []string{"uid-other", ""} { // a recreated record (new UID), and a slot with no mark at all
+		s := slotsOf("alpha/a")
+		s[0].WrittenFrom = mark
+		s[0].Print = "something else" // even a drifted foreign slot is not rewritten
+		acts, f := Plan(s, []Record{approved("alpha", c)}, true, levels, nil)
+		if len(acts) != 0 {
+			t.Fatalf("mark %q: a foreign slot was written: %+v", mark, acts)
+		}
+		if !hasReason(f, SlotForeign) {
+			t.Fatalf("mark %q: no ForeignObject finding: %+v", mark, f)
+		}
+		// the same record without the capability would normally empty it; a foreign slot is not emptied either
+		acts, _ = Plan(s, []Record{approved("alpha")}, true, levels, nil)
+		if len(acts) != 0 {
+			t.Fatalf("mark %q: a foreign slot was emptied: %+v", mark, acts)
+		}
+	}
+}
+
+func TestPlanForeignSlotDoesNotGetASecondCopy(t *testing.T) {
+	s := slotsOf("alpha/a", "")
+	s[0].WrittenFrom = "uid-other"
+	acts, _ := Plan(s, []Record{approved("alpha", capJSON("a", "urn:krateo:loa:2"))}, true, levels, nil)
+	if len(acts) != 0 {
+		t.Fatalf("the wanted gate was written into a second slot: %+v", acts)
+	}
+}
+
+func TestPlanReleaseStillClearsAForeignSlot(t *testing.T) {
+	s := slotsOf("alpha/a")
+	s[0].WrittenFrom = "uid-other"
+	acts, _ := Plan(s, []Record{approved("alpha", capJSON("a", "urn:krateo:loa:2"))}, true, levels, map[string]bool{"alpha/a": true})
+	if len(acts) != 1 || acts[0].Kind != Clear {
+		t.Fatalf("an administrator's release must be the way out: %+v", acts)
+	}
+}
+
+func TestWriteMarksTheSlotWithTheRecordUID(t *testing.T) {
+	acts, _ := Plan(slotsOf(""), []Record{approved("alpha", capJSON("a", "urn:krateo:loa:2"))}, true, levels, nil)
+	if len(acts) != 1 || acts[0].UID != "uid-alpha" {
+		t.Fatalf("the write must carry the record UID: %+v", acts)
+	}
+}
+
+func hasReason(fs []Finding, reason string) bool {
+	for _, f := range fs {
+		if f.Reason == reason {
+			return true
+		}
+	}
+	return false
 }

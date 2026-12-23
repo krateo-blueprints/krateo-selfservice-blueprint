@@ -101,3 +101,30 @@ func TestFieldSetAt(t *testing.T) {
 func cmWith(d map[string]string) *corev1.ConfigMap {
 	return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "blueprint-record-web"}, Data: d}
 }
+
+func TestCheckOwnership(t *testing.T) {
+	rec := &Record{Name: "web", UID: "uid-1"}
+	cases := []struct {
+		name  string
+		marks map[string]string
+		rec   *Record
+		want  Reason
+	}{
+		{"same uid", map[string]string{WrittenFrom: "uid-1"}, rec, ReasonNone},
+		{"other uid", map[string]string{WrittenFrom: "uid-2"}, rec, ReasonForeignObject},
+		{"same name, new uid (record deleted and created again)", map[string]string{WrittenFrom: "uid-1"}, &Record{Name: "web", UID: "uid-9"}, ReasonForeignObject},
+		{"marks missing", nil, rec, ReasonForeignObject},
+		{"other marks only", map[string]string{"app": "web"}, rec, ReasonForeignObject},
+		{"marked by hand with an empty uid", map[string]string{WrittenFrom: ""}, rec, ReasonForeignObject},
+		{"empty marks on a record without uid", map[string]string{WrittenFrom: ""}, &Record{Name: "web"}, ReasonForeignObject},
+		{"mark set but the record has no uid", map[string]string{WrittenFrom: "uid-1"}, &Record{Name: "web"}, ReasonForeignObject},
+		{"no record", map[string]string{WrittenFrom: "uid-1"}, nil, ReasonForeignObject},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := CheckOwnership(c.marks, c.rec); got != c.want {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
