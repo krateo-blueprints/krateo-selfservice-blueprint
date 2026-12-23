@@ -570,6 +570,17 @@ GONE under vcluster's syncer.
 {{-   $serviceDeskValues = printf "%s\n%s" $serviceDeskValues (dict "keycloak" $kcNode | toYaml | indent 2) -}}
 {{- end -}}
 {{/* HyperDX's usage statistics are switched off on every customer platform: a STRING, as the installer's schema types hyperdx.config as a map of strings. Not a setting; written beside defaultAlerts in componentValues.krateo-observability, so the node merges. */}}
+{{/* Tenancy inside this customer's platform (platform key child-tenancy-tenants; see selfservice-krateo.parentSSO). On: the child installer gets
+     features.tenantOnboarding (values-owned, so an existing child's Installer CR gets it on upgrade) and tenant-onboarding's tenantGroups = the
+     claim form(s) of the second group child:<owner>.<instance>:tenant, so everyone in it, and nobody else, gets tenant-<username> with its Role,
+     RoleBinding, LimitRange and ResourceQuota inside the child. The administrators' group (the existing member group) is not in tenantGroups, so it
+     gets no namespace and keeps cluster-admin; the tenant group is not an adminGroup. Off (the default): nothing is added. */}}
+{{- $tenancyValues := "" -}}
+{{- if and $parentSSO $parentSSO.tenancy -}}
+{{-   $serviceDeskFeature = printf "%s\n  tenantOnboarding: true" $serviceDeskFeature -}}
+{{-   $serviceDeskOwned = printf "%s\n  - tenantOnboarding" $serviceDeskOwned -}}
+{{-   $tenancyValues = printf "\n  tenant-onboarding:\n    tenantGroups: %s" ($parentSSO.tenantClaimGroups | toJson) -}}
+{{- end -}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -709,7 +720,7 @@ componentValues:
   $telemetryGatewayValues
   $tagPropsKind $tagPropsConfig
   $snowplowCPU $otelValues
-  $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
+  $frontendConfig (printf "%s%s" $serviceDeskValues $tenancyValues) $modelRouteYaml $registryAuthYaml -}}
 {{/* incident-provider closedReason.writers (the account the alert pipeline writes closed-reason annotations as). Without it, from
      incident-provider 0.22.0 an incident closed after a failed analysis is recorded as "closed by a person". The child installer's
      schema declares the key from 0.3.980 and refuses it (additionalProperties: false) below, so older installers get nothing rendered. */}}
@@ -1237,7 +1248,7 @@ adminTokenSecret:
      apply (acrValues [gold], maxAge 5m, sendMaxAge, ttl 15m). Only "off" is passed, so the values on
      the default path are unchanged. */}}
 {{- if $parentSSO -}}
-{{-   $ssoValues := dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" $parentSSO.claimGroups "adminGroups" $parentSSO.claimGroups -}}
+{{-   $ssoValues := dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" (concat $parentSSO.claimGroups ($parentSSO.tenantClaimGroups | default list)) "adminGroups" $parentSSO.claimGroups -}}
 {{-   if eq $parentSSO.stepUp "false" -}}
 {{-     $_ := set $ssoValues "stepUp" (dict "enabled" false) -}}
 {{-   end -}}

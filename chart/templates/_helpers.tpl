@@ -744,6 +744,21 @@ clientId: {{ printf "child-%s" $tn | quote }}
 objectName: {{ printf "child-%s" $tn | quote }}
 redirectURI: {{ printf "%s/auth?kind=oidc" $portal | quote }}
 webOrigin: {{ $portal | quote }}
+{{- /* Tenancy inside the customer's own platform (platform key child-tenancy-tenants, <owner>.<instance>, absent or not listed = off, and then NOTHING
+       below is emitted). On: everyone else who signs in is a TENANT with a namespace of their own, in a second group child:<owner>.<instance>:tenant;
+       the existing member group stays the administrators' group (today's behaviour for the owner), so switching on locks nobody out. */}}
+{{- $tenancy := (include "selfservice-krateo.tenantList" (list $ $p "child-tenancy-tenants") | fromJson) -}}
+{{- if has $tn $tenancy.tenants }}
+tenancy: "true"
+tenantGroup: {{ printf "child:%s:tenant" $tn | quote }}
+{{- $tclaim := printf "child:%s:tenant" $tn -}}
+{{- if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}{{- $tclaim = printf "/%s" $tclaim -}}{{- end }}
+{{- if eq (include "selfservice-krateo.groupsDualForm" .) "true" }}
+tenantClaimGroups: {{ list (trimPrefix "/" $tclaim) (printf "/%s" (trimPrefix "/" $tclaim)) | toJson }}
+{{- else }}
+tenantClaimGroups: {{ list $tclaim | toJson }}
+{{- end }}
+{{- end }}
 postLogoutRedirectURI: {{ printf "%s/login" $portal | quote }}
 issuer: {{ $issuer | quote }}
 realm: {{ index $get "realm" | quote }}

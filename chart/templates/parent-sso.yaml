@@ -43,6 +43,24 @@ spec:
     namespace: krateo-system
   realm: {{ $sso.realm | quote }}
   name: {{ $sso.group | quote }}
+{{- if $sso.tenancy }}
+---
+{{- /* Tenancy (child-tenancy-tenants): the second group. Its members are TENANTS of the customer's platform, each with a namespace of their own and no
+       right outside it; the group is admitted by the child's sign-in (allowedGroups) and is NOT an administrators' group. The platform's identity
+       provider owns who is in it. */}}
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakGroup
+metadata:
+  name: {{ printf "%s-tenant" $sso.objectName }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  configurationRef:
+    name: {{ $sso.groupConfiguration | quote }}
+    namespace: krateo-system
+  realm: {{ $sso.realm | quote }}
+  name: {{ $sso.tenantGroup | quote }}
+{{- end }}
 ---
 apiVersion: keycloak.ogen.krateo.io/v1
 kind: KeycloakClient
