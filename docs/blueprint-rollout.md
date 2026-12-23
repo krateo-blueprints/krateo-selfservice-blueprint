@@ -93,19 +93,18 @@ alone, so an upgrade keeps the stages that approvers and the platform wrote.
 ## What a requester sees
 
 A refusal carries exactly one message. They are a contract with the portal, which shows them
-unchanged. `<name>`, `<old>`, `<new>` and `<names>` are substituted; `<names>` is the offending
-tenants in the order the list gives them, joined with `, `.
+unchanged. A message never repeats a name or a value that was typed: it says what is not allowed and what to do.
 
 ```text
-blueprint-rollout: <name>: unknown stage <new>; use platform, selected or all.
-blueprint-rollout: <name>: lowering the stage from <old> to <new> is not allowed. Withdrawing a blueprint is not supported yet.
-blueprint-rollout: <name>: removing the stage is not allowed. Withdrawing a blueprint is not supported yet.
-blueprint-rollout: <name>: the stage can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).
-blueprint-rollout: <name>: stage selected needs at least one tenant.
-blueprint-rollout: <name>: these tenants do not exist: <names>.
-blueprint-rollout: <name>: removing tenants from a rollout is not allowed: <names>. Withdrawing a blueprint is not supported yet.
-blueprint-rollout: <name>: last-test, tested-digest and tested-contract are written by the platform only.
-blueprint-rollout: <name>: tested-values-typed and tested-values-chart are written by the platform only.
+blueprint-rollout: a stage is not one of platform, selected or all; use one of those.
+blueprint-rollout: lowering the stage of a blueprint is not allowed (platform, then selected, then all; never back). Withdrawing a blueprint is not supported yet.
+blueprint-rollout: removing the stage of a blueprint is not allowed. Withdrawing a blueprint is not supported yet.
+blueprint-rollout: the stage of a blueprint can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).
+blueprint-rollout: stage selected needs at least one tenant.
+blueprint-rollout: a tenant added to a blueprint does not exist. Check the tenant names, or create the tenant first.
+blueprint-rollout: removing tenants from a rollout is not allowed. Withdrawing a blueprint is not supported yet.
+blueprint-rollout: last-test, tested-digest and tested-contract are written by the platform only.
+blueprint-rollout: tested-values-typed and tested-values-chart are written by the platform only.
 blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.
 ```
 
@@ -315,8 +314,8 @@ Measured on kind with Kyverno v1.19.2 and 50 tenants (each figure one write, wal
 
 So the number of blueprints changed by one write is what costs, and it is bounded here, with room: a
 write that changes more than `maxChangedBlueprints` (default 200; one blueprint counts once however many
-of its keys change) is refused with `this write changes N blueprints; at most 200 may change in one write.
-Split it.` The platform's own writers change one blueprint per write (a test run stamps its blueprint's
+of its keys change) is refused with `this write changes more blueprints than one write may change (maxChangedBlueprints).
+Split it into several writes.` The platform's own writers change one blueprint per write (a test run stamps its blueprint's
 `last-test` and `tested-digest`). The largest permitted record (`chart.usage` 200 entries, `chart.groups`
 100 names) is approved in 0.14 s. CI runs this (`blueprint-rollout-scale-kind`): 500 blueprints, 50
 tenants, a write at the limit admitted, one above it refused by this message and never by the cost limit.
