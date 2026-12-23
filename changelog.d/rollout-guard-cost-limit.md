@@ -1,2 +1,0 @@
-### Fixed
-- **A platform with about 50 or more blueprints could no longer change its rollout list; it can now.** The rollout guard no longer refuses every write once the ConfigMap holds about 50 blueprints. The policy exceeded Kyverno's per-request CEL cost limit as the ConfigMap grew, so even an ordinary key was refused. It now works out only the blueprints a write changes and reads keys by index. Measured on kind with 50 tenants: 500, 1500 and 2800 blueprints admit an ordinary key, one blueprint and a stage raise in under 0.6 s.
