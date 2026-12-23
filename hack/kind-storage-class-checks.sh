@@ -112,7 +112,7 @@ H package "$stamped/chart" -d "$stamped/serve" >/dev/null || die "package"
 ssname="$(ls "$stamped/serve" | sed 's/-0.0.1.tgz//')"; echo "chart: $ssname"
 ( cd "$stamped/serve" && exec python3 -m http.server 8099 --bind 0.0.0.0 >"$work/http.log" 2>&1 ) & http_pid=$!
 sleep 1
-gw="$(docker network inspect kind -f '{{(index .IPAM.Config 0).Gateway}}')"
+gw="$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -v ':' | head -1)"
 curl -sfI "http://$gw:8099/$ssname-0.0.1.tgz" | head -1 || die "chart not served"
 
 profile_install() { # profile_install <storageClass or empty>
