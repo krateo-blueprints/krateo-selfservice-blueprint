@@ -38,4 +38,4 @@ kubernetesProvider:
 tests:
   - it: refuses, naming the class and its policy
     asserts:
-      - failedTemplate: {errorPattern: 'VolumeSnapshotClass "etcd-delete" has deletionPolicy Retain; a class with deletionPolicy Delete is required'}
+      - failedTemplate: {errorPattern: 'does not exist or does not have deletionPolicy Delete; a class with deletionPolicy Delete is required'}

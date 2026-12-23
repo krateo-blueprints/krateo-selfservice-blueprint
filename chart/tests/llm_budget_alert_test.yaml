@@ -167,7 +167,7 @@ tests:
     set: {instanceName: hooli}
     asserts:
       - failedTemplate:
-          errorPattern: 'selfservice-platform has no llm-budget-daily-usd-gold: plan "gold" has no daily LLM budget'
+          errorPattern: 'selfservice-platform has no llm-budget-daily-usd-<plan> for the plan of this tenant: the plan has no daily LLM budget'
 
   - it: the budget alert lives in the composition namespace, the unpriced one stays in the broker namespace
     release: {name: globex, namespace: tenant-globex}

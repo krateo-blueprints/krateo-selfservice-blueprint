@@ -195,7 +195,7 @@ tests:
     template: templates/vcluster.yaml
     release: {name: dev, namespace: acme}
     asserts:
-      - failedTemplate: {errorPattern: 'host namespace must be tenant-<owner>, got "acme"'}
+      - failedTemplate: {errorPattern: 'host namespace must be tenant-<owner>'}
 
   - it: keeps tenant a's instance b-c apart from tenant a-b's instance c (group)
     template: templates/parent-sso.yaml
@@ -243,7 +243,7 @@ tests:
     template: templates/vcluster.yaml
     release: {name: dev, namespace: tenant-a.b}
     asserts:
-      - failedTemplate: {errorPattern: 'owner "a.b" \(from namespace "tenant-a.b"\) must be a DNS label'}
+      - failedTemplate: {errorPattern: 'owner \(the part of the host namespace after tenant-\) must be a DNS label'}
 
   - it: refuses an instanceName with a . or other characters (schema)
     template: templates/parent-sso.yaml

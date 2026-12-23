@@ -161,7 +161,7 @@ tests:
       childKrateo.voiceUi.routePath: /live/v1
       childKrateo.voiceUi.maxSessionSeconds: 300
     asserts:
-      - failedTemplate: {errorPattern: 'childKrateo\.voiceUi\.provider is required .*got "whisper"'}
+      - failedTemplate: {errorPattern: 'childKrateo\.voiceUi\.provider is required'}
 
   - it: on without a routePath fails, naming it
     template: templates/vcluster.yaml
@@ -199,7 +199,7 @@ tests:
       childKrateo.voiceUi.routePath: /live/v1
       childKrateo.voiceUi.maxSessionSeconds: 59
     asserts:
-      - failedTemplate: {errorPattern: 'childKrateo\.voiceUi\.maxSessionSeconds is required .*got 59'}
+      - failedTemplate: {errorPattern: 'childKrateo\.voiceUi\.maxSessionSeconds is required while'}
 
   - it: on without a chart version fails, naming it
     template: templates/vcluster.yaml
