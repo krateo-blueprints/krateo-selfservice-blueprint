@@ -62,7 +62,7 @@ Used by log-shipper.yaml and networkpolicy.yaml.
 {{- end -}}
 {{- $switch := include "selfservice-krateo.platformKey" (list $ $p "tenant-log-shipper") | default "" | toString -}}
 {{- if not (has $switch (list "" "true" "false")) -}}
-{{-   fail (printf "krateo-system/selfservice-platform tenant-log-shipper must be \"true\" or \"false\", got %q" $switch) -}}
+{{-   fail "krateo-system/selfservice-platform tenant-log-shipper must be \"true\" or \"false\"" -}}
 {{- end -}}
 {{- if eq $switch "true" -}}
 {{-   $shipperNs := "krateo-tenant-logs" -}}
@@ -72,7 +72,7 @@ Used by log-shipper.yaml and networkpolicy.yaml.
 {{-   end -}}
 {{-   $version := (.Values.logShipper).compositionVersion | default "" -}}
 {{-   if not (regexMatch "^v[0-9]+-[0-9]+-[0-9]+$" $version) -}}
-{{-     fail (printf "log shipper: logShipper.compositionVersion must look like v0-1-43, got %q" $version) -}}
+{{-     fail "log shipper: logShipper.compositionVersion must look like v0-1-43" -}}
 {{-   end -}}
 {{-   if not (lookup "v1" "Namespace" "" $shipperNs) -}}
 {{-     fail (printf "log shipper: the platform turned it on (tenant-log-shipper) but the namespace %s does not exist: the platform installer creates it (PodSecurity privileged, quota, LimitRange)" $shipperNs) -}}

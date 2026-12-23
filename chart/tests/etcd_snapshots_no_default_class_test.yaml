@@ -49,4 +49,4 @@ kubernetesProvider:
 tests:
   - it: says there is no default class
     asserts:
-      - failedTemplate: {errorPattern: 'the cluster has no default class'}
+      - failedTemplate: {errorPattern: 'the cluster has no default StorageClass'}

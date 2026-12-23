@@ -34,4 +34,4 @@ tests:
   - it: uppercase serviceName
     asserts:
       - failedTemplate:
-          errorPattern: "serviceName .* must match"
+          errorPattern: "serviceName must match"

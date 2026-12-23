@@ -169,7 +169,7 @@ spec:
 {{- $apiCIDRs := $ti.apiServerCIDRs | default list }}
 {{- $apiPorts := $ti.apiServerPorts | default list }}
 {{- if not (has $apiMode (list "address" "port")) }}
-{{-   fail (printf "tenantIsolation.apiServerEgress is %q: it is address or port" $apiMode) }}
+{{-   fail "tenantIsolation.apiServerEgress must be address or port" }}
 {{- end }}
 {{- if and $full (eq $apiMode "port") }}
 {{-   if not $apiPorts }}

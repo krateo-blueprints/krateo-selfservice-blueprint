@@ -88,10 +88,10 @@
   "usage": "blueprint-contract[usage-metrics]: usage.metrics needs at least one metric; each has a unique lowercase name (words joined by . or _), a unit, and a kind of gauge, counter or capacity.",
   "health": "blueprint-contract[health-https]: a health source of type endpoint needs an https:// endpoint.",
   "norecord": "blueprint-contract: the blueprint record krateo-blueprint-records/blueprint-record-demo does not exist.",
-  "url": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/other, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs.",
+  "url": "blueprint-contract: the record's chart URL is not the chart this CompositionDefinition installs (hosts: ghcr.io and ghcr.io).",
   "version-rec": "blueprint-contract: the record names chart version 0.9.0, not the 1.0.0 this CompositionDefinition installs.",
   "version-cd": "blueprint-contract: the record names chart version 1.0.0, not the 2.0.0 this CompositionDefinition installs.",
-  "url-split": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs.",
+  "url-split": "blueprint-contract: the record's chart URL is not the chart this CompositionDefinition installs (hosts: ghcr.io and ghcr.io).",
   "pod-identity-absent": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-id equal to the composition UID (11111111-2222-3333-4444-555555555555), now absent. Set it in the chart to the value of global.compositionId, defaulting to empty, never required.",
   "pod-identity-other": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-id equal to the composition UID (11111111-2222-3333-4444-555555555555), now 99999999-2222-3333-4444-555555555555. Set it in the chart to the value of global.compositionId, defaulting to empty, never required.",
   "pod-identity-kind-absent": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind absent and group composition.krateo.io. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.",
@@ -99,7 +99,8 @@
   "pod-identity-group-absent": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind Web and group absent. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.",
   "pod-identity-group-other": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind Web and group other.example.io. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.",
   "resource-requests-main": "blueprint-contract[resource-requests]: web has containers without resources.requests.cpu and resources.requests.memory: main. Set both on every container.",
-  "resource-requests-two": "blueprint-contract[resource-requests]: web has containers without resources.requests.cpu and resources.requests.memory: main, sidecar. Set both on every container."
+  "resource-requests-two": "blueprint-contract[resource-requests]: web has containers without resources.requests.cpu and resources.requests.memory: main, sidecar. Set both on every container.",
+  "url-credentials": "blueprint-contract: the record's chart URL is not the chart this CompositionDefinition installs (hosts: ghcr.io and ghcr.io)."
  },
  "cases": [
   {
@@ -557,6 +558,18 @@
    "msg": "url",
    "rec": {
     "url": "oci://ghcr.io/example/charts/other"
+   }
+  },
+  {
+   "name": "registration: record chart url carries a user and a password, which a message never repeats",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "url-credentials",
+   "rec": {
+    "url": "oci://planted-user-4711:planted-pass-4712@ghcr.io/example/charts/other"
    }
   },
   {
