@@ -22,7 +22,7 @@ KC="$SCRATCH/kubeconfig"; CTX="kind-$NAME"
 k() { kubectl --kubeconfig "$KC" --context "$CTX" "$@"; }
 h() { helm --kubeconfig "$KC" --kube-context "$CTX" "$@"; }
 A() { k --as=admin-a --as-group=admins "$@"; }      # approver, submits and validates
-B() { k --as=admin-b --as-group=admins "$@"; }      # second approver
+B() { k --as=admin-b --as-group=admins --as-group=krateo:loa:2 "$@"; }      # second approver, with the level a decision needs (blueprint-rollout rule 41)
 T() { k --as=alice --as-group=tenants "$@"; }       # not an approver, may create ConfigMaps in the sandbox namespace
 E() { k --as=eve --as-group=outsiders "$@"; }       # no grant
 N=0 FAILS=0
@@ -284,6 +284,7 @@ case "$LTB" in "Failed;"*";reason-malformed") pass "web-badreason.last-test = $L
 expect "$(rollout web-fail.tested-digest)" sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "a failed run also records the digest it ran"
 APP='{"data":{"approved.by":"admin-b","approved.at":"2026-12-05T09:00:00Z","approved.version":"1.0.0","approved.digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
 o=$(B -n krateo-blueprint-records patch cm blueprint-record-web-fail --type merge -p "$APP" 2>&1); contains "$o" "the sandbox test has not passed for this digest" "a second admin cannot approve a blueprint whose test Failed"
+o=$(k --as=admin-b --as-group=admins -n krateo-blueprint-records patch cm blueprint-record-web --type merge -p "$APP" 2>&1); contains "$o" "krateo:step-up-required acr=gold capability=blueprint.record.decide" "the same second admin WITHOUT krateo:loa:2 is refused with the step-up text"
 o=$(B -n krateo-blueprint-records patch cm blueprint-record-web --type merge -p "$APP" 2>&1); contains "$o" "patched" "a second admin approves web after the Passed write (the record guard reads last-test)"
 
 step "7. Teardown leaves nothing (request, run namespaces, Jobs, pods)"

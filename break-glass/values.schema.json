@@ -8,6 +8,7 @@
     "adminGroups": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
     "certGroupPrefix": {"type": "string", "pattern": "^krateo:pam:\\S*$"},
     "stepUpAcr": {"type": "string", "pattern": "^[^\\s;]*$"},
+    "delegatedGroup": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$", "title": "Delegated group", "description": "The group authn puts on a credential issued to act for a person. A caller carrying it is never an approver, whatever else it carries."},
     "stepUpGroup": {"type": "string", "minLength": 1, "not": {"pattern": "^system:"}},
     "defaultDuration": {"type": "string", "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$", "minLength": 2},
     "scopes": {

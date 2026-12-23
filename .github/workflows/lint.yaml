@@ -140,6 +140,11 @@ jobs:
       - name: The cause shown for a customer's platform names the field and the reason, not the rejected value (hack/check-cause-redact.sh)
         run: bash hack/check-cause-redact.sh
 
+      - name: Error messages are fixed text (hack/check-error-message-text.py)
+        run: |
+          python3 -I hack/check-error-message-text.py --self-test
+          python3 -I hack/check-error-message-text.py
+
   # A credential must never sit in a CR spec, a values file or a ConfigMap: every published chart is rendered and every object that is not a
   # Secret is scanned for credential-shaped values, including inside the YAML text a Vcluster CR carries (hack/check-rendered-credentials.sh).
   # The planted control proves the scanner finds a literal in a ConfigMap, a CR spec, an init manifest and an installer values string.
@@ -602,12 +607,14 @@ jobs:
           set -euo pipefail
           helm lint --strict blueprint-rollout
           helm template blueprint-rollout blueprint-rollout > "$RUNNER_TEMP/blueprint-rollout.yaml"
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 9 ]
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 11 ]
           [ "$(grep -cx 'kind: ConfigMap' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           [ "$(grep -cx 'kind: Role' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           [ "$(grep -cx 'kind: RoleBinding' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           if grep -qE '^kind: ClusterRole(Binding)?$' "$RUNNER_TEMP/blueprint-rollout.yaml"; then echo "::error::blueprint-rollout must not render a ClusterRole or ClusterRoleBinding"; exit 1; fi
           [ "$(grep -cx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
+          [ "$(grep -cx 'kind: ValidatingAdmissionPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 1 ]
+          [ "$(grep -cx 'kind: ValidatingAdmissionPolicyBinding' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 1 ]
           grep -qx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml"
           grep -qx 'kind: Namespace' "$RUNNER_TEMP/blueprint-rollout.yaml"
       # Authoritative. blueprint-rollout's ValidatingPolicy, as rendered, against the same kyverno CLI: one case

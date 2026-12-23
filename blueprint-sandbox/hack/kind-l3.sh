@@ -633,6 +633,9 @@ for n in contract-fixture-conforming contract-fixture-bad-contract cnone; do
   A -n krateo-blueprint-records patch cm "blueprint-record-$n" --type merge -p '{"data":{"contract.version":"v2"}}' >/dev/null && pass "blueprint-record-$n opted in (contract.version v2)"
   DG[$n]=$D
   run_flow "$n" && { R[$n]=$RID; pass "request for $n created, run $RID"; } || { fail "request for $n"; exit 1; }
+  # Kyverno generates the run namespace after the request is answered, so wait until it exists. The stamp is part of the generated
+  # object: it is read once, without waiting for it.
+  waitFor 15 k get ns "bp-sbx-$RID" || fail "$n: the run namespace bp-sbx-$RID was not generated within 30s"
   expect "$(k get ns "bp-sbx-$RID" -o jsonpath='{.metadata.labels.krateo\.io/contract-version}' 2>/dev/null)" v2 "$n: the run namespace carries the contract stamp"
 done
 
@@ -716,6 +719,7 @@ for n in rpass rtamper rbadidx; do run_flow "$n" && { R[$n]=$RID; pass "request 
 poll rpass rtamper rbadidx & POLLER3=$!
 for n in rpass rtamper rbadidx; do
   p=PIN_$n
+  waitFor 15 k get ns "bp-sbx-${R[$n]}" || fail "$n: the run namespace bp-sbx-${R[$n]} was not generated within 30s"   # as in step 13
   expect "$(k get ns "bp-sbx-${R[$n]}" -o jsonpath='{.metadata.annotations.krateo\.io/chart-digest}' 2>/dev/null)" "${!p}" "$n: the request policy stamped the pin digest (the archive digest) on the run namespace"
 done
 

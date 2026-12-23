@@ -41,7 +41,7 @@ spec:
     - {name: user, expression: "request.userInfo.username"}
     - {name: groups, expression: "has(request.userInfo.groups) ? request.userInfo.groups : []"}
     - {name: isController, expression: {{ printf `variables.user == "%s"` (include "break-glass.controllerUser" .) | quote }}}
-    - {name: isAdmin, expression: {{ printf `variables.groups.exists(g, g in %s)` (include "break-glass.adminGroupsCel" .) | quote }}}
+    - {name: isAdmin, expression: {{ printf `variables.groups.exists(g, g in %s) && !(variables.groups.exists(g, g == "%s"))` (include "break-glass.adminGroupsCel" .) .Values.delegatedGroup | quote }}}
     - {name: hasStepUp, expression: {{ printf `variables.groups.exists(g, g == "%s")` .Values.stepUpGroup | quote }}}
     - {name: requester0, expression: 'variables.op == "UPDATE" ? oldObject.spec.requester : ""'}
     - {name: raw0, expression: 'variables.op == "UPDATE" ? oldObject.?status.?phase.orValue("") : ""'}

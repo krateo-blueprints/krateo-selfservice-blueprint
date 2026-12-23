@@ -98,7 +98,7 @@ expect allow "registrant submits web with chart.metering host (pending)" -- K -n
 # Approver RBAC (templates/approver-rbac.yaml): a user in an approver group, as the portal's Approve step runs. The record guard
 # still evaluates every write, and the approver can reach nothing that could widen the approver list.
 appr=admins; me=approver-u
-asU() { K --as "$me" --as-group "$appr" "$@"; }
+asU() { K --as "$me" --as-group "$appr" --as-group krateo:loa:2 "$@"; }
 # expect_can <yes|no> <description> -- <kubectl auth can-i args>; decided by the API server's SelfSubjectAccessReview.
 expect_can() {
   local want="$1" what="$2"; shift 3
@@ -155,6 +155,9 @@ if [ "$out" = no ]; then pass=$((pass+1)); echo "ok   a user outside the approve
 # Real requests as the approver. The settings read returns the groups.
 got="$(asU -n krateo-system get configmap blueprint-rollout-settings -o jsonpath='{.data.approverGroups}' 2>&1 || true)"
 if [ "$got" = '["admins"]' ]; then pass=$((pass+1)); echo "ok   approver reads the settings"; else fail=$((fail+1)); echo "FAIL approver read of the settings: $got"; fi
+got="$(asU -n krateo-system get configmap blueprint-rollout-settings -o jsonpath='{.data.decide\.reject}' 2>&1 || true)"
+if [ "$got" = true ]; then pass=$((pass+1)); echo "ok   approver reads decide.reject"; else fail=$((fail+1)); echo "FAIL approver read of decide.reject: $got"; fi
+expect "deny:forbidden" "approver cannot change decide.reject (RBAC)" -- asU -n krateo-system patch configmap blueprint-rollout-settings --type merge -p '{"data":{"decide.reject":"false"}}'
 expect "deny:forbidden" "approver cannot patch the settings (RBAC)" -- asU -n krateo-system patch configmap blueprint-rollout-settings --type merge -p '{"data":{"approverGroups":"[\"admins\",\"tenants\"]"}}'
 expect "deny:forbidden" "approver cannot patch the rollout ConfigMap (RBAC)" -- asU -n krateo-system patch configmap blueprint-rollout --type merge -p '{"data":{"web.stage":"all"}}'
 expect "deny:forbidden" "approver cannot create a ConfigMap in the record namespace (RBAC)" -- asU -n "$ns" create configmap sneaky --from-literal=approverGroups='["tenants"]'
@@ -164,6 +167,37 @@ expect allow "approver merge-patches blueprint-record-m1 (validate step), allowe
 expect "deny:registered.by, registered.at and chart.url cannot be changed" "the record guard refuses an approver's patch of registered.by" -- asU -n "$ns" patch configmap blueprint-record-m1 --type merge -p "{\"data\":{\"registered.by\":\"$me\"}}"
 expect "deny:are written together and cannot be removed" "the record guard refuses a partial approval from an approver" -- asU -n "$ns" patch configmap blueprint-record-m1 --type merge -p "{\"data\":{\"approved.by\":\"$me\"}}"
 expect "deny:the sandbox test has not passed" "the record guard refuses an approval without a passing sandbox test" -- asU -n "$ns" patch configmap blueprint-record-m1 --type merge -p "{\"data\":{\"approved.by\":\"$me\",\"approved.at\":\"2026-12-05T11:00:00Z\",\"approved.version\":\"1\",\"approved.digest\":\"sha256:$A\",\"approved.metering\":\"adapter\"}}"
+
+# Rule 41: a decision by an approver without the level group is refused by the ValidatingAdmissionPolicy of templates/record-step-up-policy.yaml, which
+# names reason Forbidden: an HTTP 403 carrying the marker the portal turns into the request for the code (a Kyverno webhook denial would be a 400 and the
+# portal asks only on a 403). Everything else about the write is valid or refused later by the record guard.
+APP="{\"data\":{\"approved.by\":\"$me\",\"approved.at\":\"2026-12-05T11:00:00Z\",\"approved.version\":\"1\",\"approved.digest\":\"sha256:$A\",\"approved.metering\":\"adapter\"}}"
+REJ="{\"data\":{\"rejected.by\":\"$me\",\"rejected.at\":\"2026-12-05T11:00:00Z\",\"rejected.version\":\"1\",\"rejected.digest\":\"sha256:$A\",\"rejected.reason\":\"the chart is not ready yet\"}}"
+MARK="krateo:step-up-required acr=gold capability=blueprint.record.decide;"
+asNoLevel() { K -n "$ns" --as "$me" --as-group "$appr" "$@"; }
+status_of() { # <patch json>: "<code> <marker yes|no>" of a patch made without the level group
+  local o c m=no; o="$(asNoLevel -v=8 patch configmap blueprint-record-m1 --type merge -p "$1" 2>&1 || true)"
+  c="$(grep -aoE '"code":[0-9]+' <<<"$o" | tail -1 | tr -d '"code:' || true)"
+  [[ "$o" == *"$MARK"* ]] && m=yes
+  echo "${c:-none} $m"
+}
+chk() { # <description> <want> <got>
+  if [ "$3" = "$2" ]; then pass=$((pass+1)); echo "ok   $1 -> $3"; else fail=$((fail+1)); echo "FAIL $1: wanted '$2', got '$3'"; fi
+}
+chk "an approval without the level group is a 403 with the marker" "403 yes" "$(status_of "$APP")"
+chk "a rejection without the level group is a 403 with the marker" "403 yes" "$(status_of "$REJ")"
+expect allow "an ordinary write of the record without the level group goes through" -- asNoLevel patch configmap blueprint-record-m1 --type merge -p '{"data":{"note":"x"}}'
+out="$(K -n "$ns" --as "$me" --as-group "$appr" --as-group krateo:principal:delegated --as-group krateo:loa:2 patch configmap blueprint-record-m1 --type merge -p "$APP" 2>&1 || true)"
+if [[ "$out" != *"$MARK"* && "$out" == *"only rollout approvers can approve a blueprint version"* ]]; then pass=$((pass+1)); echo "ok   a delegated credential is not asked for the level: rule 14 refuses it"; else fail=$((fail+1)); echo "FAIL a delegated credential: $(head -c 300 <<<"$out")"; fi
+# Controls: the checks above must see a policy that is broken or absent.
+K patch validatingadmissionpolicy krateo-blueprint-record-decision-level --type json -p '[{"op":"remove","path":"/spec/validations/0/reason"}]' >/dev/null
+sleep 3
+got="$(status_of "$APP")"
+if [ "$got" != "403 yes" ]; then pass=$((pass+1)); echo "ok   control: without the reason the approval refusal is no longer a 403 ($got)"; else fail=$((fail+1)); echo "FAIL control: the reason was removed and the refusal is still a 403"; fi
+K delete validatingadmissionpolicybinding krateo-blueprint-record-decision-level >/dev/null
+sleep 3
+got="$(status_of "$APP")"
+if [[ "$got" == *" no" ]]; then pass=$((pass+1)); echo "ok   control: without the policy the marker is gone ($got)"; else fail=$((fail+1)); echo "FAIL control: the policy was removed and the marker is still there ($got)"; fi
 
 # Teardown: deleting the namespace is the one delete that passes; the namespace controller must empty it.
 K delete namespace "$ns" --wait=false >/dev/null
