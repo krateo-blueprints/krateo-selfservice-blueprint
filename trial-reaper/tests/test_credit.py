@@ -683,6 +683,16 @@ class Notices(unittest.TestCase):
         self.assertEqual(ev, [])
         self.assertIsNone(data)
 
+    def test_an_entry_suspended_for_another_reason_gets_no_notice_on_any_pass(self):
+        # blocking off, notices on, the spend is past both marks, the entry is suspended for a reason this pass never writes
+        prior = self.suspended_prior(reason="something_else")
+        ev1, data1 = self.run_pass([self.row()], {"example": 9.0}, prior=prior, dry=True, master_dry=False, notices_dry=False)
+        self.assertEqual(ev1, [])
+        self.assertIsNone(data1)   # nothing written: the entry is byte-identical
+        ev2, data2 = self.run_pass([self.row()], {"example": 9.0}, prior=prior, dry=True, master_dry=False, notices_dry=False)
+        self.assertEqual(ev2, [])
+        self.assertIsNone(data2)
+
     def test_the_whole_reaper_in_practice_mode_sends_no_notice(self):
         ev, data = self.run_pass([self.row()], {"example": 6.5}, prior={}, dry=True, master_dry=True)
         self.assertEqual(ev, [])

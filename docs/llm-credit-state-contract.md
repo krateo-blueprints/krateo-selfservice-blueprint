@@ -113,7 +113,7 @@ The reaper evaluates every metered tenant once per pass, every `intervalSeconds`
 which for a metered tenant is every pass because `checkedAt` advances. Spend is read over whole 5-minute ledger
 windows, so the newest window still filling is not counted: a state change can lag the underlying usage by the pass
 interval plus up to 5 minutes. Treat the ConfigMap as eventually consistent and react to watch events, do not poll faster.
-While the credit pass is in practice mode (`dryRun: true` with `blockOverLimit` unset, or `blockOverLimit: false`) the reaper blocks nobody: it releases the suspensions it set itself (the entry becomes `active`, `reason` and `suspendedUntil` removed) and, when the notices are on (`blockOverLimit: false` set explicitly, or tearing down live), keeps the entries current (always `active`) and sends the 80 % / 100 % notices.
+While the credit pass is in practice mode (`dryRun: true` with `blockOverLimit` unset, or `blockOverLimit: false`) the reaper blocks nobody: it releases the suspensions it set itself (the entry becomes `active`, `reason` and `suspendedUntil` removed) and, when the notices are on (`blockOverLimit` set explicitly, or `dryRun` false), keeps the entries current (always `active`) and sends the 80 % / 100 % notices.
 While the whole reaper is in practice mode with `blockOverLimit` left out it writes nothing else. An entry suspended with a `reason` this contract does not list is never released by the reaper.
 
 ## Compatibility promise

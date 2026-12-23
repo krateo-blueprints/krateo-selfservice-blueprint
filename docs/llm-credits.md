@@ -137,8 +137,8 @@ The reaper's environment carries the answers: `DRY_CREDITS` and `DRY_TEARDOWN`, 
 
 * **Practice mode of blocking.** Nobody is blocked: no key gets `suspended` and the gateway keeps answering. While the whole reaper is in practice mode (`dryRun: true`, `blockOverLimit` left out) nothing is written
   and no notice is sent, except the release of earlier suspensions (above). **Setting `blockOverLimit: false` explicitly** turns the notices on without blocking
-  anybody and without touching tearing down (the first step of a roll-out; the pod's `DRY_NOTICES` is then `false`); while tearing down is live (`tearDownExpired: true`) the entries are kept current
-  and the 80 % / 100 % notices are sent (the 100 % one says that access continues). Each notice is sent once per window and mark, also when blocking is switched on or off in between. The pass still reads every customer's spend and ends with one log line that counts, without names, who is at or over the allowance now:
+  anybody and without touching tearing down (the first step of a roll-out; the pod's `DRY_NOTICES` is then `false`); the entries are then kept current (always `active`)
+  and the 80 % / 100 % notices are sent (the 100 % one says that access continues), as they are when `dryRun` is false. Each notice is sent once per window and mark, also when blocking is switched on or off in between. The pass still reads every customer's spend and ends with one log line that counts, without names, who is at or over the allowance now:
   `SUMMARY: 12 metered tenant(s) read, 3 at or over their allowance (monthly_limit 1, trial_exhausted 2), 5 at or over 80 %; blocking is OFF ...`.
   The same numbers are gauges on `:9102/metrics`: `reaper_credit_metered_tenants`, `reaper_credit_over_allowance_tenants{reason}`,
   `reaper_credit_at_80_percent_tenants` and `reaper_credit_blocking`. **Read them before turning blocking on**: at the first live pass every customer
@@ -152,10 +152,10 @@ The reaper's environment carries the answers: `DRY_CREDITS` and `DRY_TEARDOWN`, 
 
 ## Notices at 80 % and 100 %
 
-While blocking is live, the credit pass tells the customer twice per window:
+When the notices are on (`blockOverLimit` set explicitly to `true` or `false`, or `dryRun` false; with `blockOverLimit` and `dryRun` left at their defaults the reaper is silent), the credit pass tells the customer twice per window:
 
 * at **80 %** of the allowance: Event `LLMCreditNotice80`, "ns/<namespace> spent X of Y USD (<plan> plan): 80 % of the allowance is used";
-* at **100 %**, the same pass that suspends: Event `LLMCreditNotice100`, "... the allowance is used up, LLM access is suspended (<reason>)".
+* at **100 %**, the same pass that suspends: Event `LLMCreditNotice100`, "... the allowance is used up, LLM access is suspended (<reason>)"; with blocking off the text is "... the allowance is used up (blocking is off, access continues)". An entry that is suspended for a reason the reaper did not write is left as it is and gets no notice.
 
 **Once per window, also across a restart.** The instant of each notice is stored in the customer's entry in `llm-credit-state` (`notice80At`,
 `notice100At`); a window that has the field never sends that mark again. The state is written after the Events; an Event that cannot be written leaves no

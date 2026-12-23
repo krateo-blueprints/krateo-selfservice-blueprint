@@ -63,10 +63,12 @@ message starting "ns/<namespace> "), and records the instant in the entry (notic
 notice away after a restart: a window that has the field never sends that mark again, and the Event has a fixed name per window, so even a
 pass that crashed between the Event and the state write only updates the same Event. A new window (the plan changed, or the next
 anniversary) starts without the fields. A pass that finds the spend already past 100 % sends the 100 % notice only (the 80 % mark is
-recorded as passed, no Event: one customer, one message). Notices are only sent while the credit pass is live (DRY_CREDITS off): in the
-practice mode nothing is written and nobody is blocked, so there is nothing to give notice of.
+recorded as passed, no Event: one customer, one message). Notices go out when blockOverLimit is set explicitly (true or false) or dryRun is
+false (the chart passes DRY_NOTICES, "false" in those cases); with blocking off the 100 % text says that access continues. While the whole
+reaper is in practice mode with blockOverLimit left out (DRY_NOTICES true) nothing is written and no notice is sent. An entry that is
+suspended for a reason this pass did not write is left as it is, and gets no notice. A hand run (ONESHOT=1 with DRY_RUN on) changes nothing.
 
-Env: CREDIT_NS, DRY_CREDITS (1 = no write at all; falls back to DRY, the older name), KUBECONFIG, CREDIT_NOW (ISO UTC, test clock),
+Env: CREDIT_NS, DRY_CREDITS (1 = blocking off: nobody is blocked, earlier suspensions are released; falls back to DRY, the older name), DRY_NOTICES, MASTER_DRY, KUBECONFIG, CREDIT_NOW (ISO UTC, test clock),
 CREDIT_TRIAL_USD, CREDIT_STANDARD_MONTHLY_USD, SHOWBACK_URL, SHOWBACK_METRIC (default llm_cost_usd),
 SHOWBACK_SOURCE (default gateway), SHOWBACK_TOKEN_FILE, SHOWBACK_TIMEOUT (seconds), METRICS_PORT,
 METRICS_FILE.
@@ -513,7 +515,8 @@ def reconcile(tmp, cfg=None, spend=None):
     spend = spend or showback_spend
     ns, now, dry = cfg["ns"], cfg["now"], cfg["dry"]
     # dry = blocking OFF. master_dry = the whole reaper is in practice mode (DRY_RUN; unset follows blocking, as before the switches).
-    # preview = a pass run by hand on top of a reaper (ONESHOT, or DRY_RUN forced on while blocking is on): it changes nothing.
+    # preview = a pass run by hand (ONESHOT=1) while the environment has DRY_RUN on (MASTER_DRY=1, which `kubectl exec ... env ONESHOT=1 DRY_RUN=1`
+    # forces): it changes nothing. The code checks exactly these two; a DRY_RUN=1 without ONESHOT=1 is the running loop itself.
     # With blocking off a pass still RELEASES the suspensions it set itself, and, unless the whole reaper is in practice mode, sends
     # the notices and keeps the figures current. With blocking on it is what it always was.
     master_dry = cfg.get("master_dry", dry)
@@ -579,8 +582,10 @@ def reconcile(tmp, cfg=None, spend=None):
         elif preview:
             continue
         else:
-            # blocking is OFF
-            if notify:
+            # blocking is OFF. An entry suspended for a reason this pass did not write is left exactly as it is: no notice for it either
+            # (the mark could not be stored, so the same Event would go out on every pass).
+            left_alone = isinstance(prior, dict) and prior.get("state") == "suspended" and not releasable(prior)
+            if notify and not left_alone:
                 send_notices(ns, name, ent, now, blocking=False)
             if releasable(prior):
                 counts["released"] += 1
@@ -588,7 +593,7 @@ def reconcile(tmp, cfg=None, spend=None):
                 event(ns, "llm-credit-%s-restored-%d" % (name, now.timestamp()), "LLMCreditRestored",
                       "ns/%s: blocking is switched off, LLM access resumes" % name, False, now)
                 new[name] = json.dumps(unblocked(ent, prior, now), sort_keys=True)
-            elif isinstance(prior, dict) and prior.get("state") == "suspended":
+            elif left_alone:
                 counts["other"] += 1   # suspended for a reason this pass did not write: left as it is
                 log("ns/%s: still suspended for another reason (%s): left as it is" % (name, prior.get("reason", "none")))
             elif write_all:

@@ -34,7 +34,7 @@
 {{-       fail "instanceName must be a lowercase DNS label for the LLM credit notice alert" -}}
 {{-     end -}}
 {{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Release.Namespace) -}}
-{{-       fail (printf "the namespace %q must be a DNS label for the LLM credit notice alert" .Release.Namespace) -}}
+{{-       fail "the release namespace must be a DNS label for the LLM credit notice alert" -}}
 {{-     end -}}
 {{-     $ignoreMaint := include "selfservice-krateo.alertDeclaresMaintenancePolicy" $ }}
 apiVersion: observability.krateo.io/v1alpha1
@@ -54,7 +54,7 @@ spec:
   interval: 1d
   threshold: 80
   thresholdType: above
-  {{- /* Low: a notice, not a fault. Nothing is lost at 80 %, and at 100 % the gateway already answers 402. */}}
+  {{- /* Low: a notice, not a fault. Nothing is lost at 80 %, and at 100 % the allowance is used up (the gateway answers 402 only where blocking is on). */}}
   severity: Low
   {{- if $ignoreMaint }}
   {{- /* Money and metering, not availability: a planned maintenance window must not silence it. Only where the Alert CRD declares the field. */}}
