@@ -25,7 +25,7 @@ pass() { echo "PASS  [$(( $(date +%s) - T0 ))s] $*"; }
 fail() { echo "FAIL  [$(( $(date +%s) - T0 ))s] $*"; fails=$((fails+1)); }
 expect() { if [ "$1" = "$2" ]; then pass "$3"; else fail "$3 (got '$1', want '$2')"; fi; }
 step() { echo; echo "== $* =="; }
-cleanup() { kill "${probepid:-0}" >/dev/null 2>&1 || true; for c in tenancy-render tenancy-child; do kind delete cluster --name "$c" --kubeconfig "$kc" >/dev/null 2>&1 || true; done; git -C "$root" worktree remove --force "$work/base" >/dev/null 2>&1 || true; rm -rf "$work"; }
+cleanup() { kill "${probepid:-0}" >/dev/null 2>&1 || true; for c in tenancy-render tenancy-child; do kind delete cluster --name "$c" --kubeconfig "$kc" >/dev/null 2>&1 || true; done; git -C "$root" worktree remove --force "$work/base" >/dev/null 2>&1 || true; git -C "$root" worktree remove --force "$work/onbref" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
 K() { kubectl --kubeconfig "$kc" "$@"; }
 H() { helm --kubeconfig "$kc" "$@"; }
@@ -106,8 +106,11 @@ step "B0. kind cluster for the child, Kyverno 3.9.2"
 kind create cluster --name tenancy-child --kubeconfig "$kc" --image "$node_image" --wait 120s >/dev/null 2>&1 || { fail "kind create (child)"; exit 1; }
 H upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno --version 3.9.2 -n kyverno --create-namespace --set admissionController.replicas=1 --wait --timeout 10m > "$work/kyverno.log" 2>&1 && pass "kyverno installed" || { fail "kyverno install"; tail -20 "$work/kyverno.log"; exit 1; }
 K create namespace krateo-system >/dev/null
-mkchart "$root/tenant-onboarding" "$work/onb"; rm -rf "$work/onb/hack"
-mkchart "$root/child-parent-sso" "$work/sso"
+# ONB_REF (a tag, e.g. the one the installer pins): take tenant-onboarding and child-parent-sso from that release instead of this checkout.
+chartsrc="$root"
+if [ -n "${ONB_REF:-}" ]; then git -C "$root" worktree add --detach "$work/onbref" "$ONB_REF" >/dev/null 2>&1 && chartsrc="$work/onbref" || { fail "cannot check out ONB_REF $ONB_REF"; exit 1; }; echo "   part B charts from ${ONB_REF}"; fi
+mkchart "$chartsrc/tenant-onboarding" "$work/onb"; rm -rf "$work/onb/hack"
+mkchart "$chartsrc/child-parent-sso" "$work/sso"
 admin_binding() { H template sso "$work/sso" -s templates/admin-binding.yaml -f "$work/$1-sso.yaml" 2>"$work/ab.err"; }  # the real child-parent-sso values of the ON / OFF render
 can() { # can <user> <group> <verb> <resource> [-n ns] / [--all-namespaces]  -> yes|no
   local u=$1 g=$2; shift 2; K auth can-i "$@" --as="$u" --as-group="$g" 2>/dev/null | head -1
@@ -205,6 +208,28 @@ echo "   what a tenant CAN do in own namespace (every verb/resource group the Ro
 K -n tenant-alice get role tenant-composition-role -o json | python3 -I -c 'import sys,json
 for r in json.load(sys.stdin)["rules"]: print("     ", ",".join(r.get("apiGroups",[])) or "core", ",".join(r.get("resources",[]))[:60], ",".join(r.get("verbs",[])))'
 echo "   quota and limits:"; K -n tenant-alice get resourcequota tenant-quota -o jsonpath='     {.spec.hard}{"\n"}'
+
+step "B6. what an ordinary tenant (alice, group tenant) may list ACROSS the whole cluster, from the API's own resource list"
+# every listable resource the child serves, asked as alice with the authenticated group a real sign-in carries
+allowed=""; total=0
+for r in $(K api-resources --verbs=list -o name 2>/dev/null); do
+  total=$((total+1))
+  [ "$(K auth can-i list "$r" --all-namespaces --as=alice --as-group="$TENANT" --as-group=system:authenticated 2>/dev/null | head -1)" = yes ] && allowed="$allowed $r"
+done
+echo "   $total listable resource types asked; alice may list cluster-wide: [${allowed# }]"
+[ "$total" -ge 30 ] && expect "${allowed# }" "" "B6: a tenant may list NO resource cluster-wide ($total types asked)" || fail "B6: only $total resource types were asked, too few to prove anything"
+echo "   and in its OWN namespace (what the Role allows to list):"
+own=""; for r in $(K api-resources --verbs=list --namespaced=true -o name 2>/dev/null); do
+  [ "$(K auth can-i list "$r" -n tenant-alice --as=alice --as-group="$TENANT" --as-group=system:authenticated 2>/dev/null | head -1)" = yes ] && own="$own $r"; done
+echo "     [${own# }]"
+for who in alice bob; do o=$([ $who = alice ] && echo bob || echo alice)
+  expect "$(can $who $TENANT list "$(printf 'roles.rbac.authorization.k8s.io')" -n tenant-$o)" no "B6: $who may NOT list roles in tenant-$o"
+  expect "$(can $who $TENANT list configmaps -n tenant-$o)" no "B6: $who may NOT list configmaps in tenant-$o"
+  expect "$(can $who $TENANT list events --all-namespaces)" no "B6: $who may NOT list events cluster-wide"
+  expect "$(can $who $TENANT list customresourcedefinitions.apiextensions.k8s.io)" no "B6: $who may NOT list CRDs"
+  expect "$(can $who $TENANT list clusterroles.rbac.authorization.k8s.io)" no "B6: $who may NOT list clusterroles"
+  expect "$(can $who $TENANT list serviceaccounts --all-namespaces)" no "B6: $who may NOT list serviceaccounts cluster-wide"
+done
 
 step "B5. carol, in BOTH groups: administrator, and also a namespace"
 expect "$(can carol "$MEMBER" '*' '*')" yes "B5: carol with the groups member+tenant may do anything (administrator wins)"
