@@ -761,6 +761,160 @@ groupsFullPath: {{ include "selfservice-krateo.groupsFullPath" . | quote }}
 {{- end -}}
 
 {{/*
+Which GroupMembership objects of the owner this render writes, and why. Takes (list <root> <parentSSO settings> <platform ConfigMap data>)
+and emits JSON: {stage, state, accountId, old, new}. old and new are null, or {name, fields} with the spec fields to write.
+
+The owner's membership is bound to the account's id. Platform key parent-sso-membership-by-id, three stages:
+  off     (default) <objectName>-member: spec.username = the namespace's krateo.io/tenant-username when it holds a usable name, else the
+          owner, plus spec.expectedUserId (the id is required for a new object). An existing object is kept as it is.
+  add     the new object <objectName>-member-id (spec.accountId, no username) next to the old one, which stays while it exists.
+  switch  only the new object. The old one is left out ONLY when the new one is read as Member (status.phase Member, status.member true,
+          status.userId the stamped id); an old one that exists while the new one is not read as Member stops the render.
+The id and its issuer are the namespace's annotations krateo.io/tenant-account-id and krateo.io/tenant-account-issuer, written only
+by tenant-onboarding (an admission rule keeps everybody else out). The id counts only when the issuer is exactly the platform's own.
+
+Never a silent change: an object that exists keeps its fields (expectedUserId and accountId cannot be added to or changed on a live
+object); the stamped id that differs from the id of an existing object stops the render; a read that fails or answers nothing
+while the release already exists stops the render and never leaves an object out. An object is left out on a POSITIVE read only:
+the mark identity.krateo.io/access=none on the namespace (the same mark tenant-onboarding reads), or the new object read as Member.
+No text here carries an id, an issuer or a name.
+*/}}
+{{- define "selfservice-krateo.ownerMembership" -}}
+{{- $root := index . 0 -}}
+{{- $sso := index . 1 -}}
+{{- $p := index . 2 -}}
+{{- $ns := $root.Release.Namespace -}}
+{{- $stage := include "selfservice-krateo.platformKey" (list $root $p "parent-sso-membership-by-id") | default "off" | toString -}}
+{{- if not (has $stage (list "off" "add" "switch")) -}}
+{{-   fail "krateo-system/selfservice-platform parent-sso-membership-by-id must be \"off\", \"add\" or \"switch\"" -}}
+{{- end -}}
+{{- /* the namespace: on an upgrade it exists, so an answer of nothing is a failed read */ -}}
+{{- $nsObj := lookup "v1" "Namespace" "" $ns -}}
+{{- if and $root.Release.IsUpgrade (not $nsObj) -}}
+{{-   fail "owner membership: the tenant namespace could not be read on an upgrade; the render stops and changes no membership" -}}
+{{- end -}}
+{{- $ann := dig "metadata" "annotations" dict $nsObj -}}
+{{- $noAccess := eq (dig "metadata" "labels" "identity.krateo.io/access" "" $nsObj) "none" -}}
+{{- $stampedId := index $ann "krateo.io/tenant-account-id" | default "" | toString -}}
+{{- $stampedIss := index $ann "krateo.io/tenant-account-issuer" | default "" | toString -}}
+{{- $platformIss := include "selfservice-krateo.platformKey" (list $root $p "parent-sso-issuer") | default "" | toString -}}
+{{- $id := "" -}}
+{{- $state := "" -}}
+{{- $idProblem := "" -}}
+{{- if and $stampedId $stampedIss -}}
+{{-   if not (regexMatch "^[^\\x00-\\x1f\\x7f]{1,255}$" $stampedId) -}}
+{{-     $state = "the account id recorded on the namespace is empty, too long or holds control characters; no new membership" -}}
+{{-     $idProblem = "form" -}}
+{{-   else if ne $stampedIss $platformIss -}}
+{{-     $state = "the account id recorded on the namespace comes from another issuer than the platform's; no new membership" -}}
+{{-     $idProblem = "issuer" -}}
+{{-   else -}}
+{{-     $id = $stampedId -}}
+{{-   end -}}
+{{- end -}}
+{{- /* the membership CRD: found, and which spec fields its served version declares */ -}}
+{{- $crd := dict "found" false "fields" (list) -}}
+{{- range $c := (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "").items | default list -}}
+{{-   if eq $c.metadata.name "groupmemberships.identity.krateo.io" -}}
+{{-     $_ := set $crd "found" true -}}
+{{-     range $v := (dig "spec" "versions" list $c) -}}
+{{-       if and $v.served (eq $v.name "v1alpha1") -}}
+{{-         $_ := set $crd "fields" (keys (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict $v)) -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $oldName := printf "%s-member" $sso.objectName -}}
+{{- $newName := printf "%s-member-id" $sso.objectName -}}
+{{- $oldLive := dict -}}
+{{- $newLive := dict -}}
+{{- if $crd.found -}}
+{{-   $oldLive = lookup "identity.krateo.io/v1alpha1" "GroupMembership" $ns $oldName -}}
+{{-   $newLive = lookup "identity.krateo.io/v1alpha1" "GroupMembership" $ns $newName -}}
+{{- end -}}
+{{- /* taken once: an id that differs from the one an existing object was made for stops the render */ -}}
+{{- if and (not $noAccess) $id $oldLive (dig "spec" "expectedUserId" "" $oldLive) (ne (dig "spec" "expectedUserId" "" $oldLive) $id) -}}
+{{-   fail "owner membership: the account id recorded on the namespace differs from the one the existing membership is bound to; the render stops (a change of owner is a separate procedure)" -}}
+{{- end -}}
+{{- if and (not $noAccess) $id $newLive (ne (dig "spec" "accountId" "" $newLive) $id) -}}
+{{-   fail "owner membership: the account id recorded on the namespace differs from the one the existing membership is bound to; the render stops (a change of owner is a separate procedure)" -}}
+{{- end -}}
+{{- $old := dict -}}
+{{- $new := dict -}}
+{{- $newMember := false -}}
+{{- if $newLive -}}
+{{-   $newMember = and (eq (dig "status" "phase" "" $newLive) "Member") (eq (toString (dig "status" "member" "" $newLive)) "true") (eq (dig "status" "userId" "" $newLive) $id) (ne $id "") -}}
+{{- end -}}
+{{- if $noAccess -}}
+{{-   $state = "the owner has no access; no membership is written" -}}
+{{- else -}}
+{{- /* the old object: an existing one is kept exactly as it is */ -}}
+{{-   if $oldLive -}}
+{{-     $o := dict "name" $oldName "username" (dig "spec" "username" "" $oldLive) -}}
+{{-     if dig "spec" "expectedUserId" "" $oldLive -}}{{- $_ := set $o "expectedUserId" (dig "spec" "expectedUserId" "" $oldLive) -}}{{- end -}}
+{{- /* the label of ours is written only where the object already carries exactly that value (an object an earlier release made); an object made without it, whose label the controller sets, keeps what the controller set */ -}}
+{{-     if ne (dig "metadata" "labels" "identity.krateo.io/user" "" $oldLive) $sso.owner -}}{{- $_ := set $o "noLabel" true -}}{{- end -}}
+{{-     $old = $o -}}
+{{-   end -}}
+{{-   if eq $stage "switch" -}}
+{{-     if and $old (not $newMember) -}}
+{{-       fail "owner membership: the old membership exists and the new one is not read as Member; the render stops and removes nothing" -}}
+{{-     end -}}
+{{-     if $newMember -}}{{- $old = dict -}}{{- end -}}
+{{-   end -}}
+{{- /* the new object */ -}}
+{{-   if or (eq $stage "add") (eq $stage "switch") -}}
+{{-     if not $id -}}
+{{-       if $newLive -}}
+{{- /* no usable id: an existing new object is kept as it is, never left out on a missing read */ -}}
+{{-         $new = dict "name" $newName "accountId" (dig "spec" "accountId" "" $newLive) "noLabel" true -}}
+{{-       else if not $old -}}
+{{-         if eq $idProblem "form" -}}
+{{-   fail "owner membership: no membership is written (the account id recorded on the namespace is empty, too long or holds control characters)" -}}
+{{- else if eq $idProblem "issuer" -}}
+{{-   fail "owner membership: no membership is written (the account id recorded on the namespace comes from another issuer than the platform's)" -}}
+{{- else -}}
+{{-   fail "owner membership: no account id is recorded on the namespace yet, so no membership is written (the owner signs in once to record it)" -}}
+{{- end -}}
+{{-       end -}}
+{{-     else -}}
+{{-       if not (has "accountId" $crd.fields) -}}
+{{-         fail "owner membership: the membership kind served here does not declare spec.accountId (or the kind could not be read); the render stops" -}}
+{{-       end -}}
+{{-       $new = dict "name" $newName "accountId" $id "noLabel" true -}}
+{{-       if and (eq $stage "switch") $newLive (not $newMember) (not $oldLive) -}}{{- $_ := set $new "note" "the old membership is gone and the new one is not read as Member yet; the old one is not restored" -}}{{- end -}}
+{{-     end -}}
+{{-   else if $newLive -}}
+{{- /* stage off with a new object already there: kept as it is, never replaced by an old one */ -}}
+{{-     $new = dict "name" $newName "accountId" (dig "spec" "accountId" "" $newLive) "noLabel" true -}}
+{{-   else if and (not $old) (not $oldLive) -}}
+{{- /* stage off, no existing object */ -}}
+{{-     if not $id -}}
+{{-       if eq $idProblem "form" -}}
+{{-   fail "owner membership: no membership is written (the account id recorded on the namespace is empty, too long or holds control characters)" -}}
+{{- else if eq $idProblem "issuer" -}}
+{{-   fail "owner membership: no membership is written (the account id recorded on the namespace comes from another issuer than the platform's)" -}}
+{{- else -}}
+{{-   fail "owner membership: no account id is recorded on the namespace yet, so no membership is written (the owner signs in once to record it)" -}}
+{{- end -}}
+{{-     end -}}
+{{-     if not (has "expectedUserId" $crd.fields) -}}
+{{-       fail "owner membership: the membership kind served here does not declare spec.expectedUserId (or the kind could not be read); the render stops" -}}
+{{-     end -}}
+{{- /* the recorded name, when the namespace carries it; the id next to it is the guard */ -}}
+{{-     $uname := index $ann "krateo.io/tenant-username" | default "" | toString -}}
+{{-     if not (regexMatch "^[^\\x00-\\x1f\\x7f]{1,255}$" $uname) -}}{{- $uname = $sso.owner -}}{{- end -}}
+{{-     $old = dict "name" $oldName "username" $uname "expectedUserId" $id -}}
+{{-     $_ := set $old "noLabel" true -}}
+{{-   end -}}
+{{- end -}}
+{{- if and (eq $stage "switch") $newLive (not $newMember) (not $oldLive) -}}
+{{-   $state = "the old membership is gone and the new one is not read as Member yet; the old one is not restored" -}}
+{{- end -}}
+{{- dict "stage" $stage "state" $state "accountId" $id "old" (ternary $old nil (gt (len $old) 0)) "new" (ternary $new nil (gt (len $new) 0)) | toJson -}}
+{{- end -}}
+
+{{/*
 OpenStack sign-in through the platform's own Keycloak, for ONE dedicated tenant (childKrateo.openstackSso, platform key
 openstack-sso-tenants). Emits the resolved settings as YAML (fromYaml it), or nothing when this tenant does not use it.
   tenant: childKrateo.openstackSso.enabled, false by default. Off => nothing here, the render is exactly as without the feature.

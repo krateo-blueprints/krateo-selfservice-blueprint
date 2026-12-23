@@ -1,0 +1,5 @@
+### Added
+- **The owner's membership is bound to the account's id.** Platform key `parent-sso-membership-by-id` (`off`, `add`, `switch`; default `off`) in `krateo-system/selfservice-platform`. tenant-onboarding records the account's issuer and id on the tenant namespace (`krateo.io/tenant-account-issuer`, `krateo.io/tenant-account-id`; only its own account may write them), and the owner's `GroupMembership` is written from them: `spec.accountId` in `add` and `switch`, `spec.username` plus `spec.expectedUserId` in `off` for a new owner. An existing membership is never changed by an upgrade, the render stops when the membership kind served does not declare the field it would write, and `switch` drops the old membership only once the new one is read as `Member`. An owner whose namespace carries `identity.krateo.io/access: none` gets no membership.
+
+### Before you upgrade
+- From this version on, a **new** customer needs an identity-lifecycle whose membership kind declares `spec.expectedUserId` (0.22.0 or later; older versions stop the render) and an owner who has signed in once; otherwise the render stops and says so. Existing customers: nothing changes.

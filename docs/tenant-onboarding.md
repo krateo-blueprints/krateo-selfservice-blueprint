@@ -306,6 +306,32 @@ annotations; the RoleBinding names exactly the reserved username; a namespace th
 sign-ins; a second sign-in and a scan change and double nothing; with no namespace beforehand the policy creates it. authn itself does not
 run in the job, so its own refusal of a claim on a name already reserved is not part of this proof.
 
+### The owner's membership is bound to the account's id
+
+The policy records on the tenant namespace which account the owner is, so that the owner's `GroupMembership` in the platform's identity
+provider is bound to the account's id.
+
+- **Source.** The session Secret's annotation `authn.krateo.io/claim`: a JSON array of exactly three strings, strategy, issuer and the
+  account's id. Only the annotation is read, never the Secret's data. It counts only when the Secret's strategy annotation and the claim's
+  strategy are both `oidc` and the id is not empty, at most 255 characters and free of control characters (the identity provider decides its form; it is never put into a label); a Secret with no claim, another strategy, a claim of another shape or another kind of id
+  records nothing (step-up and delegated Secrets never get here: `is-canonical` admits only `<username>-clientconfig`, and a reservation has
+  no strategy).
+- **Written once.** The namespace gets `krateo.io/tenant-account-issuer` and `krateo.io/tenant-account-id`, at the owner's first sign-in, or at
+  the next sign-in or scan of an existing tenant. A namespace that already carries a pair keeps it: the apply sends the existing values back
+  unchanged. A claim that names another pair is not written; the namespace is marked `krateo.io/tenant-account-conflict: "true"` and an
+  administrator decides (a change of owner is a separate procedure).
+- **Who may write the marks.** The ValidatingAdmissionPolicy `krateo-tenant-account-marks` (`templates/account-marks.yaml`) refuses any
+  create or update of a namespace that changes one of the three annotations unless the request comes from an account in
+  `accountMarks.writers` (default: Kyverno's background controller). Customers, their ServiceAccounts, portal administrators and the cluster
+  administrator are refused; everything else about a namespace is untouched. `hack/account-marks-e2e.sh` (workflow
+  `tenant-onboarding-account-marks-kind`) proves each of these on a kind cluster.
+- **Restoring a namespace.** A namespace created or restored WITH these marks by any other account is refused too. For the length of a
+  restore, add the restoring account to `accountMarks.writers` (a platform administrator's change of the chart's values) and remove it
+  afterwards; the policy is not loosened for anybody else.
+- **The conflict mark stays.** Once `krateo.io/tenant-account-conflict` is `"true"`, every later sign-in sends it back unchanged,
+  also one with the first account; only an account in `accountMarks.writers` removes it.
+- **Who reads them.** The selfservice chart, for the platform key `parent-sso-membership-by-id` (docs/configuration.md).
+
 ### What it never does
 
 - **It never deletes.** `synchronize` is off. In Kyverno 1.19.2 every GeneratingPolicy path that

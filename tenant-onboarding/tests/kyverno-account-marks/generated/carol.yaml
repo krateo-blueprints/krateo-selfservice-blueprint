@@ -1,0 +1,113 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-carol
+  labels:
+    krateo.io/tenant: 'true'
+    krateo.io/tenant-user: carol
+  annotations:
+    krateo.io/tenant-username: carol
+    krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+    krateo.io/tenant-account-id: 11111111-2222-4333-8444-555555555555
+    krateo.io/tenant-account-conflict: 'true'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant-composition-role
+  namespace: tenant-carol
+rules:
+- apiGroups:
+  - composition.krateo.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - templates.krateo.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - zendesk.ogen.krateo.io
+  resources:
+  - zendeskrequests
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+- apiGroups:
+  - zendesk.ogen.krateo.io
+  resources:
+  - zendeskrequestconfigurations
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - zendesk.ogen.krateo.io
+  resources:
+  - zendeskrequestcomments
+  verbs:
+  - create
+  - get
+- apiGroups:
+  - audit.krateo.io
+  resources:
+  - auditrecords
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - composition.krateo.io
+  resources:
+  - selfservicekrateoes
+  verbs:
+  - create
+  - update
+  - patch
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-composition-rolebinding
+  namespace: tenant-carol
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenant-composition-role
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: carol
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenant-default-requests
+  namespace: tenant-carol
+spec:
+  limits:
+  - type: Container
+    defaultRequest:
+      cpu: 50m
+      memory: 64Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  namespace: tenant-carol
+spec:
+  hard:
+    persistentvolumeclaims: '10'
+    pods: '120'
+    requests.cpu: '16'
+    requests.memory: 24Gi

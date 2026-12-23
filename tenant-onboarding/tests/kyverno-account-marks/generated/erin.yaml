@@ -1,0 +1,110 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-erin
+  labels:
+    krateo.io/tenant: 'true'
+    krateo.io/tenant-user: erin
+  annotations:
+    krateo.io/tenant-username: erin
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant-composition-role
+  namespace: tenant-erin
+rules:
+- apiGroups:
+  - composition.krateo.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - templates.krateo.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - zendesk.ogen.krateo.io
+  resources:
+  - zendeskrequests
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+- apiGroups:
+  - zendesk.ogen.krateo.io
+  resources:
+  - zendeskrequestconfigurations
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - zendesk.ogen.krateo.io
+  resources:
+  - zendeskrequestcomments
+  verbs:
+  - create
+  - get
+- apiGroups:
+  - audit.krateo.io
+  resources:
+  - auditrecords
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - composition.krateo.io
+  resources:
+  - selfservicekrateoes
+  verbs:
+  - create
+  - update
+  - patch
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-composition-rolebinding
+  namespace: tenant-erin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenant-composition-role
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: erin
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenant-default-requests
+  namespace: tenant-erin
+spec:
+  limits:
+  - type: Container
+    defaultRequest:
+      cpu: 50m
+      memory: 64Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  namespace: tenant-erin
+spec:
+  hard:
+    persistentvolumeclaims: '10'
+    pods: '120'
+    requests.cpu: '16'
+    requests.memory: 24Gi

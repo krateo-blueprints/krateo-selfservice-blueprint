@@ -46,6 +46,8 @@ helm template tenant-onboarding "$work/chart" --show-only templates/policy.yaml 
 kv="$(kyverno version)"; echo "${kv%%$'\n'*}"
 suite(){ cp -R "$here/tests/$1" "$work/$1"; cp "$work/${2:-policy.yaml}" "$work/$1/policy.yaml"; kyverno test "$work/$1" --detailed-results; }
 suite kyverno
+# The account marks: a claim stamps the namespace once, a different pair is never written (tests/kyverno-account-marks).
+suite kyverno-account-marks
 # Rounding, measured at values the default cap would hide: see tests/kyverno-rounding/context.yaml.
 helm template tenant-onboarding "$work/chart" --set-string resourceQuota.etcdSurge.max.cpu=64 --show-only templates/policy.yaml > "$work/policy-rounding.yaml"
 suite kyverno-rounding policy-rounding.yaml
