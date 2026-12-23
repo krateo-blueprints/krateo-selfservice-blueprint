@@ -64,6 +64,8 @@ and the saved layout ConfigMap. Any other label value, a missing ledger or an en
 scan (the namespace-triggered policies in `krateo-capability-roles` react at once). Until the identity component sets this label itself, a platform administrator sets it when deactivating a person, before deleting the person's bindings. Signing in treats a ledger that cannot be read as "allowed", generating treats it as "nothing new"; both are on purpose. A ledger that exists but cannot be read changes nothing
 on that run.
 
+While the ledger cannot be read, a new administrator gets nothing new either, until the read works again.
+
 Concurrent writers: patching a key is a merge patch and safe in parallel; replacing the whole ConfigMap drops other entries and with them
 access restrictions, so write single keys only.
 
