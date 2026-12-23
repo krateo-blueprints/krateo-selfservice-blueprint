@@ -79,7 +79,7 @@ tests:
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'childKrateo\.installer\.version 0\.3\.756 is below 0\.3\.757'
+          errorPattern: 'childKrateo\.installer\.version is below 0\.3\.757'
 
   - it: agents off, parent SSO on - no mcpServerSubjects
     profile:
