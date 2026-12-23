@@ -8,7 +8,8 @@ tests:
       - isKind: {of: ValidatingAdmissionPolicy}
       - equal: {path: spec.failurePolicy, value: Fail}
       - equal: {path: 'spec.validations[0].reason', value: Forbidden}
-      - lengthEqual: {path: spec.validations, count: 1}
+      - lengthEqual: {path: spec.validations, count: 2}
+      - equal: {path: 'spec.validations[1].reason', value: Forbidden}
 
   - it: and a binding that denies
     documentIndex: 1
@@ -46,3 +47,15 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "isApprover")].expression
           pattern: '!\("krateo:principal:delegated" in request.userInfo.groups\)'
+
+  - it: carries the install text with the acr from the chart values, on its own validation
+    documentIndex: 0
+    set:
+      decisionStepUp.acr: silver
+    asserts:
+      - equal:
+          path: spec.validations[1].message
+          value: "krateo:step-up-required acr=silver capability=blueprint.install.decide; Installing or removing a blueprint"
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: 'isInstall && variables.isApprover'

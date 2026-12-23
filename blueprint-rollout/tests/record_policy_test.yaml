@@ -339,3 +339,24 @@ tests:
       - notMatchRegex:
           path: spec.variables[?(@.name == "reservedHit")].expression
           pattern: '"github.krateo.io"'
+
+  - it: carries the version of its install rules as an annotation, for a program that acts on install.*
+    asserts:
+      - equal: {path: 'metadata.annotations["blueprints.krateo.io/install-rules"]', value: "1"}
+
+  - it: names the accounts that never write install.* in the rule, from the chart values
+    set:
+      installRefusedUsers: ["system:serviceaccount:acme:writer"]
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '\["system:serviceaccount:acme:writer"\]\.exists\(u, u == variables\.user\)'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'krateo-definition-writer'
+
+  - it: refuses the definition writer by name by default
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'system:serviceaccount:krateo-definition-writer:definition-writer'
