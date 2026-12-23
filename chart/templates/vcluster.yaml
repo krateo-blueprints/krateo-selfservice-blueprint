@@ -223,6 +223,15 @@ GONE under vcluster's syncer.
 {{- $serviceDeskFeature := "" -}}
 {{- $serviceDeskOwned := "" -}}
 {{- $serviceDeskValues := "" -}}
+{{- /* The OpenStack component is registered with the statusDataTemplate of its release (chart/files/openstack-status-data.yaml, one copy, vendored
+       from the release's compositiondefinition-openstack.yaml): it projects status.url and status.urlLabel, which the portal's "open" button reads,
+       and the health, credentialDrift and credentialRotation fields. The copy names the release it came from and must be the one the platform registers
+       (childKrateo.openstack.version), otherwise the render stops, so the entries always belong to the registered chart. */ -}}
+{{- $osData := .Files.Get "files/openstack-status-data.yaml" | fromYaml -}}
+{{- if ne ($osData.version | toString) ($ck.openstack.version | toString) -}}
+{{-   fail (printf "childKrateo.openstack.version is %s but chart/files/openstack-status-data.yaml holds the statusDataTemplate of %s: replace the file with the statusDataTemplate of the %s release (compositiondefinition-openstack.yaml) and set its version" ($ck.openstack.version | toString) ($osData.version | toString) ($ck.openstack.version | toString)) -}}
+{{- end -}}
+{{- $osStatusData := printf "\n    statusDataTemplate:%s" (toYaml $osData.statusDataTemplate | nindent 4) -}}
 {{- $serviceDeskComponent := "" -}}
 {{- $sdVerifyId := "" -}}
 {{- $sdHist := false -}}
@@ -594,7 +603,7 @@ components:
     tier: catalog
     registerOnly: true
     repo: %s
-    chart: %s
+    chart: %s%s
   - name: krateo-auth-basic
     kind: %s
     version: %q
@@ -691,7 +700,7 @@ componentValues:
   # release where .Values.components began honouring registerOnly and tier for a PINNED
   # component (before it, only version was read and this block was silently ignored).%s%s
 `
-  $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart
+  $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart $osStatusData
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   (printf "%s%s" $serviceDeskComponent $rolloutComponents)
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
