@@ -1,6 +1,6 @@
 # The database tool of the child's agent gateway admits only the administrators' groups: with agents on, the child installer gets
 # agentgateway-policies.mcpServerSubjects.clickhouse-mcp-server.groups = the entries of the platform's admin-groups plus, with parent
-# SSO on, the instance's claim groups (the same list as the platform status page's readerGroups). Needs installer 0.3.800+.
+# SSO on, the instance's claim groups (the same list as the platform status page's readerGroups). Needs installer 0.3.757+.
 suite: the child agent gateway's database tool admits only the administrators' groups
 templates:
   - templates/ingress.yaml
@@ -69,17 +69,17 @@ tests:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: 'anyAuthenticated'
 
-  - it: agents on, parent SSO on at installer 0.3.792 - refused, an older installer would prune the key
+  - it: agents on, parent SSO on at installer 0.3.756 - refused, an older installer would prune the key
     set:
       childKrateo.agents.enabled: true
       childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
       childKrateo.agents.clientKey: not-a-key
     profile:
-      childKrateo.installer.version: "0.3.792"
+      childKrateo.installer.version: "0.3.756"
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'childKrateo\.installer\.version 0\.3\.792 is below 0\.3\.800'
+          errorPattern: 'childKrateo\.installer\.version 0\.3\.756 is below 0\.3\.757'
 
   - it: agents off, parent SSO on - no mcpServerSubjects
     profile:
