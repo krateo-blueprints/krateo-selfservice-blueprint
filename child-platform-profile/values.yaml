@@ -537,7 +537,7 @@ childKrateo:
         group: composition.krateo.io
         resource: "*"
         verbs: [delete, deletecollection]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
     - capability: namespaces.delete
       acr: gold
       label: Deleting a namespace
@@ -545,7 +545,7 @@ childKrateo:
         group: ""
         resource: namespaces
         verbs: [delete, deletecollection]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
     - capability: crds.delete
       acr: gold
       label: Deleting a resource definition
@@ -553,7 +553,7 @@ childKrateo:
         group: apiextensions.k8s.io
         resource: customresourcedefinitions
         verbs: [delete, deletecollection]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
     - capability: rbac.roles.write
       acr: gold
       label: Changing a role
@@ -561,7 +561,7 @@ childKrateo:
         group: rbac.authorization.k8s.io
         resource: roles
         verbs: [create, update, patch, delete, deletecollection]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
     - capability: rbac.rolebindings.write
       acr: gold
       label: Changing a role assignment
@@ -569,7 +569,7 @@ childKrateo:
         group: rbac.authorization.k8s.io
         resource: rolebindings
         verbs: [create, update, patch, delete, deletecollection]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
     - capability: rbac.clusterroles.write
       acr: gold
       label: Changing a cluster role
@@ -577,7 +577,7 @@ childKrateo:
         group: rbac.authorization.k8s.io
         resource: clusterroles
         verbs: [create, update, patch, delete, deletecollection]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
     - capability: rbac.clusterrolebindings.write
       acr: gold
       label: Changing a cluster role assignment
@@ -585,7 +585,7 @@ childKrateo:
         group: rbac.authorization.k8s.io
         resource: clusterrolebindings
         verbs: [create, update, patch, delete, deletecollection]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
     - capability: secrets.write
       acr: gold
       label: Changing a secret
@@ -593,7 +593,7 @@ childKrateo:
         group: ""
         resource: secrets
         verbs: [create, update, patch, delete, deletecollection]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
     - capability: admission.vap.write
       acr: gold
       label: Changing an admission policy
@@ -601,7 +601,7 @@ childKrateo:
         group: admissionregistration.k8s.io
         resource: validatingadmissionpolicies
         verbs: [create, update, patch, delete, deletecollection]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
       # Stays [Audit, Warn] BY DESIGN, do not "fix" it to Deny: this entry cannot enforce. The apiserver never evaluates
       # admission policies against ValidatingAdmissionPolicy or ValidatingAdmissionPolicyBinding objects, so a Deny here
       # would never refuse anything. The real control is RBAC on who may write these objects.
@@ -613,7 +613,7 @@ childKrateo:
         group: admissionregistration.k8s.io
         resource: validatingadmissionpolicybindings
         verbs: [create, update, patch, delete, deletecollection]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
       # Stays [Audit, Warn] BY DESIGN, do not "fix" it to Deny: this entry cannot enforce. The apiserver never evaluates
       # admission policies against ValidatingAdmissionPolicy or ValidatingAdmissionPolicyBinding objects, so a Deny here
       # would never refuse anything. The real control is RBAC on who may write these objects.
@@ -625,7 +625,7 @@ childKrateo:
         group: admissionregistration.k8s.io
         resource: validatingwebhookconfigurations
         verbs: [create, update, patch, delete, deletecollection]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
     - capability: admission.webhooks.mutating.write
       acr: gold
       label: Changing a mutating webhook
@@ -633,7 +633,7 @@ childKrateo:
         group: admissionregistration.k8s.io
         resource: mutatingwebhookconfigurations
         verbs: [create, update, patch, delete, deletecollection]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
     - capability: installer.write
       acr: gold
       label: Changing the platform installation
@@ -641,7 +641,7 @@ childKrateo:
         group: composition.krateo.io
         resource: installers
         verbs: [update, patch, delete]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
     - capability: pods.exec
       acr: gold
       label: Opening a shell in a container
@@ -649,7 +649,7 @@ childKrateo:
         group: ""
         resource: pods/exec
         verbs: [connect]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
     - capability: pods.attach
       acr: gold
       label: Attaching to a container
@@ -657,7 +657,7 @@ childKrateo:
         group: ""
         resource: pods/attach
         verbs: [connect]
-      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      condition: "request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])"
   serviceDesk:
     platform:
       # The Zendesk instance the service desk files requests in, https, no path (for example https://example.zendesk.com).

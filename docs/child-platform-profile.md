@@ -119,7 +119,9 @@ installer's schema, and fails if an entry other than the two is not inheriting `
 ### On by default, and how to turn it off
 
 Gating is on in every tenant child platform. Child admins therefore need step-up (MFA) for the 13 gated actions that enforce; ServiceAccounts
-are unaffected: each policy's `condition` fires only for callers in the group `krateo:principal:human`, which a ServiceAccount does not carry.
+are unaffected: each policy's `condition` fires only for callers in the group `krateo:principal:human` (a person's own sign-in) or `krateo:principal:delegated` (a credential issued to act for a person), neither of which a ServiceAccount carries. Both kinds of personal credential are asked for the higher sign-in level. `hack/kind-gated-principals.sh` measures this on a real API server. Of the 15 actions, the two on admission policies (`admission.vap.write`, `admission.vapbindings.write`) only audit and warn: Kubernetes does not let an admission policy decide about writes to policies of its own kind, so those two are protected by RBAC, not by the gate.
+
+These actions need authn 0.82.0 or later in the child. The chart refuses a child installer older than the first one that pins it (the constant `selfservice-krateo.minInstallerAuthn` in `chart/templates/_helpers.tpl`). `hack/run-gated-credentials.sh` signs a made-up person in through authn's own Keycloak environment on a disposable cluster and measures all 15 actions per credential, for a published authn.
 
 To turn it off for all children, set `childKrateo.gatedActions.enabled: false` in the `child-platform-profile` values
 (`componentValues['child-platform-profile']` of the platform's Installer CR). Off is not "render nothing": each child installer's

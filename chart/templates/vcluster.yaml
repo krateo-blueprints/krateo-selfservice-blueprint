@@ -424,6 +424,13 @@ GONE under vcluster's syncer.
 {{-     fail (printf "childKrateo.gatedActions.actions[%s].validationActions must be empty, [Deny], [Audit], [Warn] or [Audit, Warn] in that order, got %v" .capability .validationActions) -}}
 {{-   end -}}
 {{- end -}}
+{{/* Version floor for the critical actions: the first child installer tag that pins authn 0.83.0 or later (the constant is
+     "selfservice-krateo.minInstallerAuthn" in _helpers.tpl, shared with the checks that need the same installer). Authn marks every
+     delegated credential from 0.82.0; no installer tag pins 0.82.0 alone. */}}
+{{- $minInstallerAuthnMark := include "selfservice-krateo.minInstallerAuthn" $ -}}
+{{- if and $ga.enabled $minInstallerAuthnMark (semverCompare (printf "<%s" $minInstallerAuthnMark) $ck.installer.version) -}}
+{{-   fail (printf "childKrateo.gatedActions needs childKrateo.installer.version >= %s (the first child installer that pins authn 0.83.0 or later, which marks every delegated credential). It is %s." $minInstallerAuthnMark $ck.installer.version) -}}
+{{- end -}}
 {{- if $ga.enabled -}}
 {{-   if not $ga.readerGroup -}}
 {{-     fail "childKrateo.gatedActions.readerGroup is required while childKrateo.gatedActions.enabled is true: the child installer refuses to render without it." -}}
