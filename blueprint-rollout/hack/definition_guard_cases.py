@@ -77,6 +77,14 @@ CASES = [
 ]
 
 
+def crd(group, version, kind, plural, scope="Namespaced"):
+    """A minimal CRD: the kyverno CLI cannot map a custom kind to its resource without one (a real cluster has them)."""
+    return {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": {"name": plural + "." + group},
+            "spec": {"group": group, "scope": scope, "names": {"kind": kind, "plural": plural, "singular": kind.lower(), "listKind": kind + "List"},
+                     "versions": [{"name": version, "served": True, "storage": True,
+                                   "schema": {"openAPIV3Schema": {"type": "object", "x-kubernetes-preserve-unknown-fields": True}}}]}}
+
+
 def dump(path, obj):
     json.dump(obj, open(path, "w"))  # JSON is YAML
 
@@ -91,11 +99,13 @@ for name, c, want, message in CASES:
     ctx = list(c.get("apps", [])) + list(c.get("others", []))
     dump(os.path.join(d, "context.json"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"}, "spec": {"resources": ctx}})
     dump(os.path.join(d, "userinfo.json"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c.get("user", "admin")]})
+    dump(os.path.join(d, "crd-apps.yaml"), crd(GROUP, VER, KIND, PLURAL))
+    dump(os.path.join(d, "crd-definitions.yaml"), crd("core.krateo.io", "v1alpha1", "CompositionDefinition", "compositiondefinitions"))
     with open(os.path.join(d, "policy.yaml"), "w") as f:
         f.write(open(policy).read())
     dump(os.path.join(d, "kyverno-test.json"), {
         "apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Test", "metadata": {"name": name},
-        "policies": ["policy.yaml"], "resources": ["resource.json"], "context": "context.json", "userinfo": "userinfo.json",
+        "policies": ["policy.yaml"], "resources": ["resource.json"], "crds": ["crd-apps.yaml", "crd-definitions.yaml"], "context": "context.json", "userinfo": "userinfo.json",
         "results": [{"policy": "krateo-definition-delete-guard", "isValidatingPolicy": True, "kind": "CompositionDefinition",
                      "resources": [NAME], "operation": "DELETE", "result": want}]})
     os.rename(os.path.join(d, "kyverno-test.json"), os.path.join(d, "kyverno-test.yaml"))
