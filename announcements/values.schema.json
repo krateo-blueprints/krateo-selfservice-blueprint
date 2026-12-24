@@ -31,6 +31,11 @@
           "type": "array",
           "items": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
           "description": "Aggregating roles the tenant read ClusterRole joins. Empty renders no such ClusterRole."
+        },
+        "titleKey": {
+          "type": "string",
+          "pattern": "^(app\\.capabilities\\.[a-z0-9]+(-[a-z0-9]+)*\\.[a-z0-9]+(-[a-z0-9]+)*)?$",
+          "description": "Optional translation key of the capability's title (annotation krateo.io/title-key), app.capabilities.titles.<name>. Empty: no annotation."
         }
       }
     },
