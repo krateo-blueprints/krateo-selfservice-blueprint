@@ -314,9 +314,9 @@ o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web
 CMP="/api/v1/namespaces/krateo-system/configmaps/blueprint-rollout"
 raw "rollout guard: lowering a stage" PATCH "$CMP" '{"data":{"web.stage":"platform"}}' --as=admin-a --as-group=admins
 raw "rollout guard: removing a tenant" PATCH "$CMP" '{"data":{"web.tenants":"aa.user"}}' --as=admin-a --as-group=admins
-raw "record rule 01 (a name a platform component uses)" POST "/api/v1/namespaces/$RECNS/configmaps" '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"blueprint-record-openstack"},"data":{"registered.by":"admin-a","registered.at":"2026-12-05T08:00:00Z","chart.url":"oci://example/openstack"}}' --as=admin-a --as-group=admins
+raw "record rule 01 (a name a platform component uses)" POST "/api/v1/namespaces/$RECNS/configmaps" '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"blueprint-record-openstack"},"data":{"registered.by":"admin-a","registered.at":"2026-12-05T08:00:00Z","chart.url":"oci://example/openstack","chart.version":"1.0.0","chart.digest":"'"$DIG"'","chart.by":"admin-a","chart.at":"2026-12-05T08:00:00Z"}}' --as=admin-a --as-group=admins
 record w62
-raw "record rule 62 (another approver changes an undecided submission)" PATCH "/api/v1/namespaces/$RECNS/configmaps/blueprint-record-w62" '{"data":{"chart.usage":"[{\"name\":\"cpu\",\"unit\":\"core\",\"kind\":\"gauge\"}]"}}' --as=admin-b --as-group=admins --as-group="$STEPUP"
+raw "record rule 62 (another approver changes an undecided submission)" PATCH "/api/v1/namespaces/$RECNS/configmaps/blueprint-record-w62" '{"data":{"chart.usage":"[{\"name\":\"cpu\",\"unit\":\"core\",\"kind\":\"gauge\"}]","chart.by":"admin-b","chart.at":"2026-12-24T09:00:00Z"}}' --as=admin-b --as-group=admins --as-group="$STEPUP"
 raw "second factor: approving a version without the level group" PATCH "/api/v1/namespaces/$RECNS/configmaps/blueprint-record-w62" "{\"data\":{\"approved.by\":\"admin-b\",\"approved.at\":\"2026-12-05T10:00:00Z\",\"approved.version\":\"1.0.0\",\"approved.digest\":\"$DIG\"}}" --as=admin-b --as-group=admins
 
 step "8. The way back: the previous charts (PREVIOUS_DIR holds blueprint-rollout and blueprint-sandbox of the previous release) run on this cluster"
