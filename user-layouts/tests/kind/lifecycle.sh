@@ -5,20 +5,20 @@
 # kubeconfig, every kubectl/helm call names it, and it never reads a Secret's content (the trigger Secrets it
 # creates carry labels and an annotation, no data).
 #
-# Two GeneratingPolicies on one trigger: krateo-user-layouts (the ConfigMap, synchronize OFF) and
-# krateo-user-layouts-access (Role + RoleBinding, synchronize ON), plus a DeletingPolicy for the ConfigMap and
-# as a backstop. What this proves:
+# Two GeneratingPolicies on one trigger, both with synchronize OFF: krateo-user-layouts (the ConfigMap) and
+# krateo-user-layouts-grant (Role + RoleBinding), plus the DeletingPolicy that removes (the one mechanism).
+# tests/kind/removal.sh covers the no-access removal and the update from the synchronizing policy. What this proves:
 #   upgrade      from the previous chart (PREV_REF): a removed user's orphans from BEFORE the upgrade are removed,
 #                live users' layout data is untouched, a legacy user removed after the upgrade loses all three
 #                objects, a legacy user can be migrated to the synchronized path
-#   (a)          trigger deleted -> Role + RoleBinding gone within seconds (latency measured), ConfigMap at the sweep
+#   (a)          trigger deleted -> Role, RoleBinding and ConfigMap gone at the sweep (latency measured)
 #   (b)          layout data written by another field manager is byte-identical through re-triggers, a policy
 #                re-apply, a chart re-apply and sweeps, with zero ConfigMap writes (resourceVersion unchanged)
 #   (c)          no write loop: Role, RoleBinding and ConfigMap resourceVersions unchanged over a 3 minute idle
-#   (d)          a hand edit of the RoleBinding is reverted
+#   (d)          a hand edit of the RoleBinding is NOT reverted at once, and is put back at the next sign-in
 #   (e)          recreating the Secret regenerates all three
-#   (f)          planted control: with synchronize off on the access policy and no DeletingPolicy, the RoleBinding
-#                survives the trigger deletion, so (a)'s assertion can fail
+#   (f)          planted control: with no DeletingPolicy the RoleBinding survives the trigger deletion, so (a)'s
+#                assertion can fail
 #   (g)          fail closed: with the cleanup controller's Secret read removed, the ConfigMap is kept
 #   (h)          a live user is untouched throughout
 # Needs kind, kubectl, helm, python3, git and docker on PATH, and the history to include PREV_REF.
@@ -89,7 +89,7 @@ ok "render: two GeneratingPolicies; the DeletingPolicy renders by default and no
 mkdir "$work/prev"; git -C "$repo" archive "$prev_ref" user-layouts | tar -x -C "$work/prev" || die "cannot read the previous chart at $prev_ref (needs full git history)"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/prev/user-layouts/Chart.yaml"
 H template ul "$work/prev/user-layouts" > "$work/prev.yaml"
-grep -q 'krateo-user-layouts-access' "$work/prev.yaml" && die "PREV_REF=$prev_ref already has the access policy; it is not the previous chart"
+grep -q 'krateo-user-layouts-grant' "$work/prev.yaml" && die "PREV_REF=$prev_ref already has the access policy; it is not the previous chart"
 render > "$work/all.yaml"
 
 docker pull -q "$node_image" >/dev/null
@@ -112,12 +112,12 @@ for h in "$HA" "$HB" "$HO"; do wait_count "$h" 3 90 || die "previous chart: $h n
 write_layout "$HA" '{\"widgets\":[\"a\"],\"owner\":\"A\"}'; write_layout "$HB" '{\"widgets\":[\"b\"],\"owner\":\"B\"}'
 K -n krateo-system delete secret "$O-clientconfig" >/dev/null
 sleep 25
-[ "$(count "$HO")" = 3 ] || die "defect not reproduced: the previous chart removed the orphan"
-ok "previous chart installed: A, B, and O whose Secret was deleted; O's 3 objects survive (the defect)"
+[ "$(count "$HO")" = 3 ] || die "the previous chart removed the orphan"
+ok "previous chart installed: A, B, and O whose Secret was deleted; O's 3 objects survive"
 a_hash="$(data_hash "$HA")"; b_hash="$(data_hash "$HB")"; a_cm_rv="$(rv configmap "$HA")"; b_cm_rv="$(rv configmap "$HB")"
 
 applyc "$work/all.yaml"
-K wait --for=jsonpath='{.status.conditionStatus.ready}'=true generatingpolicy/krateo-user-layouts-access --timeout=180s || die "the access policy is not ready"
+K wait --for=jsonpath='{.status.conditionStatus.ready}'=true generatingpolicy/krateo-user-layouts-grant --timeout=180s || die "the access policy is not ready"
 wait_count "$HO" 0 $((sweep_s * 3 + 60)) || die "after the upgrade, O's orphans ($(count "$HO") left) were not removed"
 ok "upgrade: the orphans from before the upgrade (O's Role, RoleBinding and ConfigMap) are removed by the DeletingPolicy"
 [ "$(data_hash "$HA")" = "$a_hash" ] && [ "$(data_hash "$HB")" = "$b_hash" ] && [ "$(rv configmap "$HA")" = "$a_cm_rv" ] && [ "$(rv configmap "$HB")" = "$b_cm_rv" ] || die "the upgrade touched a live user's layout"
@@ -133,14 +133,14 @@ ok "upgrade: a legacy user removed after the upgrade loses all three objects (by
 # Migration of a legacy user to the synchronized path: delete the legacy Role and RoleBinding, touch the Secret.
 K -n "$NS" delete role,rolebinding "$HB" >/dev/null; K -n krateo-system annotate secret "$B-clientconfig" touch=migrate --overwrite >/dev/null
 wait_access "$HB" 2 60 || die "B's Role and RoleBinding were not regenerated"
-[ "$(polname rolebinding "$HB")" = krateo-user-layouts-access ] && [ "$(data_hash "$HB")" = "$b_hash" ] || die "migration: B's RoleBinding is not owned by the access policy, or B's data changed"
+[ "$(polname rolebinding "$HB")" = krateo-user-layouts-grant ] && [ "$(data_hash "$HB")" = "$b_hash" ] || die "migration: B's RoleBinding is not owned by the access policy, or B's data changed"
 ok "migration: B's legacy Role and RoleBinding deleted and the Secret touched: regenerated under the access policy, B's data intact"
 
 # ================= users X and Y on the new policies =================
 X=xena; Y=yuri; HX="$(hex $X)"; HY="$(hex $Y)"
 trigger "$X"; trigger "$Y"
 wait_count "$HX" 3 90 || die "X's objects were not generated"; wait_count "$HY" 3 90 || die "Y's objects were not generated"
-[ "$(polname rolebinding "$HX")" = krateo-user-layouts-access ] && [ "$(polname role "$HX")" = krateo-user-layouts-access ] && [ "$(polname configmap "$HX")" = krateo-user-layouts ] || die "unexpected policy labels on X's objects"
+[ "$(polname rolebinding "$HX")" = krateo-user-layouts-grant ] && [ "$(polname role "$HX")" = krateo-user-layouts-grant ] && [ "$(polname configmap "$HX")" = krateo-user-layouts ] || die "unexpected policy labels on X's objects"
 [ "$(K -n "$NS" get rolebinding "$HX" -o jsonpath='{.subjects[0].kind}/{.subjects[0].name}')" = "User/$X" ] || die "X's RoleBinding subject is not User/$X"
 [ "$(K -n "$NS" get role "$HX" -o jsonpath='{.rules[0].resourceNames[0]}/{.rules[0].verbs}')" = "$HX/[\"get\",\"update\",\"patch\"]" ] || die "X's Role is not get/update/patch on its one ConfigMap"
 ok "X and Y generated: Role+RoleBinding by the access policy, ConfigMap by the layout policy; RoleBinding subject is exactly User/$X"
@@ -149,7 +149,7 @@ x_hash="$(data_hash "$HX")"; y_hash="$(data_hash "$HY")"
 
 # (b) live users: re-triggers, policy re-apply, chart re-apply
 for i in 1 2 3 4 5; do for u in "$X" "$Y" "$B"; do K -n krateo-system annotate secret "$u-clientconfig" "touch=$i" --overwrite >/dev/null; done; sleep 4; done
-K annotate generatingpolicy krateo-user-layouts touch=reapply --overwrite >/dev/null; K annotate generatingpolicy krateo-user-layouts-access touch=reapply --overwrite >/dev/null
+K annotate generatingpolicy krateo-user-layouts touch=reapply --overwrite >/dev/null; K annotate generatingpolicy krateo-user-layouts-grant touch=reapply --overwrite >/dev/null
 render > "$work/again.yaml"; K apply -f "$work/again.yaml" >/dev/null
 sleep 30
 wait_sweeps 3
@@ -167,19 +167,21 @@ for h in "$HX" "$HY" "$HB"; do for k in configmap role rolebinding; do
   i=$((i + 1)); done; done
 ok "(c) no write loop: the ConfigMap, Role and RoleBinding of X, Y and B kept their resourceVersions over a 180s idle (3 sweeps)"
 
-# (d) a hand edit of the RoleBinding is reverted
+# (d) a hand edit of the RoleBinding is not reverted at once (no synchronize); the next sign-in puts it back
 edited="$(K -n "$NS" patch rolebinding "$HX" --type=json -p '[{"op":"replace","path":"/subjects/0/name","value":"mallory"}]' --field-manager=hand -o jsonpath='{.subjects[0].name}')"
 [ "$edited" = mallory ] || die "the hand edit did not apply"
-deadline=$((SECONDS + 60)); until [ "$(K -n "$NS" get rolebinding "$HX" -o jsonpath='{.subjects[0].name}')" = "$X" ]; do [ "$SECONDS" -lt "$deadline" ] || die "(d) the hand edit of X's RoleBinding was not reverted in 60s"; sleep 1; done
-ok "(d) a hand edit of X's RoleBinding (subject -> mallory) was reverted to User/$X"
+sleep 20
+[ "$(K -n "$NS" get rolebinding "$HX" -o jsonpath='{.subjects[0].name}')" = mallory ] || die "(d) the hand edit was reverted without a sign-in: something still synchronizes"
+K -n krateo-system annotate secret "$X-clientconfig" touch=signin --overwrite >/dev/null
+deadline=$((SECONDS + 60)); until [ "$(K -n "$NS" get rolebinding "$HX" -o jsonpath='{.subjects[0].name}')" = "$X" ]; do [ "$SECONDS" -lt "$deadline" ] || die "(d) the hand edit of X's RoleBinding was not put back by the next sign-in in 60s"; sleep 1; done
+ok "(d) a hand edit of X's RoleBinding (subject -> mallory) stays until the next sign-in, which puts back User/$X"
 
-# (a) trigger deleted: Role + RoleBinding go at once, the ConfigMap at the sweep. Y is untouched (h).
+# (a) trigger deleted: Role, RoleBinding and ConfigMap go at the sweep. Y is untouched (h).
 L0="$(now)"; K -n krateo-system delete secret "$X-clientconfig" >/dev/null
-wait_access "$HX" 0 60 || die "(a) X's Role and RoleBinding survived the trigger deletion for 60s"
+wait_access "$HX" 0 $((sweep_s * 3 + 60)) || die "(a) X's Role and RoleBinding survived the trigger deletion for $((sweep_s * 3 + 60))s"
 lat="$(python3 -c "print(f'{$(now) - $L0:.1f}')")"
-[ "$(K -n "$NS" get configmap "$HX" -o name 2>/dev/null | wc -l | tr -d ' ')" = 1 ] || echo "note: X's ConfigMap was already swept"
 wait_count "$HX" 0 $((sweep_s * 3 + 60)) || die "(a) X's ConfigMap was not removed by the sweep"
-ok "(a) X's Secret deleted: Role and RoleBinding gone in ${lat}s (Kyverno synchronize), ConfigMap gone at the next sweep"
+ok "(a) X's Secret deleted: Role, RoleBinding and ConfigMap gone at the sweep (Role and RoleBinding after ${lat}s)"
 [ "$(count "$HY")" = 3 ] && [ "$(data_hash "$HY")" = "$y_hash" ] && [ "$(count "$HB")" = 3 ] && [ "$(data_hash "$HB")" = "$b_hash" ] || die "(h) Y or B changed when X was removed"
 ok "(h) Y and B untouched when X was removed"
 
@@ -202,28 +204,30 @@ rules="$(K -n "$NS" get role krateo-user-layouts:kyverno-background -o jsonpath=
 echo "$rules" | grep -q '"roles","rolebindings"\] \[.*"delete"' || die "the chart does not grant delete on Roles and RoleBindings in the layouts namespace"
 echo "$rules" | grep '"configmaps"' | grep -q delete && die "the chart grants delete on ConfigMaps"
 [ "$(K get clusterrole krateo-user-layouts:kyverno-background-rbac-read -o jsonpath='{.rules[0].verbs}')" = '["get","list","watch"]' ] || die "the cluster-wide Role/RoleBinding grant is not read-only"
-ok "grants: cleanup controller get Secrets in krateo-system only; background controller reads Roles/RoleBindings cluster-wide, its own Role deletes only Roles and RoleBindings, in the layouts namespace"
+[ "$(can get namespaces)" = yes ] || die "the cleanup controller cannot get namespaces"
+[ "$(can get configmaps/trial-ledger -n krateo-system)" = yes ] || die "the cleanup controller cannot get the ledger"
+[ "$(can delete rolebindings -n "$NS")" = yes ] && [ "$(can list rolebindings -n "$NS")" = yes ] || die "the cleanup controller cannot list and delete RoleBindings in the layouts namespace"
+ok "grants: cleanup controller get Secrets in krateo-system only, get the ledger and namespaces, list and delete the three kinds in the layouts namespace; background controller as before"
 
 # ---- (g) fail closed for the ConfigMap sweep: no Secret read, Y removed ----
 K -n krateo-system delete role,rolebinding krateo-user-layouts:kyverno-cleanup-trigger-read >/dev/null
 [ "$(can get secrets -n krateo-system)" = no ] || die "the Secret read was not removed"
 K -n krateo-system delete secret "$Y-clientconfig" >/dev/null
-wait_access "$HY" 0 60 || die "Y's Role and RoleBinding were not removed by synchronize"
 deadline=$((SECONDS + 150)); until [ "$(denied)" -gt 0 ]; do [ "$SECONDS" -lt "$deadline" ] || die "no sweep hit the forbidden lookup within 150s, the denied arm proved nothing"; sleep 3; done
 sleep 5
-[ "$(K -n "$NS" get configmap "$HY" -o name | wc -l | tr -d ' ')" = 1 ] || die "(g) Y's ConfigMap was deleted while the Secret lookup was forbidden: the policy fails open"
-ok "(g) FAIL CLOSED, denied sweep 1: Y removed (Role and RoleBinding gone by synchronize), Secret read denied ($(denied) permission errors): the ConfigMap is kept"
+[ "$(count "$HY")" = 3 ] || die "(g) Y lost an object while the Secret lookup was forbidden ($(count "$HY") of 3 left): the policy fails open"
+ok "(g) FAIL CLOSED, denied sweep 1: Y's Secret deleted, Secret read denied ($(denied) permission errors): the ConfigMap, Role and RoleBinding are all kept"
 restart_deploy kyverno-cleanup-controller
 deadline=$((SECONDS + 150)); until [ "$(denied)" -gt 0 ]; do [ "$SECONDS" -lt "$deadline" ] || die "the restarted cleanup controller did not sweep (denied) within 150s"; sleep 3; done
 sleep 5
-[ "$(K -n "$NS" get configmap "$HY" -o name | wc -l | tr -d ' ')" = 1 ] || die "(g) Y's ConfigMap was deleted during the second denied sweep"
+[ "$(count "$HY")" = 3 ] || die "(g) Y lost an object during the second denied sweep"
 [ "$(count "$HB")" = 3 ] && [ "$(count "$HX")" = 3 ] || die "a live user lost objects during the denied sweeps"
-ok "(g) FAIL CLOSED, denied sweep 2 (fresh cleanup controller): the ConfigMap is kept; live users untouched"
+ok "(g) FAIL CLOSED, denied sweep 2 (fresh cleanup controller): all three kept; live users untouched"
 K apply -f "$work/all.yaml" >/dev/null
 [ "$(can get secrets -n krateo-system)" = yes ] || die "the Secret read was not restored"
 restart_deploy kyverno-cleanup-controller
-deadline=$((SECONDS + 150)); until ! K -n "$NS" get configmap "$HY" >/dev/null 2>&1; do [ "$SECONDS" -lt "$deadline" ] || die "Y's ConfigMap was not deleted after the grant came back and the cleanup controller restarted"; sleep 3; done
-ok "(g) grant restored and cleanup controller restarted: Y's ConfigMap deleted"
+deadline=$((SECONDS + 150)); until [ "$(count "$HY")" = 0 ]; do [ "$SECONDS" -lt "$deadline" ] || die "Y's objects were not deleted after the grant came back and the cleanup controller restarted"; sleep 3; done
+ok "(g) grant restored and cleanup controller restarted: Y's three objects deleted"
 
 # ---- backstop: a trigger deleted while the background controller's in-memory cache is empty ----
 W=walt; HW="$(hex $W)"
@@ -231,30 +235,20 @@ trigger "$W"; wait_count "$HW" 3 90 || die "W's objects were not generated"
 restart_deploy kyverno-background-controller
 K -n krateo-system delete secret "$W-clientconfig" >/dev/null
 sleep 15
-echo "OBSERVED: W's Secret deleted right after a background controller restart: $(count "$HW") of 3 objects left after 15s (synchronize's cache is in memory; whether it is empty at that moment is a race)"
-wait_count "$HW" 0 $((sweep_s * 3 + 60)) || die "W's objects ($(count "$HW") left) were not removed, by synchronize or by the DeletingPolicy backstop"
-ok "backstop: W's objects are gone either way (synchronize, or the DeletingPolicy when the restarted background controller had no cache)"
+wait_count "$HW" 0 $((sweep_s * 3 + 60)) || die "W's objects ($(count "$HW") left) were not removed by the DeletingPolicy"
+ok "a Secret deleted right after a background controller restart: W's objects are removed by the DeletingPolicy"
 
-# ---- (f) planted control: no synchronize and no DeletingPolicy -> the RoleBinding survives ----
+# ---- (f) planted control: no DeletingPolicy -> the Role and RoleBinding survive the trigger deletion ----
 K delete deletingpolicy krateo-user-layouts-gc >/dev/null
-render --set gc.enabled=false | python3 -c '
-import sys
-t=sys.stdin.read()
-i=t.index("name: krateo-user-layouts-access")
-j=t.index("synchronize:\n      enabled: true", i)
-sys.stdout.write(t[:j]+"synchronize:\n      enabled: false"+t[j+len("synchronize:\n      enabled: true"):])' > "$work/nosync.yaml"
-K apply -f "$work/nosync.yaml" >/dev/null
-sleep 5
-[ "$(K get generatingpolicy krateo-user-layouts-access -o jsonpath='{.spec.evaluation.synchronize.enabled}')" = false ] || die "the control policy is not sync-off"
 Z=zed; HZ="$(hex $Z)"
 trigger "$Z"; wait_count "$HZ" 3 90 || die "Z's objects were not generated"
 K -n krateo-system delete secret "$Z-clientconfig" >/dev/null
 sleep 30
-[ "$(access_count "$HZ")" = 2 ] || die "planted control: with synchronize off Z's Role and RoleBinding were removed anyway, so (a)'s assertion cannot tell"
-ok "(f) planted control: synchronize off and no DeletingPolicy: Z's Role and RoleBinding survive the trigger deletion for 30s ((a)'s assertion fails as it must)"
+[ "$(access_count "$HZ")" = 2 ] || die "planted control: with no DeletingPolicy Z's Role and RoleBinding were removed anyway, so (a)'s assertion cannot tell"
+ok "(f) planted control: no DeletingPolicy: Z's Role and RoleBinding survive the trigger deletion for 30s ((a)'s assertion fails as it must)"
 K apply -f "$work/all.yaml" >/dev/null
 wait_count "$HZ" 0 $((sweep_s * 3 + 60)) || die "Z's orphans were not removed once the chart was restored"
-ok "chart restored: Z's orphans removed by the DeletingPolicy backstop"
+ok "chart restored: Z's orphans removed by the DeletingPolicy"
 
 # ---- (h) the live user was untouched throughout ----
 [ "$(count "$HB")" = 3 ] && [ "$(data_hash "$HB")" = "$b_hash" ] || die "(h) B changed during the run"

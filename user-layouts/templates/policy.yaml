@@ -21,8 +21,11 @@ lowercase hex. A consumer computes the same value, see the vectors in docs/user-
 TWO GeneratingPolicies on the same trigger, both generating into the layouts namespace (a Helm template
 creates it, not the policy). They are split because they need opposite synchronize settings:
   - krateo-user-layouts          the ConfigMap only. synchronize OFF.
-  - krateo-user-layouts-access   the Role and RoleBinding. synchronize ON: Kyverno deletes them when the
-                                 trigger Secret is deleted, and reverts a hand edit. They hold no user data.
+  - krateo-user-layouts-grant   the Role and RoleBinding. synchronize OFF as well: this policy creates and
+                                 updates them at a sign-in or a scan, and creates nothing for a person with no
+                                 access. They are removed by the DeletingPolicy in templates/gc.yaml, which is the
+                                 one mechanism that removes (a person with no access, a deleted session Secret).
+                                 A hand edit is put back at the next sign-in or scan, not at once.
 Generated:
   - ConfigMap dashboard-<hex>, label krateo.io/layout-owner=<hex>, annotation
     krateo.io/layout-username=<username>, and NO data key. This is deliberate. The policy applies
@@ -40,6 +43,7 @@ Why the ConfigMap policy never deletes: with synchronize on, Kyverno 1.19.2 watc
 object and reverts any change to it by writing back the object it generated (pkg/background/gpol/
 dynamic_watcher.go handleUpdate/revertDownstream), which wipes the `data` the portal writes. So a
 removed person's ConfigMap is removed by the DeletingPolicy in templates/gc.yaml.
+The Role and RoleBinding do not synchronize either. One mechanism creates (these policies), one removes (the DeletingPolicy).
 orphanDownstreamOnPolicyDelete is on for both policies, so deleting a policy never deletes anyone's objects.
 */}}
 {{- include "user-layouts.validate" . }}
@@ -77,27 +81,28 @@ spec:
             })
           }
         ]
-{{ include "user-layouts.noAccessVariables" . | indent 4 }}
+{{ include "user-layouts.noAccessVariables" (dict "ctx" . "secret" "object") | indent 4 }}
   generate:
     - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.noAccess ? [] : variables.layout)'
 ---
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
-  name: krateo-user-layouts-access
+  name: krateo-user-layouts-grant
   annotations:
     policies.kyverno.io/title: Per-person dashboard layouts (access)
     policies.kyverno.io/description: >-
       Generates, for each human's canonical authn session Secret, the Role and RoleBinding that let
-      that person get, update and patch only their ConfigMap dashboard-<hex>. Synchronize is on:
-      Kyverno deletes them when the session Secret is deleted and reverts a hand edit.
+      that person get, update and patch only their ConfigMap dashboard-<hex>. Synchronize is off:
+      the DeletingPolicy krateo-user-layouts-gc removes them (a deleted session Secret, a person with no access),
+      and a hand edit is put back at the next sign-in or scan.
 spec:
   useServerSideApply: true
   evaluation:
     generateExisting:
       enabled: true
     synchronize:
-      enabled: true
+      enabled: false
     orphanDownstreamOnPolicyDelete:
       enabled: true
 {{ include "user-layouts.trigger" . | indent 2 }}
@@ -118,6 +123,6 @@ spec:
             "subjects": dyn([{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": variables.user}])
           }
         ]
-{{ include "user-layouts.noAccessVariables" . | indent 4 }}
+{{ include "user-layouts.noAccessVariables" (dict "ctx" . "secret" "object") | indent 4 }}
   generate:
     - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.noAccess ? [] : variables.access)'
