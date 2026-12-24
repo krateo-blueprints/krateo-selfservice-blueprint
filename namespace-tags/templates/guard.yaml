@@ -34,7 +34,7 @@ spec:
         variables.newLabels.filter(k, !(k in variables.oldLabels) || variables.oldLabels[k] != variables.newLabels[k])
         + variables.oldLabels.filter(k, !(k in variables.newLabels))
   validations:
-    - expression: "request.operation == 'UPDATE' && request.subResource == ''"
+    - expression: "request.operation == 'UPDATE' && (!has(request.subResource) || request.subResource == '')"
       message: "the namespace tag setter may only change labels of a namespace"
     - expression: {{ printf "oldObject.metadata.?labels[?%s].orValue('') == 'true' && object.metadata.?labels[?%s].orValue('') == 'true'" $tl $tl | quote }}
       message: "the namespace tag setter may only change tenant namespaces"

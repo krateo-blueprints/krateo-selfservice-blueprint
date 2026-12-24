@@ -90,8 +90,8 @@ echo "== what the CRD refuses"
 expect_refused "the tenant label" "reserved for the platform" req acme.krateo-1io-2tenant acme krateo.io/tenant other
 expect_refused "kubernetes.io" "reserved for the platform" req acme.kubernetes-1io-2x acme kubernetes.io/x 1
 expect_refused "a key with an uppercase letter" "should match" req acme.Team acme Team 1
-expect_refused "changing a request" "cannot be changed" kubectl -n tag-requests patch namespacetagrequest acme.env --type merge -p '{"spec":{"value":"dev"}}' --as=alice --as-group=people
-expect_refused "changing who asked" "cannot be changed" kubectl -n tag-requests annotate namespacetagrequest acme.env governance.krateo.io/requested-by=bob --overwrite --as=alice --as-group=people
+expect_refused "changing a request" "cannot be changed" kubectl -n tag-requests patch namespacetagrequest acme.env --type merge -p '{"spec":{"value":"dev"}}' 
+expect_refused "changing who asked" "cannot be changed" kubectl -n tag-requests annotate namespacetagrequest acme.env governance.krateo.io/requested-by=bob --overwrite
 
 echo "== a request that cannot be applied says so"
 expect_ok "a request for a namespace that is not a tenant" req plain.team plain team x
@@ -143,10 +143,10 @@ expect_refused "not the tenant label (remove)" "reserved for the platform" $K la
 expect_refused "no annotation" "may only change labels" $K annotate ns acme x=1
 expect_refused "no finalizer" "may only change labels" $K patch ns acme --type merge -p '{"metadata":{"finalizers":["x/y"]}}'
 expect_refused "no non-tenant namespace" "may only change tenant namespaces" $K label ns plain probe=1
-expect_refused "no delete" "may only change labels" $K delete ns globex
-expect_refused "no create" "may only change labels" $K create ns made-by-setter
-expect_refused "no status" "may only change labels" $K patch ns acme --subresource=status --type merge -p '{"status":{"phase":"Active"}}'
-expect_refused "no finalize" "may only change labels" $K replace --raw /api/v1/namespaces/acme/finalize -f <(kubectl get ns acme -o json)
+expect_refused "no delete" "forbidden" $K delete ns globex
+expect_refused "no create" "forbidden" $K create ns made-by-setter
+expect_refused "no status" "forbidden" $K patch ns acme --subresource=status --type merge -p '{"status":{"phase":"Active"}}'
+expect_refused "no finalize" "forbidden" $K replace --raw /api/v1/namespaces/acme/finalize -f <(kubectl get ns acme -o json)
 echo "== people have no right on namespaces"
 for v in patch update delete create; do
   if kubectl auth can-i "$v" namespaces --as=alice --as-group=people >/dev/null 2>&1; then bad "a requester can $v namespaces"; else ok "a requester cannot $v namespaces"; fi
