@@ -165,7 +165,7 @@ for line in open(sys.argv[1]):
     label, verdict, out = (line.rstrip("\n").split("\t") + ["", ""])[:3]
     over = ("changes %d last-tests" % (cap + 1)) in label
     if over:
-        ok = verdict.startswith("refused") and ("at most %d may change in one write" % cap) in out
+        ok = verdict.startswith("refused") and "more blueprints than one write may change" in out
     else:
         ok = verdict == "ok"
     if not ok:

@@ -86,11 +86,13 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [child-composition-status](./child-composition-status.md): the child as a composition: `status.runningImages`, `runningImagesByComposition` and `childPlatform`
   read from the pods vcluster syncs to the host, the statusDataTemplate entries, the RBAC identity and grant, and what the host cannot see.
 - [child-access](./child-access.md): a read-only identity in each child, a kubeconfig Secret for it on the parent, and `status.childAccess` (off by default)
+- [owner-membership-by-account-id](./owner-membership-by-account-id.md): the owner's membership bound to the account's id, the stages `off`, `add`, `switch` of `parent-sso-membership-by-id`, their order and checks
 - [child-platform-status](./child-platform-status.md): the `child-platform-status` chart, a page in each child portal that shows the child installer's
   version and Ready condition and the compositions that are not Ready, read inside the child; why the installer's own CompositionDefinition cannot project
   them, the RBAC, the field shape and the demo test plan.
 - [child-agent-gateway](./child-agent-gateway.md): why the Autopilot rail 404ed in a child and the fix: each child with agents runs its
   own agent gateway, exposed by the tenant edge on `agent.<tenant>.<domain>`; TLS, DNS, token validation, quota, live check.
+- [child-assistants-network](./child-assistants-network.md): network rules for the assistants, their tool servers, controller, dashboard and database - each admits only the callers it needs; why on the host, how the every-pod policy gives way, the safe upgrade order.
 - [log](./log.md) — curated history, including the k3k → vcluster migration.
 - [llms.txt](./llms.txt) — the version-pinned doc index of this bundle.
 

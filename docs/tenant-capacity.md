@@ -66,7 +66,7 @@ Kyverno nor the chart needs a restart.
 At capacity:
 
 ```text
-the platform is at capacity: <count> of <limit> Krateo instances are running. Ask a platform admin for room, or delete one of yours.
+the platform has reached the number of Krateo instances it allows, so no new one can be created now. Ask a platform admin to raise the limit (key max-children of krateo-system/selfservice-platform, see docs/tenant-capacity.md), or delete one of yours.
 ```
 
 With an invalid `max-children`:

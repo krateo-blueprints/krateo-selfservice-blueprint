@@ -698,10 +698,10 @@ H64=$(printf 'a%.0s' $(seq 64))
 step "14c. ARM (c) a record that mixes the shapes is refused by the record guard"
 o=$(mixrec rmix "https://$HELM_HOST/ok/rpass" chart.digest "sha256:$H64")
 contains "$o" "never mixed" "ARM c: an https:// record carrying chart.digest (the OCI manifest digest) is refused: the two are never mixed"
-echo "ARM c.1 guard answer: $(grep -o 'blueprint-rollout: rmix: [^"]*' <<<"$o" | head -1)"
+echo "ARM c.1 guard answer: $(grep -o 'blueprint-rollout: [^"]*' <<<"$o" | head -1)"
 o=$(mixrec rmix "oci://$REG_HOST/charts/rmix" chart.archiveDigest "sha256:$H64")
 contains "$o" "never mixed" "ARM c: an oci:// record carrying chart.archiveDigest is refused: the two are never mixed"
-echo "ARM c.2 guard answer: $(grep -o 'blueprint-rollout: rmix: [^"]*' <<<"$o" | head -1)"
+echo "ARM c.2 guard answer: $(grep -o 'blueprint-rollout: [^"]*' <<<"$o" | head -1)"
 o=$(mixrec rmix "http://$HELM_HOST/ok/rpass" chart.archiveDigest "sha256:$H64")
 contains "$o" "plain http:// is not accepted" "ARM c: an http:// chart url is refused"
 o=$(mixrec rmix "https://$HELM_HOST/ok/rpass" chart.archiveDigest "$H64")

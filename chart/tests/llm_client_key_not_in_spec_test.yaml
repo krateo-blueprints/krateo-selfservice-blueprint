@@ -33,7 +33,7 @@ kubernetesProvider:
         llm-gateway-url: https://llm.platform.test/v1
     - apiVersion: v1
       kind: Namespace
-      metadata: {name: tenant-acme, creationTimestamp: "2026-11-01T00:00:00Z"}
+      metadata: {name: tenant-acme, uid: uid-tenant-acme, creationTimestamp: "2026-11-01T00:00:00Z"}
     - apiVersion: v1
       kind: Secret
       metadata: {name: acme-llm-client, namespace: tenant-acme}

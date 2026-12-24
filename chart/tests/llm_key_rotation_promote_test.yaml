@@ -39,6 +39,7 @@ kubernetesProvider:
       kind: Namespace
       metadata:
         name: tenant-acme
+        uid: uid-tenant-acme
         creationTimestamp: "2026-11-01T00:00:00Z"
     - apiVersion: v1
       kind: Secret

@@ -1,0 +1,52 @@
+# Assistants OFF (full isolation): nothing of docs/child-assistants-network.md renders, and the every-pod policy is unchanged:
+# every pod, both halves, no carve-out.
+suite: assistants off - the tenant isolation policy is what it was
+templates:
+  - templates/networkpolicy-assistants.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.agents.enabled: false
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        os-interface: internal
+        underlay-mtu: "1460"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+tests:
+  - it: no document of the assistants' network rules
+    template: templates/networkpolicy-assistants.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the every-pod policy selects every pod and carries both halves
+    template: templates/networkpolicy.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: metadata.name, value: acme-tenant-isolation}
+      - equal: {path: spec.podSelector, value: {}}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - lengthEqual: {path: spec.egress, count: 4}

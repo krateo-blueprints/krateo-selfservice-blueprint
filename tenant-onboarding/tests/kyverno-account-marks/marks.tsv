@@ -1,0 +1,15 @@
+# user	issuer	id	conflict
+# What each trigger's namespace must carry in the generated output. The rest of the expected objects is the one of
+# tests/kyverno/generated/example-user.yaml with the name replaced: hack/kyverno-test.sh builds them, so this directory keeps no Role.
+alice	https://keycloak.cmp.example.test/realms/krateo	0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e	
+bob	https://keycloak.cmp.example.test/realms/krateo	0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e	
+carol	https://keycloak.cmp.example.test/realms/krateo	11111111-2222-4333-8444-555555555555	true
+dave			
+erin			
+frank			
+gina			
+hank	https://other.example.test/realms/x	0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e	true
+ivan			
+judy			
+kate	https://keycloak.cmp.example.test/realms/krateo	f:3a1c9d52-0000-4000-8000-00000000abcd:someone	
+lena	https://keycloak.cmp.example.test/realms/krateo	0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e	true

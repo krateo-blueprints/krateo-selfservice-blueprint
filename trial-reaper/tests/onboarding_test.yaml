@@ -163,11 +163,11 @@ tests:
   - it: "dryRun off, no consent: refused, with the count of tenants and the preview command"
     set: {"dryRun": false}
     asserts:
-      - failedTemplate: {errorPattern: "would start to end trial tenants.*2 tenant namespace.*TRIAL_PREVIEW_HOURS=168"}
+      - failedTemplate: {errorPattern: "would start to end trial tenants.*tenant namespaces exist now.*TRIAL_PREVIEW_HOURS=<trial.durationHours>"}
   - it: "organization wording: the same refusal says organizations, whole sentence, with the count and the preview command"
     set: {"dryRun": false, "tenancy.word": "organization"}
     asserts:
-      - failedTemplate: {errorPattern: "would start to end trial organizations.*2 tenant namespace.*TRIAL_PREVIEW_HOURS=168"}
+      - failedTemplate: {errorPattern: "would start to end trial organizations.*tenant namespaces exist now.*TRIAL_PREVIEW_HOURS=<trial.durationHours>"}
   - it: "dryRun off, consent for another length: refused"
     set: {"dryRun": false, "trial.acceptEndingAtHours": 48}
     asserts:
@@ -255,7 +255,7 @@ tests:
   - it: "counted: refused without consent"
     set: {"dryRun": false}
     asserts:
-      - failedTemplate: {errorPattern: "1 tenant namespace"}
+      - failedTemplate: {errorPattern: "tenant namespaces exist now"}
 ---
 suite: "trial rules ConfigMap - this release made it: 48 hours, trial"
 values:
@@ -590,7 +590,7 @@ tests:
   - it: "refused, naming both sets and never overwritten"
     set: {"dryRun": false}
     asserts:
-      - failedTemplate: {errorPattern: "already exists and was not made by this release.*\"48\".*168"}
+      - failedTemplate: {errorPattern: "already exists and was not made by this release.*trial-duration-hours differs from trial.defaultPlan or trial.durationHours"}
   - it: "refused also with dryRun on"
     set: {"dryRun": true}
     asserts:

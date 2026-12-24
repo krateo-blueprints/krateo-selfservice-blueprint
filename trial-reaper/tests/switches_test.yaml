@@ -1,0 +1,441 @@
+# The two switches (blockOverLimit, tearDownExpired) behind dryRun, and what the guard in templates/onboarding.yaml makes of them on an upgrade.
+# Part 1 renders the Deployment's environment; part 2 is the upgrade guard against reapers that are already running.
+---
+suite: "switches - the reaper's environment"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/reaper.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: "the default: both in practice mode, DRY_RUN true (what the OVH reaper runs today)"
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_RUN, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "true"}}
+  - it: "dryRun false with the switches unset: both live, as before the switches"
+    set: {"dryRun": false}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_RUN, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "false"}}
+  - it: "dryRun true + blockOverLimit true: blocking on, tearing down still off; DRY_RUN false so the two decide"
+    set: {"dryRun": true, "blockOverLimit": true}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_RUN, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "false"}}
+  - it: "dryRun false + blockOverLimit false: tearing down on, blocking off"
+    set: {"dryRun": false, "blockOverLimit": false}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_RUN, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "true"}}
+  - it: "dryRun true + tearDownExpired true: tearing down on, blocking off"
+    set: {"dryRun": true, "tearDownExpired": true}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_RUN, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "true"}}
+  - it: "both set true under dryRun true: both live"
+    set: {"dryRun": true, "blockOverLimit": true, "tearDownExpired": true}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_RUN, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "false"}}
+  - it: "both set false under dryRun false: both in practice mode"
+    set: {"dryRun": false, "blockOverLimit": false, "tearDownExpired": false}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_RUN, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "true"}}
+  - it: "a value that is not a boolean is refused by the schema"
+    set: {"blockOverLimit": "yes"}
+    template: templates/reaper.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "blockOverLimit"}
+---
+suite: "switches upgrade - the reaper runs in practice mode (DRY_RUN true, the OVH state), 2 tenants"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-globex
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: krateo-system
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+        annotations: {meta.helm.sh/release-name: trial-reaper, meta.helm.sh/release-namespace: krateo-system}
+        labels: {app.kubernetes.io/managed-by: Helm}
+      data: {"default-llm-plan": "trial", "trial-duration-hours": "168"}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: trial-reaper, namespace: krateo-system}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: reaper
+                env:
+                  - {name: DRY_RUN, value: "true"}
+tests:
+  - it: "an upgrade that changes nothing renders without consent"
+    set: {}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+  - it: "blockOverLimit true alone: blocking on, nothing is torn down, so no consent"
+    set: {"blockOverLimit": true}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+  - it: "blockOverLimit true under dryRun true leaves tearing down off: still no consent"
+    set: {"dryRun": true, "blockOverLimit": true}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+  - it: "tearDownExpired true without consent: refused"
+    set: {"tearDownExpired": true}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end trial tenants"}
+  - it: "tearDownExpired true with the consent for this length: renders"
+    set: {"tearDownExpired": true, "trial.acceptEndingAtHours": 168}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+  - it: "dryRun false (switches unset) still needs the consent, as it always did"
+    set: {"dryRun": false}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end trial tenants"}
+  - it: "dryRun false but tearDownExpired false: tearing down stays off, no consent"
+    set: {"dryRun": false, "tearDownExpired": false}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+---
+suite: "switches upgrade - blocking live, tearing down in practice mode (DRY_RUN false, DRY_TEARDOWN true, DRY_CREDITS false)"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-globex
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: krateo-system
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+        annotations: {meta.helm.sh/release-name: trial-reaper, meta.helm.sh/release-namespace: krateo-system}
+        labels: {app.kubernetes.io/managed-by: Helm}
+      data: {"default-llm-plan": "trial", "trial-duration-hours": "168"}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: trial-reaper, namespace: krateo-system}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: reaper
+                env:
+                  - {name: DRY_RUN, value: "false"}
+                  - {name: DRY_TEARDOWN, value: "true"}
+                  - {name: DRY_CREDITS, value: "false"}
+tests:
+  - it: "the same values again: no consent"
+    set: {"dryRun": true, "blockOverLimit": true}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+  - it: "turning tearing down on is a start: refused without consent"
+    set: {"dryRun": true, "blockOverLimit": true, "tearDownExpired": true}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end trial tenants"}
+  - it: "turning tearing down on with the consent: renders"
+    set: {"dryRun": true, "blockOverLimit": true, "tearDownExpired": true, "trial.acceptEndingAtHours": 168}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+  - it: "turning blocking off again needs no consent"
+    set: {"dryRun": true}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+---
+suite: "switches upgrade - a reaper from before the switches that tears down (DRY_RUN false alone)"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-globex
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: krateo-system
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+        annotations: {meta.helm.sh/release-name: trial-reaper, meta.helm.sh/release-namespace: krateo-system}
+        labels: {app.kubernetes.io/managed-by: Helm}
+      data: {"default-llm-plan": "trial", "trial-duration-hours": "168"}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: trial-reaper, namespace: krateo-system}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: reaper
+                env:
+                  - {name: DRY_RUN, value: "false"}
+tests:
+  - it: "the same values (dryRun false, switches unset): tearing down was already on, nothing starts, no consent"
+    set: {"dryRun": false}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+  - it: "blockOverLimit false: blocking off, tearing down unchanged, no consent"
+    set: {"dryRun": false, "blockOverLimit": false}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+  - it: "going back to practice mode needs no consent"
+    set: {"dryRun": true}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+---
+suite: "switches upgrade - no reaper yet (a first install)"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-globex
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: krateo-system
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+        annotations: {meta.helm.sh/release-name: trial-reaper, meta.helm.sh/release-namespace: krateo-system}
+        labels: {app.kubernetes.io/managed-by: Helm}
+      data: {"default-llm-plan": "trial", "trial-duration-hours": "168"}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: trial-reaper, namespace: krateo-system}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: reaper
+                env:
+                  - {name: UNRELATED, value: "x"}
+tests:
+  - it: "dryRun true: nothing ends, no consent"
+    set: {}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+  - it: "a first install with tearing down on and no consent is refused"
+    set: {"tearDownExpired": true}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end trial tenants"}
+  - it: "blocking on at the first install ends nothing: no consent"
+    set: {"blockOverLimit": true}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+---
+suite: "switches - the keys are booleans, left out to follow dryRun"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/reaper.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: "not set (the default): both follow dryRun true"
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "true"}}
+  - it: "true is live for its own switch only"
+    set: {"blockOverLimit": true, "tearDownExpired": true}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "false"}}
+  - it: "false is practice mode even with dryRun false"
+    set: {"dryRun": false, "blockOverLimit": false, "tearDownExpired": false}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "true"}}
+---
+suite: "switches - trial-reaper-state tells the other charts whether expired trials are torn down"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/state.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: "the default (practice mode): tearDown false"
+    asserts:
+      - equal: {path: metadata.name, value: trial-reaper-state}
+      - equal: {path: data.tearDown, value: "false"}
+  - it: "tearDownExpired true: tearDown true"
+    set: {"tearDownExpired": true}
+    asserts:
+      - equal: {path: data.tearDown, value: "true"}
+  - it: "dryRun false with the switch left out (legacy): tearDown true"
+    set: {"dryRun": false}
+    asserts:
+      - equal: {path: data.tearDown, value: "true"}
+  - it: "dryRun false and tearDownExpired false: tearDown false"
+    set: {"dryRun": false, "tearDownExpired": false}
+    asserts:
+      - equal: {path: data.tearDown, value: "false"}
+---
+suite: "switches - DRY_NOTICES: off only while blockOverLimit is left out and dryRun is true"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/reaper.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: "the default: no notices"
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_NOTICES, value: "true"}}
+  - it: "blockOverLimit false: the notices are sent, nobody is blocked, tearing down stays simulated"
+    set: {"blockOverLimit": false}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_NOTICES, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_RUN, value: "true"}}
+  - it: "blockOverLimit true with tearing down simulated: notices and blocking real"
+    set: {"blockOverLimit": true, "tearDownExpired": false}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_NOTICES, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "true"}}
+  - it: "dryRun false with the switch left out (legacy): notices on"
+    set: {"dryRun": false}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_NOTICES, value: "false"}}
