@@ -61,6 +61,7 @@ kubernetesProvider:
         cluster-issuer: issuer
         llm-gateway-url: https://llm.example.test/v1
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin

@@ -30,6 +30,7 @@ data:
   underlay-mtu: "1460"
   cluster-issuer: issuer
   parent-sso-enabled: "true"
+  parent-sso-step-up-flow-alias: krateo-portal-stepup
   parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
   parent-sso-realm: krateo
   parent-sso-client-configuration: keycloak-admin

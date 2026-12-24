@@ -62,8 +62,8 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
         parent-sso-step-up-flow-alias: ""
 tests:
-  - it: an empty alias falls back to the default
-    template: templates/parent-sso.yaml
-    documentSelector: {path: kind, value: KeycloakClientFlowBinding}
+  - it: an empty alias with step-up on stops the render and names both ways out
+    template: templates/vcluster.yaml
     asserts:
-      - equal: {path: spec.flowAlias, value: krateo-portal-stepup}
+      - failedTemplate:
+          errorPattern: 'has step-up on and no parent-sso-step-up-flow-alias: write the key .* or decide against step-up knowingly with parent-sso-step-up set to "false"$'
