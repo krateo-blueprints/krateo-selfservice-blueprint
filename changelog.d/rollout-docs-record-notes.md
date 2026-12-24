@@ -1,2 +1,0 @@
-### Fixed
-- **The blueprint-rollout documentation no longer describes a Helm repository pin that core-provider cannot take yet, and states three limits of the record guard.** An approval of a previous version stays in the record while a new version is submitted, so a reader compares `approved.digest` with `chart.digest`; after a rejection is removed, "submitted by" is the person who removed it; the record namespace also holds the sandbox's typed test values, which have their own guard.
