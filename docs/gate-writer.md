@@ -64,3 +64,20 @@ write and every emptying, the program compares that mark with the UID of the rec
 other platform writers). A slot whose mark is missing, empty or another UID (for example the record was deleted and created again under the same name) is
 reported as `ForeignObject` and is neither rewritten nor emptied, and its gate is not written a second time into another slot. An explicit release (the
 `gate-writer-releases` ConfigMap) is the way to empty such a slot.
+
+## Fingerprint of a slot and the API server's defaults
+
+The program recognises a slot changed by hand by a fingerprint of the whole canonical spec (`Canonical` and `Print` in `platform-writers/internal/gatewriter/build.go`). The API server fills in some fields of an admission policy by itself, so the spec the program builds and the spec it reads back would differ: the first real run showed every free slot as "changed by hand" for that reason. Canonical form fills in the same defaults before hashing, from `pkg/apis/admissionregistration/v1/defaults.go` of Kubernetes v1.37.0:
+
+| Field | Default the server adds | Normalised | Why |
+|---|---|---|---|
+| `spec.failurePolicy` | `Fail` (SetDefaults_ValidatingAdmissionPolicySpec) | yes | read back as `Fail` when built without |
+| `spec.matchConstraints.matchPolicy` | `Equivalent` (SetDefaults_MatchResources) | yes | read back as `Equivalent` |
+| `spec.matchConstraints.namespaceSelector` | `{}` | yes | read back as `{}` |
+| `spec.matchConstraints.objectSelector` | `{}` | yes | read back as `{}` |
+| `resourceRules[].scope` and `excludeResourceRules[].scope` | `*` (SetDefaults_Rule) | yes | the cause of the first failure |
+| `resourceNames`, `excludeResourceRules`, `matchConditions`, `variables`, `auditAnnotations` | none; an empty list and a missing list are the same | yes | a list that is empty after a round trip must not change the fingerprint |
+| `spec.paramKind`, `validations`, `matchConditions` content | none | no | not defaulted; a change is a change |
+| `order` | not a field of ValidatingAdmissionPolicy v1 (it belongs to the mutating policy) | n/a | |
+
+The earlier fingerprint left out `resourceNames`, the selectors, `matchPolicy`, `excludeResourceRules` and `paramKind`: a change by hand in any of them (a narrowed `resourceNames`, a namespace exempted by a selector) would not have been seen. They are in the fingerprint now. The binding is not part of it (it is put back whenever a slot is written).
