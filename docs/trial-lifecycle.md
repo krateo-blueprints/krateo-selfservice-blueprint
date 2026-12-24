@@ -58,8 +58,7 @@ tenant-onboarding and user-layouts generate nothing new for a person with no acc
 2. **The label `identity.krateo.io/access: none`** (exact value) on the person's tenant namespace, written by whoever deactivates the person.
 
 What happens: nothing new is generated (namespace, onboarding binding, layout binding, layout ConfigMap), also when the session Secret is
-updated after the namespace was deleted. Removed at once: the person's right to their own dashboard layout (the layout Role and RoleBinding,
-whose policy has synchronize on). Stays: the namespace, the onboarding binding (until the writer deletes it once; after that it stays deleted)
+updated after the namespace was deleted. Removed at the next sweep of the clean-up policy `krateo-user-layouts-gc` (default every 5 minutes): the person's right to their own dashboard layout (the layout Role and RoleBinding; the layout access is created by one policy and removed by the clean-up policy, see user-layouts.md). Stays: the namespace, the onboarding binding (until the writer deletes it once; after that it stays deleted)
 and the saved layout ConfigMap. Any other label value, a missing ledger or an entry removed gives access back at the next sign-in or
 scan (the namespace-triggered policies in `krateo-capability-roles` react at once). Until the identity component sets this label itself, a platform administrator sets it when deactivating a person, before deleting the person's bindings. Signing in treats a ledger that cannot be read as "allowed", generating treats it as "nothing new"; both are on purpose. A ledger that exists but cannot be read changes nothing
 on that run.

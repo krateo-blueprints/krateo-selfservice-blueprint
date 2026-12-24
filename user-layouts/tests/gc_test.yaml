@@ -2,10 +2,10 @@ suite: user-layouts gc (removes a removed person's objects)
 templates:
   - templates/gc.yaml
 tests:
-  - it: renders the DeletingPolicy and its four RBAC objects at defaults, with no values set (planted control)
+  - it: renders the DeletingPolicy and its eight RBAC objects at defaults, with no values set (planted control)
     asserts:
       - hasDocuments:
-          count: 5
+          count: 9
       - isKind:
           of: DeletingPolicy
         documentIndex: 0
@@ -39,7 +39,7 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: selects only the three generated kinds in the layouts namespace, by either generating policy's label
+  - it: selects only the three generated kinds in the layouts namespace, by the label of the layout policy, the access policy, or the previous chart's access policy
     documentIndex: 0
     set:
       namespace: my-layouts
@@ -63,9 +63,9 @@ tests:
           value:
             - key: generate.kyverno.io/policy-name
               operator: In
-              values: [krateo-user-layouts, krateo-user-layouts-access]
+              values: [krateo-user-layouts, krateo-user-layouts-access, krateo-user-layouts-grant]
 
-  - it: deletes only on a NotFound Secret lookup, in three separate conditions and never with ||
+  - it: a ConfigMap is deleted only for a NotFound Secret lookup; a Role or RoleBinding also for no access
     documentIndex: 0
     asserts:
       - lengthEqual:
@@ -73,13 +73,20 @@ tests:
           count: 3
       - equal:
           path: spec.conditions[2].name
-          value: trigger-secret-is-gone
+          value: remove-it
       - equal:
           path: spec.conditions[2].expression
-          value: variables.trigger == null
+          value: >-
+            variables.isAccessObject ? (variables.trigger == null || variables.noAccess) : variables.trigger == null
       - equal:
           path: spec.variables[4].expression
           value: dyn(resource.Get("v1", "secrets", variables.triggerNamespace, variables.triggerName))
+      - equal:
+          path: spec.variables[6].name
+          value: isAccessObject
+      - equal:
+          path: spec.variables[6].expression
+          value: object.?rules.hasValue() || object.?roleRef.hasValue()
       - equal:
           path: spec.conditions[0].expression
           value: >-
@@ -91,9 +98,31 @@ tests:
       - notMatchRegex:
           path: spec.conditions[1].expression
           pattern: '\|\|'
+
+  - it: no access is read from the Secret the trigger label names, with a strict join of the two sources
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.variables[7].name
+          value: secret
+      - equal:
+          path: spec.variables[8].name
+          value: user
+      - equal:
+          path: spec.variables[8].expression
+          value: variables.secret.metadata.?annotations[?"authn.krateo.io/username"].orValue("")
+      - equal:
+          path: spec.variables[14].expression
+          value: '[variables.ledgered && !variables.ledgerExempt, variables.marked].exists(x, x)'
       - notMatchRegex:
-          path: spec.conditions[2].expression
+          path: spec.variables[14].expression
           pattern: '\|\|'
+      - matchRegex:
+          path: spec.variables[10].expression
+          pattern: 'variables\.secret\.metadata\.name'
+      - equal:
+          path: spec.variables[9].expression
+          value: dyn(resource.Get("v1", "configmaps", "krateo-system", "trial-ledger"))
 
   - it: the cleanup controller gets list and delete on the three kinds in the layouts namespace, and no more
     documentIndex: 1
@@ -147,3 +176,42 @@ tests:
               name: cleaner
               namespace: kv
         documentIndex: 4
+
+  - it: the ledger is read by name only, in its own namespace, and namespaces are read with get only
+    set:
+      noAccess.ledger.namespace: ledgers
+      noAccess.ledger.configMap: the-ledger
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: ledgers
+        documentIndex: 5
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              resourceNames: ["the-ledger"]
+              verbs: [get]
+        documentIndex: 5
+      - equal:
+          path: metadata.namespace
+          value: ledgers
+        documentIndex: 6
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [namespaces]
+              verbs: [get]
+        documentIndex: 7
+      - isKind:
+          of: ClusterRoleBinding
+        documentIndex: 8
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: kyverno-cleanup-controller
+              namespace: kyverno
+        documentIndex: 8

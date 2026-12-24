@@ -64,33 +64,42 @@ variables:
 
 {{- /*
 The one place that says "this person gets nothing new" (same two sources as tenant-onboarding, kept in step with it).
+It is used twice, from the same text, so the two can never drift apart: by the GeneratingPolicies (the Secret is `object`)
+and by the DeletingPolicy (the Secret is the one named by the trigger label, `variables.secret`). The caller passes the
+expression that yields the person's session Secret: (dict "ctx" . "secret" "object").
   - ledger: an entry for the person in <noAccess.ledger.namespace>/<noAccess.ledger.configMap> (the trial ledger); key = the
     Secret's name without "-clientconfig" (the expression tenant-trial-relogin uses); administrators exempt, by the groups
     annotation with or without the slash. A missing ledger, a ledger without data, an entry
     with an EMPTY value and a person without an entry all allow. A non-empty value of any kind (also one that is not a time) is an entry.
-    A ledger that cannot be read fails the evaluation: nothing is generated or changed on that run, the next sign-in or scan retries.
   - mark: label identity.krateo.io/access=none on the person's namespace tenant-<username label> (a person without that
     label or without the namespace is not marked). Any other value or no label is access.
-A third source later (authn's Person object) is one more variable and one more `||` in `noAccess`, here only.
-With no access the access policy (synchronize on) applies an empty list, which deletes the person's Role and RoleBinding;
-the layout ConfigMap policy (synchronize off) never deletes, so the person's saved layout stays.
+A source that cannot be READ is an error, never "no access" and never "access": `noAccess` joins the two sources in a list
+literal, which is strict (one erroring element makes the whole list an error), and not with `||`, which would let one source
+that says yes hide the other's failed read. A generating policy that errors generates and changes nothing; the deleting policy
+that errors deletes nothing; the next sign-in or sweep retries.
+A third source later (authn's Person object) is one more variable and one more element of that list, here only.
+With no access the access policy and the layout policy generate nothing, and the DeletingPolicy removes the person's Role and
+RoleBinding (never the layout ConfigMap, so the person's saved layout stays).
 */ -}}
 {{- define "user-layouts.noAccessVariables" -}}
+{{- $s := .secret -}}
+{{- with .ctx -}}
 - name: ledger
   expression: dyn(resource.Get("v1", "configmaps", {{ .Values.noAccess.ledger.namespace | toJson }}, {{ .Values.noAccess.ledger.configMap | toJson }}))
 - name: ledgered
   expression: >-
-    dyn(variables.ledger).?data[?object.metadata.name.substring(0, size(object.metadata.name) - size("-clientconfig"))].orValue("") != ""
+    dyn(variables.ledger).?data[?{{ $s }}.metadata.name.substring(0, size({{ $s }}.metadata.name) - size("-clientconfig"))].orValue("") != ""
 - name: ledgerExempt
   expression: >-
-    object.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n")
+    {{ $s }}.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n")
     .exists(g, (g.startsWith("/") ? g.substring(1) : g) in {{ $ag := list }}{{ range .Values.noAccess.ledger.adminGroups }}{{ $ag = append $ag (trimPrefix "/" .) }}{{ end }}{{ $ag | toJson }})
 - name: personNamespace
-  expression: dyn(resource.Get("v1", "namespaces", "", "tenant-" + object.metadata.?labels[?"authn.krateo.io/username-label"].orValue(variables.user)))
+  expression: dyn(resource.Get("v1", "namespaces", "", "tenant-" + {{ $s }}.metadata.?labels[?"authn.krateo.io/username-label"].orValue(variables.user)))
 - name: marked
   expression: >-
     variables.personNamespace != null &&
     dyn(variables.personNamespace).?metadata.labels[?"identity.krateo.io/access"].orValue("") == "none"
 - name: noAccess
-  expression: (variables.ledgered && !variables.ledgerExempt) || variables.marked
+  expression: '[variables.ledgered && !variables.ledgerExempt, variables.marked].exists(x, x)'
+{{- end -}}
 {{- end -}}
