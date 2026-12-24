@@ -1,7 +1,7 @@
 name: clean-up-check-kind
 
 # Live proof of the clean-up-check chart (clean-up-check/hack/kind-live.sh): on a disposable kind cluster that the script creates and
-# deletes, real Kyverno 1.19.2. A policy that may list but not delete (planted) stops running, and the check names it while a healthy
+# deletes, real Kyverno 1.19.2. A policy that may list but not delete (planted) is named by the check while a healthy
 # policy stays ok; with the check's own right removed the run says unknown and its Job fails; with the right back it works again.
 # The renders, the refusals and the script's logic against a fake kubectl are tested without a cluster in lint.
 on:

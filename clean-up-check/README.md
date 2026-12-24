@@ -55,9 +55,8 @@ never passes `--request-timeout` to `kubectl`: with it, `kubectl` ignores the in
 
 ### The rights of the clean-up controller
 
-A policy that looks healthy can delete nothing: when the clean-up controller may not `list` a kind a policy matches, it skips that kind
-and counts the run as successful, so `status.lastExecutionTime` keeps moving. So for every policy that is not suspended the check
-asks, with a `SubjectAccessReview` for the controller's service account (`cleanupController.serviceAccount` and `.namespace`), whether it
+The check also asks whether the clean-up controller may list and delete what each policy matches; if not, the result is `not_permitted`.
+For every policy that is not suspended it asks, with a `SubjectAccessReview` for the controller's service account (`cleanupController.serviceAccount` and `.namespace`), whether it
 may `list` **and** `delete`, for every `(group, resource)` of `spec.matchConstraints.resourceRules` and in every namespace the policy
 reaches:
 
@@ -98,7 +97,7 @@ missing rows).
 | `activeDeadlineSeconds`, `kubectlTimeoutSeconds` | `300`, `60` | limits of the Job and of one `kubectl` call |
 | `alerts.namespace` | `krateo-system` | where the Alerts live (the namespace the alert provider reads) |
 | `alerts.silentAfterRuns` | `3` | the second Alert's look-back, in runs |
-| `networkPolicy.enabled` | `false` | egress to DNS and the API server only; needs `networkPolicy.apiServerCidrs` |
+| `networkPolicy.enabled` | `false` | egress to DNS and the API server only; `networkPolicy.apiServerCidrs` narrows it to those addresses, empty allows the API server port (`apiServerPort`, 443) to any address |
 | `image` | `alpine/k8s` pinned by digest | kubectl, jq and a shell |
 
 The chart renders with the Kyverno kinds or the Alert kind missing, because nothing is rendered until you switch it on: switch the

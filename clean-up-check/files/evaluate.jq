@@ -3,14 +3,13 @@
 #   jq -nc -L <dir of access.jq> -f evaluate.jq --slurpfile lists <file of {"items":[...]} documents, one per kind>
 #      --slurpfile answers <file of {key, answer} lines> --argjson runs N --argjson now <epoch seconds>
 # Output: one flat JSON object per policy, in list order, nothing else. A value that cannot be read is never "ok".
-# Kyverno 1.19.2 may stop sweeping after a failed sweep; status.lastExecutionTime then stops moving, so an old (or missing) value is
-# the stopped state. A policy that never ran counts from its creationTimestamp.
+# Kyverno 1.19.2 may stop sweeping after a failed sweep. A policy whose last run is old or missing is reported; one that never ran
+# counts from its creationTimestamp.
 # result: ok | overdue | never_ran | not_permitted | suspended | unknown. Bad = everything except ok and suspended (check.sh counts them).
 #   overdue    it has run before, and the last run is older than overdueAfterRuns schedule periods
 #   never_ran  it has never run, and it is older than overdueAfterRuns schedule periods (a younger one is ok: not due yet)
 #   not_permitted  the clean-up controller may not `list` or not `delete` something the policy matches (answers of a
-#              SubjectAccessReview per question, see access.jq). Kyverno skips a kind it may not list and counts the run as successful, so
-#              such a policy has a fresh lastExecutionTime and deletes nothing. It wins over overdue and never_ran (it names the cause);
+#              SubjectAccessReview per question, see access.jq). It wins over overdue and never_ran (it names the cause);
 #              overdue_seconds still carries the schedule's own lateness. detail names what is denied
 #   suspended  spec.suspend is true: it is expected not to run (Kyverno 1.19.2 has no such field; the check honours it if a later one does)
 #   unknown    the schedule is a shape this check does not judge, or a time cannot be read: never read as ok

@@ -26,11 +26,15 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    - to:
-        {{- range .Values.networkPolicy.apiServerCidrs }}
+    # The API server. With addresses: only those. Without: the port alone, to any address. A rule by address does not reach the API
+    # server with every network plugin when the API server runs on a node, so the address is optional.
+    - {{- with .Values.networkPolicy.apiServerCidrs }}
+      to:
+        {{- range . }}
         - ipBlock:
             cidr: {{ . | quote }}
         {{- end }}
+      {{- end }}
       ports:
         - protocol: TCP
           port: {{ .Values.networkPolicy.apiServerPort }}

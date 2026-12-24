@@ -768,7 +768,7 @@ jobs:
           fi
       # Authoritative. clean-up-check: strict lint of the default and the enabled render, an empty default render (nothing is rendered
       # until it is switched on, so a cluster without Kyverno or the Alert kind installs it), and the kinds it renders when on: one
-      # CronJob, one ClusterRole whose rules are only get and list, two Alerts.
+      # CronJob, one ClusterRole with exactly the rights listed below, two Alerts.
       - name: clean-up-check helm lint --strict and render
         run: |
           set -euo pipefail
@@ -782,8 +782,22 @@ jobs:
           for kind in CronJob:1 ClusterRole:1 ClusterRoleBinding:1 ServiceAccount:1 ConfigMap:1 Alert:2; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/cuc.yaml")" = "${kind##*:}" ] || { echo "::error::clean-up-check renders the wrong number of ${kind%%:*}"; exit 1; }
           done
-          if yq 'select(.kind == "ClusterRole") | .rules[].verbs[]' "$RUNNER_TEMP/cuc.yaml" | grep -v -e '^---$' -e '^get$' -e '^list$'; then
-            echo "::error::the clean-up-check ClusterRole grants more than get and list"; exit 1
+          # The rights, exactly: get and list on the two policy kinds, get on the discovery documents, create on subjectaccessreviews
+          # (it only asks a question). Anything else, or a missing line, fails.
+          rules() { yq 'select(.kind == "ClusterRole") | .rules[] | ((.apiGroups // []) | join(",")) + "|" + ((.resources // .nonResourceURLs) | join(",")) + "|" + (.verbs | join(","))' "$1" | grep -v '^---$'; }
+          cat > "$RUNNER_TEMP/cuc-rules.want" <<'EOF'
+          policies.kyverno.io|deletingpolicies,namespaceddeletingpolicies|get,list
+          authorization.k8s.io|subjectaccessreviews|create
+          |/apis,/apis/policies.kyverno.io,/apis/policies.kyverno.io/*|get
+          EOF
+          sed -i 's/^ *//' "$RUNNER_TEMP/cuc-rules.want"
+          rules "$RUNNER_TEMP/cuc.yaml" > "$RUNNER_TEMP/cuc-rules.got"
+          diff "$RUNNER_TEMP/cuc-rules.want" "$RUNNER_TEMP/cuc-rules.got" || { echo "::error::the clean-up-check ClusterRole is not exactly the rights above"; exit 1; }
+          # Planted control: one extra verb must be caught.
+          sed 's/verbs: \[get, list\]/verbs: [get, list, delete]/' "$RUNNER_TEMP/cuc.yaml" > "$RUNNER_TEMP/cuc-planted.yaml"
+          rules "$RUNNER_TEMP/cuc-planted.yaml" > "$RUNNER_TEMP/cuc-rules.planted"
+          if diff -q "$RUNNER_TEMP/cuc-rules.want" "$RUNNER_TEMP/cuc-rules.planted" > /dev/null; then
+            echo "::error::the rights check did not catch a planted extra verb"; exit 1
           fi
 
       # Authoritative. backup-copy: strict lint of the rendered jobs, an empty default render, the kinds it renders, no RBAC object at all,

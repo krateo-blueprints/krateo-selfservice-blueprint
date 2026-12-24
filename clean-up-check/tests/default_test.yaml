@@ -26,8 +26,14 @@ tests:
     set: {enabled: true, everyMinutes: 0}
     asserts:
       - failedTemplate: {errorPattern: "everyMinutes"}
-  - it: the network policy needs the API server address
+  - it: without an API server address the policy allows the API server port alone
     template: templates/networkpolicy.yaml
     set: {enabled: true, networkPolicy: {enabled: true}}
     asserts:
-      - failedTemplate: {errorPattern: "apiServerCidrs is required"}
+      - equal: {path: "spec.egress[1].ports[0].port", value: 443}
+      - notExists: {path: "spec.egress[1].to"}
+  - it: with an API server address the policy allows only that address
+    template: templates/networkpolicy.yaml
+    set: {enabled: true, networkPolicy: {enabled: true, apiServerCidrs: ["10.1.2.3/32"]}}
+    asserts:
+      - equal: {path: "spec.egress[1].to[0].ipBlock.cidr", value: "10.1.2.3/32"}

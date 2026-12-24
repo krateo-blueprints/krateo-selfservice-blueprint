@@ -13,7 +13,7 @@ activeDeadlineSeconds: 300
 kubectlTimeoutSeconds: 60
 
 # A policy is overdue when it has not run within this many runs of ITS OWN schedule (Kyverno 1.19.2 may stop sweeping after a failed
-# sweep; status.lastExecutionTime then stops moving). 3 is the contract of the Alerts below.
+# sweep). 3 is the contract of the Alerts below.
 overdueAfterRuns: 3
 
 # Whose rights the check asks about: Kyverno's clean-up controller (its defaults). For every policy the check asks, with a
@@ -28,7 +28,8 @@ serviceAccount:
   create: true
   name: ""
 
-# Egress: DNS and the Kubernetes API server, nothing else. Off by default; when on, apiServerCidrs is required.
+# Egress: DNS and the Kubernetes API server, nothing else. Off by default. apiServerCidrs may stay empty: the API server
+# port is then allowed to any address (a rule by address does not reach the API server with every network plugin).
 networkPolicy:
   enabled: false
   dnsPeers: []

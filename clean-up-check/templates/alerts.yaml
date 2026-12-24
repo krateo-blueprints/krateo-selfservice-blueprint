@@ -28,7 +28,7 @@ metadata:
     {{- include "clean-up-check.labels" . | nindent 4 }}
 spec:
   displayName: "A clean-up policy has not run on its schedule"
-  description: "clean-up-check found a clean-up policy (Kyverno DeletingPolicy or NamespacedDeletingPolicy) that has not run within {{ .Values.overdueAfterRuns }} runs of its own schedule, that the clean-up controller may not list or delete what it matches (result not_permitted, also when the policy still looks healthy), or that could not be judged (result unknown, never read as fine). Data that the policy should delete may be kept past its time. Kyverno 1.19.2 may stop sweeping after a failed sweep."
+  description: "clean-up-check found a clean-up policy (Kyverno DeletingPolicy or NamespacedDeletingPolicy) that has not run within {{ .Values.overdueAfterRuns }} runs of its own schedule, that the clean-up controller may not list or delete what it matches (result not_permitted), or that could not be judged (result unknown, never read as fine). Data that the policy should delete may be kept past its time. Kyverno 1.19.2 may stop sweeping after a failed sweep."
   where: {{ printf "ServiceName = '%s' AND ResourceAttributes['k8s.namespace.name'] = '%s' AND ((JSONExtractString(Body, 'event') = 'krateo.cleanup.policy' AND JSONExtractString(Body, 'result') NOT IN ('ok', 'suspended')) OR (JSONExtractString(Body, 'event') = 'krateo.cleanup.run' AND JSONExtractString(Body, 'result') = 'unknown'))" $svc $ns | quote }}
   interval: {{ $a.overdue.interval }}
   threshold: 1

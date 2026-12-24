@@ -44,7 +44,4 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if lt (int .Values.alerts.silentAfterRuns) 1 -}}
 {{- fail "clean-up-check: alerts.silentAfterRuns must be 1 or more" -}}
 {{- end -}}
-{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.apiServerCidrs) -}}
-{{- fail "clean-up-check: networkPolicy.apiServerCidrs is required when the network policy is on (the check has to reach the Kubernetes API server); name its address, or set networkPolicy.enabled to false" -}}
-{{- end -}}
 {{- end -}}

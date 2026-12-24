@@ -60,9 +60,9 @@ for kind in ${kinds}; do
   jq -c . "${WORK_DIR}/${kind}.json" >>"${WORK_DIR}/lists.json"
 done
 
-# The rights questions: may the clean-up controller list AND delete what each policy matches? Kyverno skips a kind it may not list and
-# counts the run as successful, so a policy that looks healthy can delete nothing. One SubjectAccessReview per distinct question; an
-# (--validate=false: kubectl's own schema check would list CustomResourceDefinitions, a right the check does not have and does not need.) An answer that cannot be had is "error" and makes the policy unknown (evaluate.jq), never ok.
+# The rights questions: may the clean-up controller list AND delete what each policy matches? One SubjectAccessReview per distinct question. An
+# answer that cannot be had is "error" and makes the policy unknown (evaluate.jq), never ok. --validate=false: kubectl's own schema
+# check would list CustomResourceDefinitions, a right the check does not have and does not need.
 jq -nc -L "${JQ_DIR}" -f "${JQ_DIR}/questions.jq" --slurpfile lists "${WORK_DIR}/lists.json" | jq -sc 'unique_by(.key)[]' >"${WORK_DIR}/questions.json" || unknown "evaluate"
 : >"${WORK_DIR}/answers.json"
 while IFS= read -r q; do
