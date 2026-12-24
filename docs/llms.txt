@@ -41,6 +41,7 @@ docs/child-access.md: childAccess.enabled, the showback-reader identity and Clus
 docs/owner-membership-by-account-id.md: parent-sso-membership-by-id off/add/switch, the account marks on the namespace, the order a platform moves through the stages, checks without a sign-in
 docs/child-platform-status.md: the child-platform-status page in each child portal: installer version and Ready, the compositions that are not Ready, the widget -> RESTAction -> compositions chain, why the installer CompositionDefinition takes no apiRef, RBAC, field shape, demo test plan
 docs/child-agent-gateway.md: the child's own agent gateway for the Autopilot rail: features.agentGateway, the agent.<tenant>.<domain> edge host and alias Service, AUTOPILOT_API_BASE_URL, CORS origin, llm.enabled false, what agents-off renders, the live check
+docs/child-assistants-network.md: network rules for the assistants, their tool servers, controller, dashboard and database: each admits only the callers it needs, host placement, the every-pod policy carve-out, upgrade order, limits
 docs/log.md: curated history — the k3k -> vcluster migration, SSO federation, step-up MFA, the one-namespace rule
 examples/tenant-krateo/README.md: a namespace-scoped SelfServiceKrateo CR provisioning one child Krateo with a tenant admin + OpenStack catalog
 examples/tenant-krateo/selfservicekrateo.yaml: the minimal CR (instanceName + childAdmin)
