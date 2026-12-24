@@ -126,7 +126,7 @@ tests:
         hard: {requests.memory: null}
         overrides: {tenant-example: {requests.memory: 32Gi}}
     asserts:
-      - failedTemplate: {errorPattern: "resourceQuota.overrides.tenant-example.requests.memory overrides a resource that resourceQuota.hard does not set"}
+      - failedTemplate: {errorPattern: "resourceQuota.overrides overrides a resource that resourceQuota.hard does not set"}
   - it: the composition-kinds refusals say tenant by default
     set: {tenantRole: {compositionResources: null}}
     asserts:

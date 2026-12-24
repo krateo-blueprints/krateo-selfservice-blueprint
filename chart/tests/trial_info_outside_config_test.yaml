@@ -34,7 +34,7 @@ tests:
     asserts:
       - equal: {path: kind, value: ConfigMap}
       - equal: {path: metadata.namespace, value: tenant-acme}
-      - equal: {path: data, value: {expiresAt: "2026-11-03T00:00:00Z", plan: "trial"}}
+      - equal: {path: data, value: {expiresAt: "2026-11-03T00:00:00Z", plan: "trial", tearDown: "false"}}
       # No keep policy: `helm uninstall` deletes it with the rest of the release.
       - notExists: {path: 'metadata.annotations["helm.sh/resource-policy"]'}
 
@@ -89,3 +89,120 @@ tests:
         not: true
       - equal: {path: 'spec.sync.fromHost.configMaps.mappings.byName["/acme-trial-info"]', value: krateo-system/tenant-trial-info}
         documentSelector: {path: kind, value: Vcluster}
+
+---
+# and the plan reach the child as DATA: the host ConfigMap <cluster>-trial-info, synced into the child as
+# krateo-system/tenant-trial-info by the static fromHost mapping. They are never part of the vcluster config (which vcluster hashes: a changed config
+# restarts the child's control plane). hack/vcluster-config-determinism.sh proves the config is byte-identical across trial lengths and plans;
+# this suite pins the objects.
+suite: the trial-info tearDown key follows the reaper's own ConfigMap
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data: {default-llm-plan: trial, trial-duration-hours: "48"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, creationTimestamp: "2026-11-01T00:00:00Z"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: trial-reaper-state, namespace: krateo-system}
+      data: {tearDown: "true"}
+tests:
+  - it: tearDown is \"true\" when the reaper tears expired trials down
+    documentSelector: {path: metadata.name, value: acme-trial-info}
+    asserts:
+      - equal: {path: data.tearDown, value: "true"}
+---
+# The trial's end and the plan reach the child as DATA: the host ConfigMap <cluster>-trial-info, synced into the child as
+# krateo-system/tenant-trial-info by the static fromHost mapping. They are never part of the vcluster config (which vcluster hashes: a changed config
+# restarts the child's control plane). hack/vcluster-config-determinism.sh proves the config is byte-identical across trial lengths and plans;
+# this suite pins the objects.
+suite: the trial-info tearDown key follows the reaper's own ConfigMap
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data: {default-llm-plan: trial, trial-duration-hours: "48"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, creationTimestamp: "2026-11-01T00:00:00Z"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: trial-reaper-state, namespace: krateo-system}
+      data: {tearDown: "false"}
+tests:
+  - it: tearDown is \"false\" while the reaper only reports
+    documentSelector: {path: metadata.name, value: acme-trial-info}
+    asserts:
+      - equal: {path: data.tearDown, value: "false"}
+---
+# The trial's end and the plan reach the child as DATA: the host ConfigMap <cluster>-trial-info, synced into the child as
+# krateo-system/tenant-trial-info by the static fromHost mapping. They are never part of the vcluster config (which vcluster hashes: a changed config
+# restarts the child's control plane). hack/vcluster-config-determinism.sh proves the config is byte-identical across trial lengths and plans;
+# this suite pins the objects.
+suite: the trial-info tearDown key follows the reaper's own ConfigMap
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data: {default-llm-plan: trial, trial-duration-hours: "48"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, creationTimestamp: "2026-11-01T00:00:00Z"}
+tests:
+  - it: tearDown is \"false\" when the reaper's ConfigMap does not exist (never promise a deletion nobody announced)
+    documentSelector: {path: metadata.name, value: acme-trial-info}
+    asserts:
+      - equal: {path: data.tearDown, value: "false"}

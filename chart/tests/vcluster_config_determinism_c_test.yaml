@@ -40,6 +40,7 @@ kubernetesProvider:
       kind: Namespace
       metadata:
         name: tenant-acme
+        uid: uid-tenant-acme
         creationTimestamp: "2026-11-01T00:00:00Z"
         labels: {krateo.io/tenant-user: alice}
     - apiVersion: v1
@@ -66,4 +67,4 @@ tests:
   - it: the host ConfigMap carries the new deadline (so the comparison is not vacuous)
     documentSelector: {path: metadata.name, value: acme-trial-info}
     asserts:
-      - equal: {path: data, value: {expiresAt: "2026-11-04T00:00:00Z", plan: "trial"}}
+      - equal: {path: data, value: {expiresAt: "2026-11-04T00:00:00Z", plan: "trial", tearDown: "false"}}

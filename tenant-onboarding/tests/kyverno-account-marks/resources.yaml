@@ -1,0 +1,202 @@
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: alice-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: alice
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: alice
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/claim: '["oidc","https://keycloak.cmp.example.test/realms/krateo","0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e"]'
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: bob-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: bob
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: bob
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/claim: '["oidc","https://keycloak.cmp.example.test/realms/krateo","0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e"]'
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: carol-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: carol
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: carol
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/claim: '["oidc","https://keycloak.cmp.example.test/realms/krateo","0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e"]'
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: hank-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: hank
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: hank
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/claim: '["oidc","https://keycloak.cmp.example.test/realms/krateo","0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e"]'
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: dave-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: dave
+  annotations:
+    authn.krateo.io/username: dave
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/claim: '["oidc","https://keycloak.cmp.example.test/realms/krateo","0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e"]'
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: erin-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: erin
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: erin
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/claim: '["oidc","https://keycloak.cmp.example.test/realms/krateo"]'
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: frank-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: frank
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: frank
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/claim: '["oidc","https://keycloak.cmp.example.test/realms/krateo",""]'
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: gina-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: gina
+  annotations:
+    authn.krateo.io/strategy: ldap
+    authn.krateo.io/username: gina
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/claim: '["ldap","https://keycloak.cmp.example.test/realms/krateo","0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e"]'
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: ivan-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: ivan
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: ivan
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/claim: '["ldap","https://keycloak.cmp.example.test/realms/krateo","0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e"]'
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: judy-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: judy
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: judy
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/claim: 'not json'
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: kate-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: kate
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: kate
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/claim: '["oidc","https://keycloak.cmp.example.test/realms/krateo","f:3a1c9d52-0000-4000-8000-00000000abcd:someone"]'
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: lena-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: lena
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: lena
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/claim: '["oidc","https://keycloak.cmp.example.test/realms/krateo","0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e"]'
+data:
+  e2e: ZHVtbXk=

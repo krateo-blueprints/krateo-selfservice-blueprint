@@ -38,7 +38,7 @@ through, the safe default of the reference. A ledger with no data, without the u
 {{- if .Values.reloginPolicy.enabled }}
 {{- range .Values.adminGroups }}
 {{- if or (eq . "") (eq . "*") (hasPrefix "system:" .) (contains "\n" .) }}
-{{- fail (printf "adminGroups: %q is not a valid platform-admin group (not empty, not *, not system:*, one line)" .) }}
+{{- fail "adminGroups: an entry is not a valid platform-admin group (not empty, not *, not system:*, one line)" }}
 {{- end }}
 {{- end }}
 {{- if not .Values.adminGroups }}{{ fail "adminGroups must list at least one group" }}{{- end }}

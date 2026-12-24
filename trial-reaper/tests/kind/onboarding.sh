@@ -119,7 +119,7 @@ echo "== 5 the guard: a shorter length ends tenants, so it needs its own consent
 rv0="$(rv)"
 if install --set dryRun=false --set-json trial.durationHours=0.01 --set trial.defaultPlan=trial >"$work/up.out" 2>&1; then fail "a shorter length with tenants present was applied without consent"; fi
 grep -q 'would start to end trial tenants' "$work/up.out" || { cat "$work/up.out"; fail "the refusal is not the guard's"; }
-grep -q 'TRIAL_PREVIEW_HOURS=0.01' "$work/up.out" || fail "the refusal does not carry the preview command"
+grep -q 'TRIAL_PREVIEW_HOURS=<trial.durationHours>' "$work/up.out" || fail "the refusal does not carry the preview command"
 [ "$(rv)" = "$rv0" ] && [ "$(cmdata trial-duration-hours)" = 0.05 ] || fail "the refused upgrade changed the ConfigMap"
 if install --set dryRun=false --set-json trial.durationHours=0.01 --set trial.defaultPlan=trial --set-json trial.acceptEndingAtHours=0.05 >/dev/null 2>&1; then fail "a consent for another length was accepted"; fi
 [ "$(rv)" = "$rv0" ] || fail "the stale-consent upgrade changed the ConfigMap"
@@ -152,7 +152,7 @@ K -n "$NS" create cm tenant-onboarding --from-literal=default-llm-plan=standard 
 rvf="$(rv)"
 if install --set dryRun=true --set-json trial.durationHours=0.01 --set trial.defaultPlan=trial >"$work/foreign.out" 2>&1; then fail "a foreign ConfigMap with other values was overwritten"; fi
 grep -q 'already exists and was not made by this release' "$work/foreign.out" || { cat "$work/foreign.out"; fail "the refusal does not say the ConfigMap is foreign"; }
-grep -q '999' "$work/foreign.out" || fail "the refusal does not show the existing value"
+grep -q 'kubectl get configmap tenant-onboarding' "$work/foreign.out" || fail "the refusal does not say how to read the existing ConfigMap"
 [ "$(rv)" = "$rvf" ] || fail "the refused install touched the foreign ConfigMap"
 install --set dryRun=true --set-json trial.durationHours=999 --set trial.defaultPlan=standard --wait --timeout 5m >/dev/null || fail "the same values as the foreign ConfigMap were refused"
 [ "$(rv)" = "$rvf" ] || fail "the install changed a foreign ConfigMap with the same values"

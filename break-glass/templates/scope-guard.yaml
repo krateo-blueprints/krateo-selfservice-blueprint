@@ -12,11 +12,12 @@ Guard: a scope must not reach the platform's Secrets unless it says so (readsSec
 This template renders no object; it only fails.
 */ -}}
 {{- $aggregated := list "view" "edit" "admin" -}}
+{{- $n := 0 }}
 {{- range .Values.scopes }}
 {{- $scope := . }}
 {{- $ok := .readsSecrets | default false }}
 {{- if and .clusterRole (has .clusterRole $aggregated) (not $ok) }}
-{{- fail (printf "scope %q binds the cluster role %q, an aggregated role: some managed Kubernetes services extend it with a rule that reads every Secret. Use clusterRole: krateo-break-glass-view (the chart's own read-only role), or set readsSecrets: true on the scope to accept that it can read Secrets, directly or indirectly." .name .clusterRole) }}
+{{- fail (printf "scopes[%d] binds an aggregated cluster role (view, edit or admin): some managed Kubernetes services extend it with a rule that reads every Secret. Use clusterRole: krateo-break-glass-view (the chart's own read-only role), or set readsSecrets: true on the scope to accept that it can read Secrets, directly or indirectly." (int $n)) }}
 {{- end }}
 {{- $live := dict }}
 {{- if .clusterRole }}
@@ -26,9 +27,9 @@ This template renders no object; it only fails.
 {{- end }}
 {{- if and $live.rules (not $ok) }}
 {{- $risks := include "break-glass.roleRisks" $live.rules | fromJsonArray }}
-{{- $roleLabel := "" }}{{- if $scope.clusterRole }}{{- $roleLabel = $scope.clusterRole }}{{- else }}{{- $roleLabel = printf "%s/%s" $scope.role.namespace $scope.role.name }}{{- end }}
 {{- if $risks }}
-{{- fail (printf "scope %q: the role %q reaches Secrets, directly or indirectly: %s. Remove the right from the role, use a role that does not have it, or set readsSecrets: true on the scope to accept it." $scope.name $roleLabel (join "; " $risks)) }}
+{{- fail (printf "scopes[%d]: its role reaches Secrets, directly or indirectly: %s. Remove the right from the role, use a role that does not have it, or set readsSecrets: true on the scope to accept it." (int $n) (join "; " $risks)) }}
 {{- end }}
 {{- end }}
+{{- $n = add1 $n }}
 {{- end }}

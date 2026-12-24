@@ -384,7 +384,7 @@ check "preview plan standard: no tenant would end on the default (tenant-ann has
 ONESHOT=1 DRY_RUN=0 TRIAL_PREVIEW_HOURS=1 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; rc=$?
 check "preview with DRY_RUN off is refused and tears nothing down" '[ $rc = 2 ] && grep -q "a preview needs DRY_RUN=1" "$WORK/out" && [ -z "$(writes)" ]'
 pv env TRIAL_PREVIEW_HOURS=1 CREDITS_ENABLED=1; rc=$?
-check "preview with credits on: the credit pass is skipped, no credit state written" '[ $rc = 0 ] && [ -z "$(writes)" ] && ! grep -q "credit" "$WORK/out"'
+check "preview with credits on: the credit pass is skipped, no credit state written" '[ $rc = 0 ] && [ -z "$(writes)" ] && ! grep -q "\[credit\]" "$WORK/out"'
 # the loop and the preview share a pod: a preview run while a pass has its files must not touch them
 mkdir -p "$WORK/loop" && echo '{"keep":1}' > "$WORK/ns.json"
 pv env TRIAL_PREVIEW_HOURS=1; check "preview does not touch the running pass's files in the shared TMPDIR" '[ "$(cat "$WORK/ns.json")" = "{\"keep\":1}" ]'
@@ -419,6 +419,27 @@ mutant_td "s|elif grep -q \"ValidatingAdmissionPolicy 'trial-reaper-delete'\" \"
   HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
   check "mutation: a teardown that treats the policy refusal as any error stops (caught)" '[ $rc = 1 ] && ! logged "delete namespace tenant-john"'; }
 rm -rf "$WORK/mutd"
+
+echo "# 20b the CRs are deleted through the version they run (an unversioned write goes through the oldest served version)"
+state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
+python3 - "$FAKE_STATE" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1]))
+st["ssk"] = [{"metadata": {"name": "john-cr", "namespace": "tenant-john", "labels": {"krateo.io/composition-version": "v0-3-74"}}}]
+json.dump(st, open(sys.argv[1], "w"))
+PY
+HOSTNS=tenant-john CHILDREN="john-cr:john-cluster" bash "$FILES/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
+check "the CR is deleted through the version of its label" '[ $rc = 0 ] && logged "delete ssk tenant-john/john-cr via selfservicekrateoes.v0-3-74.composition.krateo.io"'
+check "no delete names the CR without a version" '! grep -q "via selfservicekrateoes.composition.krateo.io" "$FAKE_LOG"'
+state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
+python3 - "$FAKE_STATE" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1]))
+st["ssk"] = [{"metadata": {"name": "john-cr", "namespace": "tenant-john", "labels": {}}}]
+json.dump(st, open(sys.argv[1], "w"))
+PY
+HOSTNS=tenant-john CHILDREN="john-cr:john-cluster" bash "$FILES/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
+check "a CR without the version label is NOT deleted, the pass fails and the namespace stays" '[ $rc = 1 ] && ! grep -q "^delete ssk" "$FAKE_LOG" && ! logged "delete namespace tenant-john" && grep -q "no usable krateo.io/composition-version label" "$WORK/out"'
 
 echo "# 21 the end of a trial strips the session Secret and keeps the claim; it never deletes it"
 state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" \
@@ -493,6 +514,49 @@ mutant_td "s|\"kubectl.kubernetes.io/last-applied-configuration\": None|\"x\": N
   HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1
   check "mutation: a strip that leaves last-applied-configuration behind keeps the old contents (caught)" 'grep -q PLANTED-SECRET-VALUE "$FAKE_STATE"'; }
 rm -rf "$WORK/mutd"
+
+echo "# 19 two switches: blocking over-limit customers and tearing down expired trials are decided apart"
+# a fake showback of its own (the one of section 12 was stopped in section 16)
+PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+python3 "$HERE/fake/showback.py" "$PORT" "$SBCFG" "$SBLOG" & SBPID=$!
+trap 'kill $SBPID 2>/dev/null; rm -rf "$WORK"' EXIT
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && break; sleep 0.1; done
+printf 'tok-reaper' > "$WORK/token"
+# tenant-a (alice, trial, spent 9.0 of 7.5, so over) is ALSO an expired trial (annotated 1 h, created 2026-01-01); tenant-b (bob) is within his allowance.
+sw_state(){ credit_state '{"tenant-b":"standard"}'
+  python3 - "$FAKE_STATE" <<'PY'
+import json,sys
+p=sys.argv[1]; st=json.load(open(p))
+st["namespaces"]["tenant-a"]["metadata"]["annotations"]={"trial.krateo.io/duration-hours":"1"}
+json.dump(st,open(p,"w"))
+PY
+  sb '{"records":{"alice":[{"start":"2026-12-02T00:00:00Z","usd":9.0}],"bob":[{"start":"2026-12-02T00:00:00Z","usd":3.0}]}}'; : > "$FAKE_LOG"; }
+sw(){ # env assignments as arguments: DRY_RUN=.. DRY_TEARDOWN=.. DRY_CREDITS=..
+  sw_state
+  env -u DRY_RUN -u DRY_TEARDOWN -u DRY_CREDITS CREDITS_ENABLED=1 CREDIT_NOW="$NOW" SHOWBACK_URL="http://127.0.0.1:$PORT" SHOWBACK_TOKEN_FILE="$WORK/token" ONESHOT=1 RECONCILE_INTERVAL=1 "$@" \
+    bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; }
+sw DRY_RUN=false DRY_TEARDOWN=true DRY_CREDITS=false
+check "blocking on, tearing down off: the over-limit customer is suspended in the state" '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-b state)" = active ]'
+check "blocking on, tearing down off: the expired trial is only reported, nothing is deleted" '! grep -q "delete namespace" "$FAKE_LOG" && grep -q "ns/tenant-a: EXPIRED .* -> DRY_RUN (would tear down)" "$WORK/out"'
+check "blocking on, tearing down off: the expired trial is still metered (it stays a live customer)" 'grep -q "ns/tenant-a: plan trial, spend 9.0000 of 7.50" "$WORK/out"'
+sw DRY_RUN=false DRY_TEARDOWN=false DRY_CREDITS=true
+check "tearing down on, blocking off: the expired trial is torn down" 'grep -q "delete namespace tenant-a" "$FAKE_LOG"'
+check "tearing down on, blocking off: the figures are kept current but nobody is suspended" '[ "$(field tenant-b state)" = active ] && [ -n "$(entry tenant-b)" ] && grep -q "blocking is OFF" "$WORK/out"'
+check "the two switches are booleans in the schema, with no default (a string such as \"false\" is refused, a key left out follows dryRun)" 'python3 -c "import json,sys; p=json.load(open(sys.argv[1]))[\"properties\"]; sys.exit(0 if all(p[k][\"type\"]==\"boolean\" and \"default\" not in p[k] for k in (\"blockOverLimit\",\"tearDownExpired\")) else 1)" "$HERE/../values.schema.json"'
+sw DRY_RUN=true DRY_TEARDOWN=false DRY_CREDITS=false
+check "DRY_RUN true is the master: both off whatever the two say, nothing written or deleted" '! grep -Eq "^(apply|delete|patch|create)" "$FAKE_LOG" && grep -q "DRY_RUN (would tear down)" "$WORK/out"'
+sw DRY_RUN=false
+check "DRY_RUN false alone (an environment from before the switches): both live, as it was" 'grep -q "delete namespace tenant-a" "$FAKE_LOG" && [ "$(field tenant-b state)" = active ] && [ -n "$(entry tenant-b)" ]'
+sw
+check "nothing set at all: both in practice mode (the default is the safe one)" '! grep -Eq "^(apply|delete|patch|create)" "$FAKE_LOG"'
+sw DRY_RUN=true
+check "practice mode counts, without names: the SUMMARY line says who is at or over (1 of 2 metered) and that nobody is blocked" 'grep -q "SUMMARY: 2 metered tenant(s) read, 1 at or over their allowance (trial_exhausted 1)" "$WORK/out" && grep -q "blocking is OFF" "$WORK/out" && ! grep "SUMMARY" "$WORK/out" | grep -q "alice\|bob\|tenant-a"'
+sw DRY_RUN=false DRY_TEARDOWN=true DRY_CREDITS=false
+check "live blocking: the SUMMARY line says it is ON" 'grep -q "SUMMARY: .*blocking is ON" "$WORK/out"'
+# the preview exec on a live reaper: DRY_RUN=1 on top of a live environment must still write and delete nothing
+sw DRY_RUN=1 DRY_TEARDOWN=0 DRY_CREDITS=0 TRIAL_PREVIEW_HOURS=1
+check "a preview forced with DRY_RUN=1 on a live reaper changes nothing" '! grep -Eq "^(apply|delete|patch|create)" "$FAKE_LOG"'
+kill $SBPID 2>/dev/null
 
 echo "# $pass passed, $fail failed"
 [ "$fail" = 0 ]

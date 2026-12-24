@@ -123,7 +123,7 @@ The `tenant-admission` chart renders a native `ValidatingAdmissionPolicy` and bi
 the legacy onboarding policy):
 
 - **What.** Pods, `CREATE` and `UPDATE`, with any `spec.volumes[].hostPath`, are denied with
-  `hostPath volumes are not allowed in tenant namespaces (volume <name>)`. `failurePolicy: Fail`,
+  `hostPath volumes are not allowed in tenant namespaces`. `failurePolicy: Fail`,
   `validationActions: [Deny]`.
 - **Where.** The binding selects namespaces by the label `krateo.io/tenant=true`, never by a name
   prefix. Both onboarding paths stamp it (the `tenant-onboarding` GeneratingPolicy, and the legacy
