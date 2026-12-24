@@ -13,7 +13,10 @@ case_() { # case_ <expect 0|1> <running> <target> <what>
   if [ "$rc" = "$1" ]; then echo "PASS  $4"; else echo "FAIL  $4 (exit $rc, expected $1)"; fails=$((fails+1)); fi
 }
 case_ 0 "$R:17.12-system-bookworm$D" "$R:17.12-system-bookworm$D" "same image"
-case_ 0 "$R:17.9-system-trixie$D" "$R:17.12-system-bookworm$D" "newer patch of the same major"
+case_ 0 "$R:17.9-system-bookworm$D" "$R:17.12-system-bookworm$D" "newer patch of the same major, same OS variant"
+case_ 1 "$R:17.9-system-trixie$D" "$R:17.12-system-bookworm$D" "another OS variant (trixie to bookworm), newer patch"
+case_ 1 "$R:17.12-system-bookworm$D" "$R:17.12-system-trixie$D" "another OS variant, same patch"
+case_ 0 "$R:17.5$D" "$R:17.12-system-bookworm$D" "running tag names no variant: let through"
 case_ 0 "$R:17.12-system-bookworm" "$R:17.12-system-bookworm$D" "running image without digest"
 case_ 1 "$R:17.12-system-bookworm$D" "$R:17.9-system-bookworm$D" "older patch"
 case_ 1 "$R:17.12-system-bookworm$D" "$R:18.1-system-bookworm$D" "another major version (newer)"

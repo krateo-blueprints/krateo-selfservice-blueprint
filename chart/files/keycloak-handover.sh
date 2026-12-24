@@ -28,8 +28,8 @@ set -euo pipefail
 : "${NS:?}" "${CLUSTER:?}" "${OLD_CNPG:?}" "${NEW_CNPG:?}" "${OLD_KC_OPERATOR:?}" "${NEW_KC_OPERATOR:?}" "${DUMP_DIR:?}" "${STS:?}"
 MODE="${MODE:-handover}"
 say() { echo "keycloak-handover: $*"; }
-# pg_check <running image> <target image>: 0 when the target is the same major version and the same or a newer patch (PostgreSQL 10 and
-# later: version = <major>.<minor>, read from the tag; the digest is ignored); 1 with a sentence otherwise.
+# pg_check <running image> <target image>: 0 when the target is the same major version, the same or a newer patch (PostgreSQL 10 and
+# later: version = <major>.<minor>, read from the tag; the digest is ignored) and, when both tags name an OS variant, the same one; 1 with a sentence otherwise.
 pg_check() {
   local run="$1" tgt="$2" rt tt rma rmi tma tmi
   rt="${run%@*}"; rt="${rt##*:}"; tt="${tgt%@*}"; tt="${tt##*:}"
@@ -39,6 +39,14 @@ pg_check() {
   tma="${BASH_REMATCH[1]}"; tmi="${BASH_REMATCH[2]}"
   if [ "$tma" != "$rma" ]; then say "the platform's image is PostgreSQL $tma, the database runs $rma: set postgres-image to the image the database runs or a newer patch of $rma"; return 1; fi
   if [ "$((10#$tmi))" -lt "$((10#$rmi))" ]; then say "the platform's image is PostgreSQL $tma.$tmi, older than the $rma.$rmi the database runs: set postgres-image to $rma.$rmi or a newer patch"; return 1; fi
+  # the OS variant (bookworm, trixie, ...): another one can change text sorting and damage indexes, so it is a step to take on purpose
+  local rv="" tv=""
+  [[ "$rt" =~ ^[0-9]+\.[0-9]+(-(system|standard|minimal))?-([a-z][a-z0-9]*)$ ]] && rv="${BASH_REMATCH[3]}"
+  [[ "$tt" =~ ^[0-9]+\.[0-9]+(-(system|standard|minimal))?-([a-z][a-z0-9]*)$ ]] && tv="${BASH_REMATCH[3]}"
+  if [ -n "$rv" ] && [ -n "$tv" ] && [ "$rv" != "$tv" ]; then
+    say "the platform's image is built on $tv, the database runs an image built on $rv: set postgres-image to the image of the same variant ($rv)"; return 1
+  fi
+  if [ -z "$rv" ] || [ -z "$tv" ]; then say "OS variant of the running image unknown, not compared"; fi
   say "PostgreSQL image accepted: $tma.$tmi against the running $rma.$rmi"
 }
 # PG_CHECK_ONLY=1: only the comparison of RUNNING_IMAGE with TARGET_IMAGE, no cluster (hack/check-handover-image.sh).
