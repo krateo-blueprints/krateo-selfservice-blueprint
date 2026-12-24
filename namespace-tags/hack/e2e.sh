@@ -138,8 +138,8 @@ K="kubectl --as=$SA"
 expect_ok "it may set an ordinary label on a tenant namespace" $K label ns acme probe=1 --overwrite
 expect_refused "no reserved key" "reserved for the platform" $K label ns acme krateo.io/x=1
 expect_refused "no kubernetes.io key" "reserved for the platform" $K label ns acme kubernetes.io/x=1
-expect_refused "not the tenant label (change)" "reserved for the platform" $K label ns acme krateo.io/tenant=false --overwrite
-expect_refused "not the tenant label (remove)" "reserved for the platform" $K label ns acme krateo.io/tenant-
+expect_refused "not the tenant label (change)" "denied request" $K label ns acme krateo.io/tenant=false --overwrite
+expect_refused "not the tenant label (remove)" "denied request" $K label ns acme krateo.io/tenant-
 expect_refused "no annotation" "may only change labels" $K annotate ns acme x=1
 expect_refused "no finalizer" "may only change labels" $K patch ns acme --type merge -p '{"metadata":{"finalizers":["x/y"]}}'
 expect_refused "no non-tenant namespace" "may only change tenant namespaces" $K label ns plain probe=1
