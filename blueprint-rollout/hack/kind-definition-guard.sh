@@ -167,7 +167,9 @@ mkchart bp-blind; mkdef r6 d7 bp-blind || die "definition d7"; mkapps r6 d7 1
 K delete clusterrole krateo-definition-delete-guard >/dev/null
 blind() { out="$(K -n r6 delete compositiondefinitions.core.krateo.io d7 --dry-run=server 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && [[ "$out" != *"[rule 71]"* ]]; }
 poll 120 blind && { ok "an unreadable list refuses the delete"; echo "message shown to the person: $out" | tee "$work/out/unreadable-message.txt"; } || bad "an unreadable list did not refuse as expected: $out"
-guard_on; K -n r6 delete compositiondefinitions.core.krateo.io d7 --dry-run=server 2>&1 | grep -q "1 applications" && ok "the list is readable again after the role is back" || bad "the role did not come back"
+guard_on
+back() { out="$(K -n r6 delete compositiondefinitions.core.krateo.io d7 --dry-run=server 2>&1)"; [[ "$out" == *"while 1 applications of it exist"* ]]; }
+poll 180 back && ok "the count is back, with our own sentence, once the role is back" || bad "the role did not come back: $out"
 
 # ---------- 2. namespace deletion with the definition's namespace holding the definition and the applications elsewhere
 mkchart bp-ns; mkdef nsdef dn bp-ns || die "definition dn"; mkapps nsdef dn 2; RN="$(dget nsdef dn '{.status.resource}')"
@@ -206,7 +208,20 @@ if [ -n "$SCALE" ] && [ "${PLANT:-}" != 1 ]; then
   done
 fi
 
-# ---------- 5. Kyverno removed: what a delete does then
+# ---------- 5. Kyverno's admission controller down (policy still installed): only deletes of definitions are blocked
+if [ "${PLANT:-}" != 1 ]; then
+  mkchart bp-out; mkdef ou do bp-out || die "definition do"
+  K -n kyverno scale deployment kyverno-admission-controller --replicas=0 >/dev/null
+  poll 120 sh -c "[ -z \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o name)\" ]"
+  t0=$(now_ms); out="$(K -n ou delete compositiondefinitions.core.krateo.io do --dry-run=server 2>&1)"; rc=$?; t1=$(now_ms)
+  echo "delete of a definition while Kyverno is down: rc=$rc after $((t1-t0)) ms: $out" | tee "$work/out/kyverno-down.txt"
+  [ "$rc" -ne 0 ] && ok "Kyverno down: the delete of a definition is refused (fail closed)" || bad "Kyverno down: the delete was accepted"
+  out="$(K -n ou create configmap unrelated --dry-run=server -o name 2>&1)"; rc=$?
+  [ "$rc" = 0 ] && ok "Kyverno down: an unrelated write is unaffected" || bad "Kyverno down blocks other writes: $out"
+  K -n kyverno scale deployment kyverno-admission-controller --replicas=1 >/dev/null
+  K -n kyverno rollout status deployment kyverno-admission-controller --timeout=180s >/dev/null 2>&1
+fi
+# ---------- 6. Kyverno removed: what a delete does then
 if [ "${PLANT:-}" != 1 ]; then
   mkchart bp-gone; mkdef kg dk bp-gone || die "definition dk"
   H uninstall kyverno -n kyverno --wait >/dev/null 2>&1

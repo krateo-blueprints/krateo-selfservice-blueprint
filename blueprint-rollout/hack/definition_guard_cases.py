@@ -69,7 +69,7 @@ CASES = [
     ("g3-refuse-itself-is-not-a-successor", {"apps": [app(1)], "others": [definition()]}, "fail", REFUSED % 1),
     ("g4-allow-orphan-annotation", {"apps": [app(1)], "annotations": {"krateo.io/deletion-policy": "orphan"}}, "pass", None),
     ("g4-refuse-other-deletion-policy-value", {"apps": [app(1)], "annotations": {"krateo.io/deletion-policy": "Delete"}}, "fail", REFUSED % 1),
-    ("g5-allow-exempt-account", {"apps": [app(1)], "user": "exempt"}, "pass", None),
+    ("g5-skip-exempt-account", {"apps": [app(1)], "user": "exempt"}, "skip", None),
     ("g5-refuse-lookalike-account", {"apps": [app(1)], "user": "lookalike"}, "fail", REFUSED % 1),
     ("g6-allow-never-built-no-status", {"status": "none"}, "pass", None),
     ("g6-refuse-built-but-kind-lost", {"status": "nokind", "annotations": BUILT}, "fail", UNCHECKED),
@@ -96,14 +96,16 @@ for name, c, want, message in CASES:
     os.makedirs(d)
     cd = definition(status=c.get("status", "full"), annotations=c.get("annotations"))
     dump(os.path.join(d, "resource.json"), cd)
-    ctx = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": n}} for n in (NS, "bp2")] + list(c.get("apps", [])) + list(c.get("others", []))
+    # The applications and the other definitions are of custom kinds, which the CLI's mocked context does not serve: they go in as cluster resources, with their CRDs.
+    cluster = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": n}} for n in (NS, "bp2")] + list(c.get("apps", [])) + list(c.get("others", []))
+    ctx = []
     dump(os.path.join(d, "context.json"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"}, "spec": {"resources": ctx}})
     dump(os.path.join(d, "userinfo.json"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c.get("user", "admin")]})
     dump(os.path.join(d, "crd-apps.yaml"), crd(GROUP, VER, KIND, PLURAL))
     dump(os.path.join(d, "crd-definitions.yaml"), crd("core.krateo.io", "v1alpha1", "CompositionDefinition", "compositiondefinitions"))
     dump(os.path.join(d, "cluster-resources.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "ClusterResource", "metadata": {"name": "crds"},
                                                      "spec": {"crds": ["crd-apps.yaml", "crd-definitions.yaml"],
-                                                              "resources": [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": n}} for n in (NS, "bp2")]}})
+                                                              "resources": cluster}})
     with open(os.path.join(d, "policy.yaml"), "w") as f:
         f.write(open(policy).read())
     dump(os.path.join(d, "kyverno-test.json"), {
@@ -122,7 +124,7 @@ for name, c, want, message in CASES:
     got = cells[-1] if cells else None
     if message is not None and got != message:
         problems.append("message\n   want: %r\n   got:  %r" % (message, got))
-    print("%s %-52s %s" % ("FAIL" if problems else "ok  ", name, want.upper().replace("PASS", "allow").replace("FAIL", "deny ")))
+    print("%s %-52s %s" % ("FAIL" if problems else "ok  ", name, {"pass": "allow", "fail": "deny ", "skip": "skip "}[want]))
     for p in problems:
         print("   " + p)
     if problems:
