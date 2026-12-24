@@ -18,6 +18,12 @@
     },
     "publishToChildren": {
       "type": "boolean"
+    },
+    "githubDefinitions": {
+      "type": "boolean"
+    },
+    "readForSignedIn": {
+      "type": "boolean"
     }
   }
 }

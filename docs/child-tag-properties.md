@@ -47,6 +47,8 @@ published list). `hack/vcluster-config-determinism.sh` proves the rest: it rende
 and without the published list (sides a and e of `chart/tests/vcluster_config_determinism_*_test.yaml`) and fails unless the two are
 byte-identical, and it carries a control that puts the old, list-dependent rendering back and must see the two differ.
 
+The host copy carries the parent's entries `keys` and, when the parent publishes display names, `names` (JSON text, key to `{en, it}`), and nothing else of the parent's ConfigMap. `names` is data only: it never enters the vcluster configuration, so publishing, changing or taking back names restarts no tenant (`hack/vcluster-config-determinism.sh`, side f).
+
 The app-with-repo blueprint reads `cmp-tag-properties` from the child's `krateo-system` and writes one `RepoCustomPropertyValue` per tag.
 The child's token must carry the repository custom-properties permission (`git-provider-token` `permissions.repository_custom_properties:
 write`) or every value write is refused 403: set it where the parent's git-provider-token is released, together with the switch that

@@ -1,7 +1,37 @@
-{{- $_ := required "org is required: the GitHub organization the properties are defined in" .Values.org -}}
-{{- $_ = required "configurationName is required: the name of the CustomPropertyConfiguration the parent's github-provider-kog-config release renders (kinds: [CustomProperty], secretName: the parent-only token Secret)" .Values.configurationName -}}
 {{- $src := .Files.Get "files/tag-properties.yaml" | fromYaml -}}
 {{- $ns := .Release.Namespace -}}
+{{- /* The key list and the names come from files/tag-properties.yaml (the generated, vendored file). They are checked whenever the ConfigMap
+       is rendered. A refusal says what is wrong and where by position; it never prints a key or a name. */ -}}
+{{- if .Values.publishToChildren -}}
+{{- $keys := $src.keys | default list -}}
+{{- if not (kindIs "slice" $keys) }}{{ fail "github-property-definitions: files/tag-properties.yaml: keys must be a list" }}{{ end -}}
+{{- $seen := dict -}}
+{{- $pos := 0 -}}
+{{- range $keys }}
+{{- $pos = add1 $pos }}
+{{- if not (and (kindIs "string" .) (regexMatch "^[A-Za-z0-9]([-A-Za-z0-9_]{0,61}[A-Za-z0-9])?$" .)) }}{{ fail (printf "github-property-definitions: files/tag-properties.yaml: key number %d is not a tag key: letters, digits, '-' and '_' only (no dot, no slash: the key must fit GitHub properties and OpenStack volume metadata), 1 to 63 characters, starting and ending with a letter or a digit" $pos) }}{{ end }}
+{{- if hasKey $seen . }}{{ fail (printf "github-property-definitions: files/tag-properties.yaml: key number %d is listed twice" $pos) }}{{ end }}
+{{- $_ := set $seen . true }}
+{{- end }}
+{{- $names := $src.names | default dict -}}
+{{- if not (kindIs "map" $names) }}{{ fail "github-property-definitions: files/tag-properties.yaml: names must be a map of key to {en, it}" }}{{ end -}}
+{{- $npos := 0 -}}
+{{- range $k := keys $names | sortAlpha }}
+{{- $npos = add1 $npos }}
+{{- $v := get $names $k }}
+{{- if not (hasKey $seen $k) }}{{ fail (printf "github-property-definitions: files/tag-properties.yaml: name number %d (in key order) belongs to a key that is not in keys" $npos) }}{{ end }}
+{{- if not (kindIs "map" $v) }}{{ fail (printf "github-property-definitions: files/tag-properties.yaml: name number %d must be a map with en and, optionally, it" $npos) }}{{ end }}
+{{- range $lang := keys $v }}{{ if not (has $lang (list "en" "it")) }}{{ fail (printf "github-property-definitions: files/tag-properties.yaml: name number %d has a language other than en and it" $npos) }}{{ end }}{{ end }}
+{{- if not (hasKey $v "en") }}{{ fail (printf "github-property-definitions: files/tag-properties.yaml: name number %d has no en text" $npos) }}{{ end }}
+{{- range $lang := keys $v }}
+{{- $t := get $v $lang }}
+{{- if not (and (kindIs "string" $t) (regexMatch "^[^<>\\p{C}]{1,40}$" $t)) }}{{ fail (printf "github-property-definitions: files/tag-properties.yaml: a text of name number %d is not 1 to 40 characters of plain text (no control characters, no < or >)" $npos) }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end -}}
+{{- if .Values.githubDefinitions }}
+{{- $_ := required "org is required: the GitHub organization the properties are defined in" .Values.org -}}
+{{- $_ = required "configurationName is required: the name of the CustomPropertyConfiguration the parent's github-provider-kog-config release renders (kinds: [CustomProperty], secretName: the parent-only token Secret)" .Values.configurationName -}}
 {{- range $p := $src.properties }}
 ---
 {{/* Deleting this CR would delete the definition AND the value on every repository of the organization, so it is orphaned: removing
@@ -32,6 +62,7 @@ spec:
   regex: {{ . | quote }}
   {{- end }}
 {{- end }}
+{{- end }}
 {{- if .Values.publishToChildren }}
 ---
 apiVersion: v1
@@ -41,4 +72,7 @@ metadata:
   namespace: {{ $ns }}
 data:
   keys: {{ join "," $src.keys | quote }}
+  {{- with $src.names }}
+  names: {{ toJson . | quote }}
+  {{- end }}
 {{- end }}
