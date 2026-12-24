@@ -185,7 +185,8 @@ spec:
 {{- $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
 {{- if not (and (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Release.Namespace) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $cluster)) -}}
 {{-   fail "the etcd snapshot Alert needs DNS labels for the namespace of this release and for the child's name" -}}
-{{- end }}
+{{- end -}}
+{{- include "selfservice-krateo.instanceNameGuard" (list . "observability.krateo.io/v1alpha1" "Alert" $brokerNs (printf "%s-snapshot" $sts)) }}
 ---
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert

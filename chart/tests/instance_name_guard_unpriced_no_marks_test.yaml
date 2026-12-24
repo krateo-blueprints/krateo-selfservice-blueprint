@@ -1,0 +1,80 @@
+# The instance name guard (selfservice-krateo.instanceNameGuard) on the unpriced Alert.
+suite: "instance name guard: unpriced Alert, no_marks"
+templates:
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+capabilities:
+  apiVersions: [observability.krateo.io/v1alpha1/Alert]
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+kubernetesProvider:
+  scheme:
+    "observability.krateo.io/v1alpha1/Alert":
+      gvr: {group: observability.krateo.io, version: v1alpha1, resource: alerts}
+      namespaced: true
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-globex, labels: {krateo.io/tenant-user: john.doe}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-initech, labels: {krateo.io/tenant-user: initech}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-hooli, labels: {krateo.io/tenant-user: hooli}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-nolabel}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-quote, labels: {krateo.io/tenant-user: "x' OR 1=1 --"}}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        llm-budget-daily-usd-trial: "11"
+        llm-budget-daily-usd-standard: "22"
+    # tenant-acme is on standard; tenant-globex has no entry and falls to trial.
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-plans, namespace: krateo-system}
+      data:
+        tenant-acme: "standard"
+        tenant-initech: "unmetered"
+        tenant-hooli: "gold"
+    - apiVersion: observability.krateo.io/v1alpha1
+      kind: Alert
+      metadata:
+        name: llm-unpriced-acme
+        namespace: krateo-system
+      spec: {displayName: x}
+tests:
+  - it: renders as before
+    documentSelector: {path: metadata.name, value: llm-unpriced-acme}
+    asserts:
+      - equal: {path: kind, value: Alert}

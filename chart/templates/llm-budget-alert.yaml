@@ -94,6 +94,7 @@
 {{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant) -}}
 {{-       fail "instanceName must be a lowercase DNS label for the LLM budget alert" -}}
 {{-     end -}}
+{{-     include "selfservice-krateo.instanceNameGuard" (list $ "observability.krateo.io/v1alpha1" "Alert" $brokerNs (printf "llm-unpriced-%s" $tenant)) -}}
 {{-     if not (regexMatch "^[0-9]+(\\.[0-9]+)?$" (toString $limit)) -}}
 {{-       fail "selfservice-platform llm-budget-daily-usd-<plan> must be a number of USD" -}}
 {{-     end -}}
