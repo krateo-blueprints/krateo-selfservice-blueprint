@@ -10,6 +10,9 @@
 # MODE=handover (default)
 #   1. a healthy Cluster is required (a child that never had one has nothing to move: the marker is written and the Job ends);
 #   2. a logical dump of the database to the dump volume (kept: it is the rollback after the schema migration);
+#   2b. with TARGET_IMAGE (the platform's PostgreSQL image, key postgres-image): it must be of the SAME MAJOR version as the image the
+#      Cluster runs and the SAME OR A NEWER patch; older, another major version, or an unreadable version stops the Job with exit 1
+#      before anything moves (a render cannot prove this: it needs the running cluster);
 #   3. spec.imageName of the Cluster is pinned to the image it runs now, so the new operator cannot pick a different PostgreSQL major;
 #   4. every CloudNativePG CRD must carry helm.sh/resource-policy=keep (else the next step would delete every Cluster: refused);
 #   5. the old operator releases are uninstalled (CRDs stay: CNPG's by `keep`, Keycloak's because crds/ is not part of a release);
@@ -20,11 +23,26 @@
 #   profile's init-helm entries can install again. Refused once the Keycloak server runs a 26.7 or later image: the database is
 #   migrated, and the way back is the dump.
 #
-# Env: NS, CLUSTER, OLD_CNPG, NEW_CNPG, OLD_KC_OPERATOR, NEW_KC_OPERATOR, MODE, DUMP_DIR, STS (Keycloak StatefulSet name).
+# Env: TARGET_IMAGE (optional, see 2b), NS, CLUSTER, OLD_CNPG, NEW_CNPG, OLD_KC_OPERATOR, NEW_KC_OPERATOR, MODE, DUMP_DIR, STS (Keycloak StatefulSet name).
 set -euo pipefail
 : "${NS:?}" "${CLUSTER:?}" "${OLD_CNPG:?}" "${NEW_CNPG:?}" "${OLD_KC_OPERATOR:?}" "${NEW_KC_OPERATOR:?}" "${DUMP_DIR:?}" "${STS:?}"
 MODE="${MODE:-handover}"
 say() { echo "keycloak-handover: $*"; }
+# pg_check <running image> <target image>: 0 when the target is the same major version and the same or a newer patch (PostgreSQL 10 and
+# later: version = <major>.<minor>, read from the tag; the digest is ignored); 1 with a sentence otherwise.
+pg_check() {
+  local run="$1" tgt="$2" rt tt rma rmi tma tmi
+  rt="${run%@*}"; rt="${rt##*:}"; tt="${tgt%@*}"; tt="${tt##*:}"
+  if [[ ! "$rt" =~ ^([0-9]+)\.([0-9]+) ]]; then say "cannot read the PostgreSQL version from the running image '$run': not moving anything"; return 1; fi
+  rma="${BASH_REMATCH[1]}"; rmi="${BASH_REMATCH[2]}"
+  if [[ ! "$tt" =~ ^([0-9]+)\.([0-9]+) ]]; then say "cannot read the PostgreSQL version from the platform's image '$tgt' (key postgres-image): not moving anything"; return 1; fi
+  tma="${BASH_REMATCH[1]}"; tmi="${BASH_REMATCH[2]}"
+  if [ "$tma" != "$rma" ]; then say "the platform's image is PostgreSQL $tma, the database runs $rma: set postgres-image to the image the database runs or a newer patch of $rma"; return 1; fi
+  if [ "$((10#$tmi))" -lt "$((10#$rmi))" ]; then say "the platform's image is PostgreSQL $tma.$tmi, older than the $rma.$rmi the database runs: set postgres-image to $rma.$rmi or a newer patch"; return 1; fi
+  say "PostgreSQL image accepted: $tma.$tmi against the running $rma.$rmi"
+}
+# PG_CHECK_ONLY=1: only the comparison of RUNNING_IMAGE with TARGET_IMAGE, no cluster (hack/check-handover-image.sh).
+if [ "${PG_CHECK_ONLY:-}" = 1 ]; then pg_check "${RUNNING_IMAGE:?}" "${TARGET_IMAGE:?}"; exit $?; fi
 CNPG_CRDS="$(kubectl get crd -o json | jq -r '.items[].metadata.name | select(endswith(".postgresql.cnpg.io"))')"
 KC_CRDS="keycloaks.k8s.keycloak.org keycloakrealmimports.k8s.keycloak.org"
 
@@ -73,6 +91,14 @@ for _ in $(seq 1 60); do
 done
 [ "$phase" = "Cluster in healthy state" ] || { say "Cluster $CLUSTER is '$phase', not healthy: not moving anything"; exit 1; }
 uid="$(kubectl get cluster.postgresql.cnpg.io "$CLUSTER" -n "$NS" -o jsonpath='{.metadata.uid}')"
+
+# 2b. the platform's PostgreSQL image against the one the database runs
+if [ -n "${TARGET_IMAGE:-}" ]; then
+  running="$(kubectl get cluster.postgresql.cnpg.io "$CLUSTER" -n "$NS" -o jsonpath='{.spec.imageName}')"
+  [ -n "$running" ] || running="$(kubectl get cluster.postgresql.cnpg.io "$CLUSTER" -n "$NS" -o jsonpath='{.status.image}')"
+  [ -n "$running" ] || { say "the Cluster reports no image"; exit 1; }
+  pg_check "$running" "$TARGET_IMAGE" || exit 1
+fi
 
 # 2. the dump
 primary="$(kubectl get pod -n "$NS" -l "cnpg.io/cluster=$CLUSTER,cnpg.io/instanceRole=primary" -o jsonpath='{.items[0].metadata.name}')"

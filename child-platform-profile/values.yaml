@@ -711,7 +711,7 @@ childKrateo:
       # childKrateo.openstackSso; the render refuses an older chart for a tenant that uses it). It also pins the keystone operator
       # KOG 0.5.0 and the neutron operator KOG 0.4.1 (both need authBridge.osInterface, which the federation chart already passes),
       # so a tenant with its own Keycloak gets those two operator versions with it.
-      version: "0.4.1"
+      version: "0.5.0"
     # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
     # creation (federation componentValues) so keystone comes up already federated.
     # Empty: the image the pinned child-sso-federation chart names is used (one source; it is the image that chart was proven with).

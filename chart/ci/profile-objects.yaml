@@ -23,6 +23,7 @@ data:
   sso-federation: "true"
   os-interface: internal
   underlay-mtu: "1460"
+  postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
   etcd-snapshot-class: ci-snapshots
   telemetry-gateway: "true"
   telemetry-gateway-dns-ip: 10.96.0.10
@@ -339,7 +340,7 @@ spec:
       chart:
         name: child-sso-federation
         repo: oci://ghcr.io/krateo-blueprints/charts
-        version: 0.4.1
+        version: 0.5.0
       identityChart:
         name: child-sso-identity
         repo: oci://ghcr.io/krateo-blueprints/charts
