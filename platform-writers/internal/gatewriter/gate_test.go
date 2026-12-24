@@ -293,8 +293,16 @@ func TestReconcileLifecycle(t *testing.T) {
 	cm, _ := cs.CoreV1().ConfigMaps(recNS).Get(ctx, recPrefix+"alpha", metav1.GetOptions{})
 	cm.Data = approval("")
 	_, _ = cs.CoreV1().ConfigMaps(recNS).Update(ctx, cm, metav1.UpdateOptions{})
+	// the record is a new object (new UID) under the old name: the slot is foreign to it, so even an approval without the gate does not lift it
+	if rd := w.Reconcile(ctx); rd.Cleared != 0 || slotOwner(t, cs, 1) != "alpha/decommission" || !hasReason(rd.Findings, SlotForeign) {
+		t.Fatalf("a recreated record changed a slot of the old record: %+v", rd)
+	}
+	// an administrator's release is the way out
+	rel, _ := cs.CoreV1().ConfigMaps(ownNS).Get(ctx, ReleasesName, metav1.GetOptions{})
+	rel.Data = map[string]string{"alpha.decommission": "released"}
+	_, _ = cs.CoreV1().ConfigMaps(ownNS).Update(ctx, rel, metav1.UpdateOptions{})
 	if rd := w.Reconcile(ctx); rd.Cleared != 1 || slotOwner(t, cs, 1) != "" {
-		t.Fatalf("approval without gate did not lift: %+v", rd)
+		t.Fatalf("the release did not lift: %+v", rd)
 	}
 }
 

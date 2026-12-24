@@ -21,21 +21,21 @@ tests:
       - equal: {path: metadata.name, value: krateo-bp-gate-slot-01, documentIndex: 0}
       - equal: {path: metadata.name, value: krateo-bp-gate-slot-03, documentIndex: 4}
       - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep, documentIndex: 0}
-      - equal: {path: spec.validationActions[0], value: Deny, documentIndex: 1}
+      - equal: {path: "spec.validationActions[0]", value: Deny, documentIndex: 1}
   - it: names exactly the slots in the cluster rule and grants only get and update
     set: {enabled: true, slots: 2}
     template: templates/rbac.yaml
     documentSelector: {path: kind, value: ClusterRole}
     asserts:
-      - equal: {path: rules[0].resourceNames, value: [krateo-bp-gate-slot-01, krateo-bp-gate-slot-02]}
-      - equal: {path: rules[0].verbs, value: [get, update]}
+      - equal: {path: "rules[0].resourceNames", value: [krateo-bp-gate-slot-01, krateo-bp-gate-slot-02]}
+      - equal: {path: "rules[0].verbs", value: [get, update]}
       - lengthEqual: {path: rules, count: 1}
   - it: the records namespace gets read only plus events
     set: {enabled: true}
     template: templates/rbac.yaml
     documentSelector: {path: metadata.name, value: gate-writer-records, matchMany: false}
     asserts:
-      - equal: {path: rules[0].verbs, value: [get, list]}
+      - equal: {path: "rules[0].verbs", value: [get, list]}
   - it: refuses an empty level map
     set: {enabled: true, levels: {}}
     template: templates/deployment.yaml
