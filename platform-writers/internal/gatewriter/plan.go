@@ -26,6 +26,8 @@ type Slot struct {
 	Want  string // fingerprint the writer last wrote (the annotation); empty if free
 	// WrittenFrom is the mark record.WrittenFrom: the UID of the record the slot was filled from.
 	WrittenFrom string
+	// BindingChanged: the slot's binding is not the fixed one (Deny, no parameters, no selector).
+	BindingChanged bool
 }
 
 // Record is what the plan needs to know of one record.
@@ -52,6 +54,7 @@ type ActionKind string
 const (
 	Write ActionKind = "write" // fill a free slot, or rewrite a slot whose content differs from its owner's declaration
 	Clear ActionKind = "clear" // empty a slot: an approval WITHOUT this capability, or an explicit release
+	Bind  ActionKind = "bind"  // put the slot's binding back to the fixed one
 )
 
 // Action is one change to one slot.
@@ -79,6 +82,8 @@ const (
 	SlotsFull      = "SlotsFull"
 	SlotForeign    = "ForeignObject" // the slot is filled from another record UID (or has no mark): never overwritten, never emptied
 	SlotDrift      = "SlotChangedByHand"
+	BindingDrift   = "BindingChangedByHand"
+	Released       = "Released" // an administrator's release is in force for this gate
 )
 
 // Plan decides what to do. It is pure: the same input gives the same output, and it never lifts a gate for any reason but the two explicit ones:
@@ -113,11 +118,15 @@ func Plan(slots []Slot, records []Record, listed bool, levels Levels, released m
 		cleared[slot] = true // the slot is used again only after the next read shows it free
 	}
 	emptyPrint := Print(EmptySpec())
+	var dirty []Slot // free slots that hold a rule: emptied only after the gates that are missing have been written
 	for _, s := range slots {
+		if s.BindingChanged {
+			finds = append(finds, Finding{Reason: BindingDrift, Detail: s.Name})
+			acts = append(acts, Action{Kind: Bind, Slot: s.Name})
+		}
 		if s.Owner == "" {
 			if s.Print != emptyPrint {
-				finds = append(finds, Finding{Reason: SlotDrift, Detail: s.Name + " is free but holds a rule"})
-				release(s.Name, "")
+				dirty = append(dirty, s)
 			}
 			continue
 		}
@@ -126,6 +135,7 @@ func Plan(slots []Slot, records []Record, listed bool, levels Levels, released m
 		c, want := desired[s.Owner]
 		switch {
 		case released[s.Owner]:
+			finds = append(finds, Finding{Reason: Released, Owner: s.Owner, Record: rec})
 			release(s.Name, s.Owner)
 		case known && record.CheckOwnership(map[string]string{record.WrittenFrom: s.WrittenFrom}, &record.Record{UID: r.UID}) == record.ReasonForeignObject:
 			// the ownership check runs before every write and every removal: this slot is not this record's. An owner that is wanted is
@@ -154,14 +164,47 @@ func Plan(slots []Slot, records []Record, listed bool, levels Levels, released m
 	}
 	var owners []string
 	for o := range desired {
+		if released[o] {
+			// the gate is lifted by an administrator's decision: it is not written again, in this slot or another
+			if !placed[o] {
+				finds = append(finds, Finding{Reason: Released, Owner: o, Record: SplitOwner(o)})
+			}
+			continue
+		}
 		if !placed[o] {
 			owners = append(owners, o)
 		}
 	}
 	sort.Strings(owners)
+	// A free slot that already holds the rule of a wanted gate gets its owner back: one write, no gap.
+	var stillDirty []Slot
+	for _, s := range dirty {
+		taken := ""
+		for _, o := range owners {
+			c := desired[o]
+			if s.Print == Print(SpecFor(levels[c.ACR], c)) {
+				taken = o
+				break
+			}
+		}
+		if taken == "" {
+			stillDirty = append(stillDirty, s)
+			continue
+		}
+		c := desired[taken]
+		acts = append(acts, Action{Kind: Write, Slot: s.Name, Owner: taken, Cap: c, Level: levels[c.ACR], UID: uidOf[taken]})
+		placed[taken] = true
+	}
+	rest := owners[:0:0]
+	for _, o := range owners {
+		if !placed[o] {
+			rest = append(rest, o)
+		}
+	}
+	owners = rest
 	free := []string{}
 	for _, s := range slots {
-		if s.Owner == "" && !cleared[s.Name] {
+		if s.Owner == "" && !cleared[s.Name] && !isDirty(stillDirty, s.Name) && !isDirty(dirty, s.Name) {
 			free = append(free, s.Name)
 		}
 	}
@@ -174,5 +217,19 @@ func Plan(slots []Slot, records []Record, listed bool, levels Levels, released m
 		acts = append(acts, Action{Kind: Write, Slot: free[0], Owner: o, Cap: c, Level: levels[c.ACR], UID: uidOf[o]})
 		free = free[1:]
 	}
+	// the free slots that hold a rule nobody wants are emptied last: the gates they stand beside are already written
+	for _, s := range stillDirty {
+		finds = append(finds, Finding{Reason: SlotDrift, Detail: s.Name + " is free but holds a rule"})
+		release(s.Name, "")
+	}
 	return acts, finds
+}
+
+func isDirty(ss []Slot, name string) bool {
+	for _, s := range ss {
+		if s.Name == name {
+			return true
+		}
+	}
+	return false
 }

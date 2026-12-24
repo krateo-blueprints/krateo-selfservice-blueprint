@@ -1,0 +1,44 @@
+{
+  "apiVersion": "admissionregistration.k8s.io/v1",
+  "kind": "ValidatingAdmissionPolicy",
+  "metadata": {
+    "annotations": {
+      "krateo.io/gate-print": "a0f45a086e464baf"
+    },
+    "name": "krateo-bp-gate-slot-01"
+  },
+  "spec": {
+    "failurePolicy": "Fail",
+    "matchConstraints": {
+      "matchPolicy": "Equivalent",
+      "namespaceSelector": {},
+      "objectSelector": {},
+      "resourceRules": [
+        {
+          "apiGroups": [
+            "gate-slot.invalid"
+          ],
+          "apiVersions": [
+            "v1"
+          ],
+          "operations": [
+            "CREATE"
+          ],
+          "resources": [
+            "nothing"
+          ],
+          "scope": "*"
+        }
+      ]
+    },
+    "validations": [
+      {
+        "expression": "true"
+      }
+    ]
+  },
+  "status": {
+    "observedGeneration": 1,
+    "typeChecking": {}
+  }
+}

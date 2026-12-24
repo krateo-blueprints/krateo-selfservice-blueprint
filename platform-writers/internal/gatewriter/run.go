@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	admv1 "k8s.io/api/admissionregistration/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -51,12 +52,21 @@ func (w *Writer) readSlots(ctx context.Context) ([]Slot, error) {
 		if err != nil {
 			return nil, kube.NewAbstain("read slot "+name, err)
 		}
-		if _, err := w.Core.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings().Get(ctx, name, metav1.GetOptions{}); err != nil {
+		b, err := w.Core.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings().Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
 			return nil, kube.NewAbstain("read binding "+name, err)
 		}
-		out = append(out, Slot{Name: name, Owner: vap.Annotations[AnnOwner], Print: Print(vap.Spec), Want: vap.Annotations[AnnPrint], WrittenFrom: vap.Annotations[record.WrittenFrom]})
+		out = append(out, Slot{Name: name, Owner: vap.Annotations[AnnOwner], Print: Print(vap.Spec), Want: vap.Annotations[AnnPrint], WrittenFrom: vap.Annotations[record.WrittenFrom],
+			BindingChanged: bindingChanged(b)})
 	}
 	return out, nil
+}
+
+// bindingChanged says whether a binding is not the fixed one: Deny only, this policy, no parameters, no selector, no resource filter.
+func bindingChanged(b *admv1.ValidatingAdmissionPolicyBinding) bool {
+	want := BindingSpec(b.Name)
+	return !reflect.DeepEqual(b.Spec.ValidationActions, want.ValidationActions) || b.Spec.PolicyName != want.PolicyName ||
+		b.Spec.ParamRef != nil || b.Spec.MatchResources != nil
 }
 
 func (w *Writer) readReleases(ctx context.Context) (map[string]bool, error) {
@@ -94,23 +104,29 @@ func (w *Writer) buildRecords(rs []*record.Record) []Record {
 	return out
 }
 
-// Reconcile does one round. Anything that cannot be read makes the round do nothing.
+// Reconcile does one round. Anything that cannot be read makes the round do nothing. The status is written on every path.
 func (w *Writer) Reconcile(ctx context.Context) Round {
+	rd, slots := w.round(ctx)
+	w.status(ctx, slots, rd)
+	return rd
+}
+
+func (w *Writer) round(ctx context.Context) (Round, []Slot) {
 	var rd Round
 	slots, err := w.readSlots(ctx)
 	if err != nil {
 		rd.Abstained = err.Error()
-		return rd
+		return rd, slots
 	}
 	rs, err := w.Records.List(ctx)
 	if err != nil {
 		rd.Abstained = err.Error()
-		return rd
+		return rd, slots
 	}
 	released, err := w.readReleases(ctx)
 	if err != nil {
 		rd.Abstained = err.Error()
-		return rd
+		return rd, slots
 	}
 	built := w.buildRecords(rs)
 	acts, finds := Plan(slots, built, true, w.Levels, released)
@@ -125,16 +141,16 @@ func (w *Writer) Reconcile(ctx context.Context) Round {
 			rd.Abstained = err.Error()
 			break
 		}
-		if a.Kind == Write {
+		switch a.Kind {
+		case Write:
 			rd.Wrote++
-		} else {
+		case Clear:
 			rd.Cleared++
 		}
 	}
 	rd.Findings = finds
 	w.report(ctx, rs, finds)
-	w.status(ctx, slots, rd)
-	return rd
+	return rd, slots
 }
 
 func hasFinding(fs []Finding, reason, rec string) bool {
@@ -147,6 +163,13 @@ func hasFinding(fs []Finding, reason, rec string) bool {
 }
 
 func (w *Writer) apply(ctx context.Context, a Action) error {
+	if a.Kind == Bind {
+		if err := w.fixBinding(ctx, a.Slot); err != nil {
+			return err
+		}
+		serve.Log("info", "binding put back", "slot", a.Slot)
+		return nil
+	}
 	api := w.Core.AdmissionregistrationV1().ValidatingAdmissionPolicies()
 	vap, err := api.Get(ctx, a.Slot, metav1.GetOptions{})
 	if err != nil {
@@ -168,20 +191,26 @@ func (w *Writer) apply(ctx context.Context, a Action) error {
 	if _, err := api.Update(ctx, vap, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update slot %s: %w", a.Slot, err)
 	}
-	// the binding is fixed: put it back if it was changed
-	bapi := w.Core.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings()
-	b, err := bapi.Get(ctx, a.Slot, metav1.GetOptions{})
-	if err != nil {
-		return kube.NewAbstain("read binding "+a.Slot, err)
-	}
-	if want := BindingSpec(a.Slot); !reflect.DeepEqual(b.Spec.ValidationActions, want.ValidationActions) || b.Spec.PolicyName != want.PolicyName ||
-		b.Spec.ParamRef != nil || b.Spec.MatchResources != nil {
-		b.Spec = want
-		if _, err := bapi.Update(ctx, b, metav1.UpdateOptions{}); err != nil {
-			return fmt.Errorf("update binding %s: %w", a.Slot, err)
-		}
+	if err := w.fixBinding(ctx, a.Slot); err != nil {
+		return err
 	}
 	serve.Log("info", "slot written", "slot", a.Slot, "kind", string(a.Kind), "owner", a.Owner)
+	return nil
+}
+
+// fixBinding puts the slot's binding back to the fixed one, if it differs.
+func (w *Writer) fixBinding(ctx context.Context, slot string) error {
+	bapi := w.Core.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings()
+	b, err := bapi.Get(ctx, slot, metav1.GetOptions{})
+	if err != nil {
+		return kube.NewAbstain("read binding "+slot, err)
+	}
+	if bindingChanged(b) {
+		b.Spec = BindingSpec(slot)
+		if _, err := bapi.Update(ctx, b, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("update binding %s: %w", slot, err)
+		}
+	}
 	return nil
 }
 
@@ -212,20 +241,37 @@ func (w *Writer) report(ctx context.Context, rs []*record.Record, finds []Findin
 }
 
 func (w *Writer) status(ctx context.Context, slots []Slot, rd Round) {
-	used := 0
-	for _, s := range slots {
-		if s.Owner != "" {
-			used++
-		}
-	}
-	b, _ := json.Marshal(map[string]any{
-		"at": time.Now().UTC().Format(time.RFC3339), "slots": w.Slots, "used": used, "wrote": rd.Wrote, "cleared": rd.Cleared,
-		"findings": rd.Findings, "abstained": rd.Abstained,
-	})
 	cm, err := w.Core.CoreV1().ConfigMaps(w.Namespace).Get(ctx, StatusName, metav1.GetOptions{})
 	if err != nil {
 		return
 	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	since := ""
+	if rd.Abstained != "" {
+		// the start of the abstaining survives a restart of the program: it is read back from the last status
+		var prev struct {
+			Since string `json:"abstainingSince"`
+		}
+		_ = json.Unmarshal([]byte(cm.Data["status"]), &prev)
+		since = prev.Since
+		if since == "" {
+			since = now
+		}
+	}
+	var used any // unknown when the slots could not be read
+	if slots != nil {
+		n := 0
+		for _, s := range slots {
+			if s.Owner != "" {
+				n++
+			}
+		}
+		used = n
+	}
+	b, _ := json.Marshal(map[string]any{
+		"at": now, "slots": w.Slots, "used": used, "wrote": rd.Wrote, "cleared": rd.Cleared,
+		"findings": rd.Findings, "abstained": rd.Abstained, "abstainingSince": since,
+	})
 	if cm.Data == nil {
 		cm.Data = map[string]string{}
 	}

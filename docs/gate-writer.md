@@ -64,3 +64,32 @@ write and every emptying, the program compares that mark with the UID of the rec
 other platform writers). A slot whose mark is missing, empty or another UID (for example the record was deleted and created again under the same name) is
 reported as `ForeignObject` and is neither rewritten nor emptied, and its gate is not written a second time into another slot. An explicit release (the
 `gate-writer-releases` ConfigMap) is the way to empty such a slot.
+
+## Fingerprint of a slot and the API server's defaults
+
+The program recognises a slot changed by hand by a fingerprint of the whole canonical spec (`Canonical` and `Print` in `platform-writers/internal/gatewriter/build.go`). The API server fills in some fields of an admission policy by itself, so the canonical form fills in the same defaults before hashing, from `pkg/apis/admissionregistration/v1/defaults.go` of Kubernetes v1.37.0, and treats an empty list as a missing one:
+
+| Field | Default the server adds | Normalised | Why |
+|---|---|---|---|
+| `spec.failurePolicy` | `Fail` | yes | read back as `Fail` |
+| `spec.matchConstraints.matchPolicy` | `Equivalent` | yes | read back as `Equivalent` |
+| `spec.matchConstraints.namespaceSelector` | `{}` | yes | read back as `{}` |
+| `spec.matchConstraints.objectSelector` | `{}` | yes | read back as `{}` |
+| `resourceRules[].scope`, `excludeResourceRules[].scope` | `*` | yes | read back as `*` |
+| `resourceNames`, `excludeResourceRules`, `matchConditions`, `variables`, `auditAnnotations` | none; empty and missing are the same | yes | a list that is empty after a round trip must not change the fingerprint |
+| `spec.paramKind`, `validations`, the content of `matchConditions` | none | no | not defaulted; a change is a change |
+| `order` | not a field of a ValidatingAdmissionPolicy v1 | n/a | |
+
+Everything in the spec is in the fingerprint, so a narrowed `resourceNames`, a selector, an excluded rule or a changed `matchPolicy` is seen and put back. The binding of a slot is compared every round (Deny only, this policy, no parameters, no selector) and put back and reported (`BindingChangedByHand`) when it differs.
+
+## What the program does when it cannot read, and the status
+
+When anything it needs cannot be read (a slot, a binding, the records, the releases) the round changes nothing. The ConfigMap `gate-writer-status` is written on every round, also then: `abstained` names the reason and `abstainingSince` the time the rounds began to abstain (it survives a restart of the program and is empty while rounds succeed). The program stays ready while abstaining, because existing gates keep working in the API server; a check must therefore alert when `abstainingSince` is set for more than ten minutes.
+
+## A released gate
+
+A key `<record>.<capability>` in `gate-writer-releases` lifts that gate. While the key is there the gate is not written again, whether its record still approves it or not; the program reports it as `Released`. Remove the key to have the gate written again from the record.
+
+## A free slot that holds a rule
+
+A slot without an owner that holds a rule is not emptied first. If its content equals a gate that is wanted and not yet placed, the owner is put back on it (one write). Otherwise the missing gates are written first and the slot is emptied after that.

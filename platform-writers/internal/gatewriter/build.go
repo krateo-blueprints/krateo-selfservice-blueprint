@@ -94,26 +94,58 @@ func EmptySpec() admv1.ValidatingAdmissionPolicySpec {
 	}
 }
 
-// Print fingerprints the fields of a spec the writer sets, so a change made by hand is seen and put back. It ignores what the API server defaults.
-func Print(s admv1.ValidatingAdmissionPolicySpec) string {
-	type view struct {
-		Fail   string
-		Rules  []admv1.NamedRuleWithOperations
-		Conds  []admv1.MatchCondition
-		Valids []admv1.Validation
+// Canonical is the spec as the API server stores and returns it: every field the server fills in by itself is filled in here too, and an empty list is a
+// missing list, so the spec the writer BUILDS and the spec it READS BACK hash the same. The defaults are those of
+// k8s.io/kubernetes/pkg/apis/admissionregistration/v1/defaults.go (v1.37.0): SetDefaults_ValidatingAdmissionPolicySpec (failurePolicy Fail),
+// SetDefaults_MatchResources (matchPolicy Equivalent, namespaceSelector {} and objectSelector {}) and SetDefaults_Rule (scope "*", on every rule of
+// resourceRules and excludeResourceRules). Nothing else of a ValidatingAdmissionPolicySpec is defaulted. A fake client does not default, which is why the
+// tests also use a spec read back from a real API server (testdata/).
+func Canonical(in admv1.ValidatingAdmissionPolicySpec) admv1.ValidatingAdmissionPolicySpec {
+	s := *in.DeepCopy()
+	if s.FailurePolicy == nil {
+		s.FailurePolicy = ptr.To(admv1.Fail)
 	}
-	v := view{}
-	if s.FailurePolicy != nil {
-		v.Fail = string(*s.FailurePolicy)
-	}
-	if s.MatchConstraints != nil {
-		v.Rules = append([]admv1.NamedRuleWithOperations(nil), s.MatchConstraints.ResourceRules...)
-		for i := range v.Rules {
-			v.Rules[i].ResourceNames = nil
+	if mc := s.MatchConstraints; mc != nil {
+		if mc.MatchPolicy == nil {
+			mc.MatchPolicy = ptr.To(admv1.Equivalent)
+		}
+		if mc.NamespaceSelector == nil {
+			mc.NamespaceSelector = &metav1.LabelSelector{}
+		}
+		if mc.ObjectSelector == nil {
+			mc.ObjectSelector = &metav1.LabelSelector{}
+		}
+		for _, rules := range []*[]admv1.NamedRuleWithOperations{&mc.ResourceRules, &mc.ExcludeResourceRules} {
+			if len(*rules) == 0 {
+				*rules = nil
+			}
+			for i := range *rules {
+				r := &(*rules)[i]
+				if r.Scope == nil {
+					r.Scope = ptr.To(admv1.AllScopes)
+				}
+				if len(r.ResourceNames) == 0 {
+					r.ResourceNames = nil
+				}
+			}
 		}
 	}
-	v.Conds, v.Valids = s.MatchConditions, s.Validations
-	b, _ := json.Marshal(v)
+	if len(s.MatchConditions) == 0 {
+		s.MatchConditions = nil
+	}
+	if len(s.Variables) == 0 {
+		s.Variables = nil
+	}
+	if len(s.AuditAnnotations) == 0 {
+		s.AuditAnnotations = nil
+	}
+	return s
+}
+
+// Print fingerprints the whole canonical spec (every field of it, so a change made by hand anywhere in it is seen and put back, including a narrowed
+// resourceNames, an excluded rule, a namespace or object selector, a changed matchPolicy or failurePolicy).
+func Print(s admv1.ValidatingAdmissionPolicySpec) string {
+	b, _ := json.Marshal(Canonical(s))
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:8])
 }
