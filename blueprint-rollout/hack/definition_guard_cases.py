@@ -101,11 +101,13 @@ for name, c, want, message in CASES:
     dump(os.path.join(d, "userinfo.json"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c.get("user", "admin")]})
     dump(os.path.join(d, "crd-apps.yaml"), crd(GROUP, VER, KIND, PLURAL))
     dump(os.path.join(d, "crd-definitions.yaml"), crd("core.krateo.io", "v1alpha1", "CompositionDefinition", "compositiondefinitions"))
+    dump(os.path.join(d, "cluster-resources.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "ClusterResource", "metadata": {"name": "crds"},
+                                                     "spec": {"crds": ["crd-apps.yaml", "crd-definitions.yaml"]}})
     with open(os.path.join(d, "policy.yaml"), "w") as f:
         f.write(open(policy).read())
     dump(os.path.join(d, "kyverno-test.json"), {
         "apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Test", "metadata": {"name": name},
-        "policies": ["policy.yaml"], "resources": ["resource.json"], "crds": ["crd-apps.yaml", "crd-definitions.yaml"], "context": "context.json", "userinfo": "userinfo.json",
+        "policies": ["policy.yaml"], "resources": ["resource.json"], "clusterResources": ["cluster-resources.yaml"], "context": "context.json", "userinfo": "userinfo.json",
         "results": [{"policy": "krateo-definition-delete-guard", "isValidatingPolicy": True, "kind": "CompositionDefinition",
                      "resources": [NAME], "operation": "DELETE", "result": want}]})
     os.rename(os.path.join(d, "kyverno-test.json"), os.path.join(d, "kyverno-test.yaml"))
