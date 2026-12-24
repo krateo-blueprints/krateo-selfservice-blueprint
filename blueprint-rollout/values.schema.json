@@ -41,6 +41,19 @@
       "description": "Render the empty guarded ConfigMap config.namespace/config.name, kept on uninstall. Turn off when it already exists and Helm does not own it.",
       "default": true
     },
+    "valuesNamespace": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 63,
+      "title": "Typed sandbox values namespace",
+      "description": "The namespace of the typed sandbox test values (ConfigMap blueprint-sandbox-values-<name>), a namespace of its own. Must match the blueprint-sandbox chart's valuesNamespace."
+    },
+    "createValuesNamespace": {
+      "type": "boolean",
+      "title": "Create the values namespace",
+      "description": "Render the Namespace named by valuesNamespace, only with valuesGuard.enabled. Turn off when it already exists.",
+      "default": true
+    },
     "createRecordNamespace": {
       "type": "boolean",
       "title": "Create the record namespace",

@@ -108,3 +108,20 @@ tests:
         notContains:
           path: "rules[0].verbs"
           content: create
+
+  - it: gives approvers get and patch on the typed sandbox values namespace, only with the values guard on, and no create there
+    set:
+      valuesGuard: {enabled: true}
+    documentSelector: {path: metadata.name, value: blueprint-rollout-approver-values}
+    asserts:
+      - equal: {path: metadata.namespace, value: krateo-blueprint-sandbox-values}
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, patch]
+
+  - it: renders no Role in the values namespace while the values guard is off
+    asserts:
+      - hasDocuments: {count: 4}

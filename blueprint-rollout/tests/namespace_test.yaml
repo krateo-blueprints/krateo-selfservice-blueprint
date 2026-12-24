@@ -50,3 +50,25 @@ tests:
       createRecordNamespace: "yes"
     asserts:
       - failedTemplate: {}
+
+  - it: renders the values namespace, kept on uninstall, only with the values guard on
+    set:
+      valuesGuard: {enabled: true}
+    documentSelector: {path: metadata.name, value: krateo-blueprint-sandbox-values}
+    asserts:
+      - isKind: {of: Namespace}
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+
+  - it: renders no values namespace while the values guard is off
+    set:
+      createRecordNamespace: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: renders no values namespace when createValuesNamespace is off
+    set:
+      createRecordNamespace: false
+      createValuesNamespace: false
+      valuesGuard: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}

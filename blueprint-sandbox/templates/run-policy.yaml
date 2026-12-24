@@ -22,7 +22,7 @@ background controller (the only identity that can stamp, see krateo-sandbox-name
   sandbox-runner-<runId> and its RoleBinding to Role sandbox-runner (the pod's own reason annotation), which the Job runs as.
 
 With the typed test values on (valuesGuard.enabled, runner.typedValues, real mode) the run also carries what a person typed
-in the portal: the policy reads the ConfigMap blueprint-sandbox-values-<blueprint> in {{ .Values.recordNamespace }} ONCE, here, and
+in the portal: the policy reads the ConfigMap blueprint-sandbox-values-<blueprint> in {{ .Values.valuesNamespace }} ONCE, here, and
   annot  krateo.io/typed-values-sha256   on the run namespace: the sha256 of the exact bytes of its values.yaml, or the literal none
                                          when there is no such object or its document is empty (protected like the digest, and fixed
                                          once set: krateo-sandbox-namespace)
@@ -149,7 +149,7 @@ spec:
     # The typed test values, read once. resource.Get answers null for a missing object (the request policy relies on it for the record, measured live).
     - name: typedObject
       expression: >-
-        dyn(resource.Get("v1", "configmaps", {{ .Values.recordNamespace | quote }}, "blueprint-sandbox-values-" + variables.blueprint))
+        dyn(resource.Get("v1", "configmaps", {{ .Values.valuesNamespace | quote }}, "blueprint-sandbox-values-" + variables.blueprint))
     - name: typedDoc
       expression: >-
         variables.typedObject != null ? string(variables.typedObject.?data[?"values.yaml"].orValue("")) : ""
