@@ -46,7 +46,9 @@ pg_check() {
   if [ -n "$rv" ] && [ -n "$tv" ] && [ "$rv" != "$tv" ]; then
     say "the platform's image is built on $tv, the database runs an image built on $rv: set postgres-image to the image of the same variant ($rv)"; return 1
   fi
-  if [ -z "$rv" ] || [ -z "$tv" ]; then say "OS variant of the running image unknown, not compared"; fi
+  if [ -z "$rv" ] && [ -z "$tv" ]; then say "OS variant of neither image known, not compared"
+  elif [ -z "$rv" ]; then say "OS variant of the running image unknown, not compared"
+  elif [ -z "$tv" ]; then say "OS variant of the target image unknown, not compared"; fi
   say "PostgreSQL image accepted: $tma.$tmi against the running $rma.$rmi"
 }
 # PG_CHECK_ONLY=1: only the comparison of RUNNING_IMAGE with TARGET_IMAGE, no cluster (hack/check-handover-image.sh).
