@@ -96,7 +96,7 @@ for name, c, want, message in CASES:
     os.makedirs(d)
     cd = definition(status=c.get("status", "full"), annotations=c.get("annotations"))
     dump(os.path.join(d, "resource.json"), cd)
-    ctx = list(c.get("apps", [])) + list(c.get("others", []))
+    ctx = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": n}} for n in (NS, "bp2")] + list(c.get("apps", [])) + list(c.get("others", []))
     dump(os.path.join(d, "context.json"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"}, "spec": {"resources": ctx}})
     dump(os.path.join(d, "userinfo.json"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c.get("user", "admin")]})
     dump(os.path.join(d, "crd-apps.yaml"), crd(GROUP, VER, KIND, PLURAL))
