@@ -293,7 +293,7 @@ sa() { echo "system:serviceaccount:$1:$2"; }
 can() { k auth can-i "$@" 2>/dev/null; }
 for spec in "gw-pam-hop get yes" "gw-pam-hop list no" "gw-pam-hop watch no" "gw-pam-hop create no" "gw-pam-hop delete no"; do set -- $spec
   r=$(can "$2" secrets -n $CRED --as="$(sa $REL_NS $1)"); [ "$r" = "$3" ] && pass "pam-hop $2 secrets in $CRED: $r" || fail "pam-hop $2 secrets: got $r want $3"; done
-for spec in "create yes" "delete yes" "get no" "list no" "update no"; do set -- $spec
+for spec in "get yes" "create yes" "delete no" "list no" "watch no" "update no"; do set -- $spec
   r=$(can "$1" secrets -n $CRED --as="$(sa $REL_NS authn)"); [ "$r" = "$2" ] && pass "authn $1 secrets in $CRED: $r" || fail "authn $1 secrets: got $r want $2"; done
 for spec in "get no" "list no" "delete yes"; do set -- $spec
   r=$(can "$1" secrets -n $CRED --as="$(sa $REL_NS break-glass-controller)"); [ "$r" = "$2" ] && pass "controller $1 secrets in $CRED: $r" || fail "controller $1 secrets: got $r want $2"; done
@@ -532,8 +532,13 @@ grep -Eq "pass [0-9]+: [0-9]+ grants, [0-9]+ active, [0-9]+ bound, [0-9]+ errors
 ev "$(grep 'pass [0-9]' <<<"$log12" | tail -2)"
 PROBE='[ $(( $(date +%s) - $(stat -c %Y /tmp/heartbeat) )) -lt 300 ]'
 k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c "$PROBE" && pass "the liveness probe command passes while the loop runs" || fail "the liveness probe command fails on a healthy loop"
-# Planted control: a stale heartbeat (a stalled loop) must fail the probe command. The next pass touches the file again.
-k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c 'touch -d "@$(( $(date +%s) - 3600 ))" /tmp/heartbeat; '"$PROBE" >/dev/null 2>&1 && fail "(control) a stale heartbeat passed the probe" || pass "(control) a stale heartbeat fails the probe command"
+# Planted control: a stale heartbeat (a stalled loop) must fail the probe command. The command is run on a COPY of the file whose time is moved back, so the
+# running loop (which touches /tmp/heartbeat every pass) cannot refresh it between the change and the probe.
+STALE=${PROBE//\/tmp\/heartbeat/\/tmp\/heartbeat-stale}
+k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c 'cp /tmp/heartbeat /tmp/heartbeat-stale && touch -d "@$(( $(date +%s) - 3600 ))" /tmp/heartbeat-stale' >/dev/null 2>&1 \
+  && pass "a copy of the heartbeat file was made stale" || fail "could not make a stale copy of the heartbeat file"
+k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c "$STALE" >/dev/null 2>&1 && fail "(control) a stale heartbeat passed the probe" || pass "(control) a stale heartbeat fails the probe command"
+k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c 'rm -f /tmp/heartbeat-stale' >/dev/null 2>&1 || true
 waitFor 15 k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c "$PROBE" && pass "the next pass refreshes the heartbeat" || fail "the heartbeat was not refreshed"
 A patch grants $G12 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
 

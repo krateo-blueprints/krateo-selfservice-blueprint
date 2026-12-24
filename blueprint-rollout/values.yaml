@@ -28,7 +28,7 @@ createRecordNamespace: true
 # supplies the names of its own components here, so a blueprint cannot shadow one.
 reservedNames: []
 
-# A read-only ConfigMap the portal reads (key approverGroups, a JSON array), rendered from approverGroups below so
+# A read-only ConfigMap the portal reads (keys approverGroups and gatedActionLevels, each a JSON array), rendered from approverGroups below so
 # the policies and the portal share one source. It lives in settingsNamespace, NOT in recordNamespace: approvers
 # hold `patch` on every ConfigMap in recordNamespace (RBAC has no name prefix match), so anything else there would
 # be theirs to edit, including the list of approver groups. The chart refuses settingsNamespace == recordNamespace.
@@ -47,6 +47,11 @@ delegatedGroup: krateo:principal:delegated
 # The most blueprints one write to the rollout ConfigMap may change (a blueprint counts once however many of its keys change). The guard's CEL cost grows
 # with the number of blueprints a request changes (see docs/blueprint-rollout.md, Limits and scale); a larger change is refused with a message that names this number.
 maxChangedBlueprints: 200
+
+# Accounts that never write install.* (the person's decision that the platform installs or removes a blueprint), whatever groups they carry. A program that
+# acts on the decision reads the record and never writes it; naming its account here makes that a rule and not an assumption.
+installRefusedUsers:
+  - system:serviceaccount:krateo-definition-writer:definition-writer
 
 # Approving or rejecting a blueprint version is a critical action: the writer must carry this group (the level the installer maps acr to) or the guard refuses
 # with the text the portal reads to ask for the second factor (rule 41). Not in the installer's gated-actions list: that list matches by resource and verb and

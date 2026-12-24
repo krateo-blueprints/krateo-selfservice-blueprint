@@ -75,7 +75,8 @@ tests:
     asserts:
       - lengthEqual: {path: spec.validations, count: 3}
       - matchRegex: {path: "spec.validations[0].messageExpression", pattern: "blueprint record .* does not exist"}
-      - matchRegex: {path: "spec.validations[1].messageExpression", pattern: "names chart "}
+      - matchRegex: {path: "spec.validations[1].messageExpression", pattern: "chart URL is not the chart this CompositionDefinition installs \\(hosts: "}
+      - notMatchRegex: {path: "spec.validations[1].messageExpression", pattern: "variables\\.record\\[\\?'chart\\.url'\\]|variables\\.chartRef [+]|variables\\.chartRef\\)"}
       - matchRegex: {path: "spec.validations[2].messageExpression", pattern: "names chart version"}
 
   - it: Deny switches the action and fails closed, nothing else

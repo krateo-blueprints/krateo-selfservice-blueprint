@@ -34,4 +34,4 @@ tests:
   - it: an unknown key fails the render, naming it and the allowed keys
     asserts:
       - failedTemplate:
-          errorPattern: 'unknown key "knd": the allowed keys are serviceName, scopeName and kind'
+          errorPattern: 'has an unknown key: the allowed keys are serviceName, scopeName and kind'

@@ -1,0 +1,214 @@
+# A customer's permissions for outside models and outside speech: platform keys (never the customer's own object) list who may, and ONE helper writes
+# the result, with the UID of the customer's namespace, into both the gateway key's metadata (the hash Secret) and the customer's permissions ConfigMap.
+suite: LLM key permissions, one helper for the key's metadata and the permissions ConfigMap
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ssoFederation.enabled: false
+  childKrateo.agents.enabled: true
+  childKrateo.agents.llmGatewayUrl: https://llm.test/v1
+  childKrateo.agents.clientKey: not-a-key
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
+    - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: uid-acme-0001, labels: {krateo.io/tenant-user: alice}}}
+    - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-other, uid: uid-other-0002}}
+    - {apiVersion: v1, kind: Secret, metadata: {name: acme-llm-client, namespace: tenant-acme}, data: {apiKey: c3RhYmxlLXRlc3Qta2V5}}
+    - {apiVersion: v1, kind: Secret, metadata: {name: ghost-llm-client, namespace: tenant-ghost}, data: {apiKey: c3RhYmxlLXRlc3Qta2V5}}
+tests:
+  - it: listed for models and speech - the key's metadata
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme, llm-external-speech-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: '"tenantUid":"uid-acme-0001"'}
+      - matchRegex: {path: stringData.acme, pattern: '"owner":"alice"'}
+      - matchRegex: {path: stringData.acme, pattern: '"externalModels":"allowed"'}
+      - matchRegex: {path: stringData.acme, pattern: '"externalSpeech":"allowed"'}
+  - it: listed for models and speech - the permissions ConfigMap says the same
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme, llm-external-speech-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
+    asserts:
+      - equal: {path: data.tenantUid, value: uid-acme-0001}
+      - equal: {path: data.owner, value: alice}
+      - equal: {path: data.externalModels, value: allowed}
+      - equal: {path: data.externalSpeech, value: allowed}
+  - it: listed for models only - the key's metadata
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: '"tenantUid":"uid-acme-0001"'}
+      - matchRegex: {path: stringData.acme, pattern: '"owner":"alice"'}
+      - matchRegex: {path: stringData.acme, pattern: '"externalModels":"allowed"'}
+      - notMatchRegex: {path: stringData.acme, pattern: '"externalSpeech":"allowed"'}
+  - it: listed for models only - the permissions ConfigMap says the same
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
+    asserts:
+      - equal: {path: data.tenantUid, value: uid-acme-0001}
+      - equal: {path: data.owner, value: alice}
+      - equal: {path: data.externalModels, value: allowed}
+      - notExists: {path: data.externalSpeech}
+  - it: listed for speech only - the key's metadata
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-speech-tenants: 'other.thing, acme.acme'}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: '"tenantUid":"uid-acme-0001"'}
+      - matchRegex: {path: stringData.acme, pattern: '"owner":"alice"'}
+      - notMatchRegex: {path: stringData.acme, pattern: '"externalModels":"allowed"'}
+      - matchRegex: {path: stringData.acme, pattern: '"externalSpeech":"allowed"'}
+  - it: listed for speech only - the permissions ConfigMap says the same
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-speech-tenants: 'other.thing, acme.acme'}}
+    documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
+    asserts:
+      - equal: {path: data.tenantUid, value: uid-acme-0001}
+      - equal: {path: data.owner, value: alice}
+      - notExists: {path: data.externalModels}
+      - equal: {path: data.externalSpeech, value: allowed}
+  - it: listed for someone else - the key's metadata
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: other.acme, llm-external-speech-tenants: acme.other}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: '"tenantUid":"uid-acme-0001"'}
+      - matchRegex: {path: stringData.acme, pattern: '"owner":"alice"'}
+      - notMatchRegex: {path: stringData.acme, pattern: '"externalModels":"allowed"'}
+      - notMatchRegex: {path: stringData.acme, pattern: '"externalSpeech":"allowed"'}
+  - it: listed for someone else - the permissions ConfigMap says the same
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: other.acme, llm-external-speech-tenants: acme.other}}
+    documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
+    asserts:
+      - equal: {path: data.tenantUid, value: uid-acme-0001}
+      - equal: {path: data.owner, value: alice}
+      - notExists: {path: data.externalModels}
+      - notExists: {path: data.externalSpeech}
+  - it: keys absent - the key's metadata
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: '"tenantUid":"uid-acme-0001"'}
+      - matchRegex: {path: stringData.acme, pattern: '"owner":"alice"'}
+      - notMatchRegex: {path: stringData.acme, pattern: '"externalModels":"allowed"'}
+      - notMatchRegex: {path: stringData.acme, pattern: '"externalSpeech":"allowed"'}
+  - it: keys absent - the permissions ConfigMap says the same
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
+    documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
+    asserts:
+      - equal: {path: data.tenantUid, value: uid-acme-0001}
+      - equal: {path: data.owner, value: alice}
+      - notExists: {path: data.externalModels}
+      - notExists: {path: data.externalSpeech}
+  - it: no namespace named by the platform - no permissions ConfigMap is rendered
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-external-models-tenants: acme.acme}}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'llm-permissions'}
+    documentSelector: {path: kind, value: Vcluster}
+  - it: the key still carries the permissions when no namespace is named
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-external-models-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: '"externalModels":"allowed"'}
+  - it: the permissions are not part of the vcluster configuration (no restart)
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme, llm-external-speech-tenants: acme.acme}}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'externalModels|externalSpeech|tenantUid|llm-permissions'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: 'externalModels|externalSpeech|tenantUid|llm-permissions'}
+  - it: the customer's own object cannot grant it - a field of the customer's agents values is refused
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
+    set:
+      childKrateo.agents.externalModels: allowed
+    asserts:
+      - failedTemplate: {}
+  - it: the ConfigMap lands in the namespace the platform names and carries the label
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
+    asserts:
+      - equal: {path: metadata.namespace, value: llm-permissions}
+      - equal: {path: 'metadata.labels["krateo.io/llm-permissions"]', value: "true"}
+  - it: another customer gets its own ConfigMap, matched by its own namespace UID
+    release: {name: other, namespace: tenant-other}
+    set: {instanceName: other}
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: tenant-other-other-llm-permissions}
+    asserts:
+      - equal: {path: data.tenantUid, value: uid-other-0002}
+      - notExists: {path: data.externalModels}
+  - it: an upgrade that cannot read the namespace stops the render, and never writes an empty UID
+    release: {name: ghost, namespace: tenant-ghost, upgrade: true}
+    set: {instanceName: ghost}
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
+    asserts:
+      - failedTemplate: {errorPattern: 'refusing to render the LLM client key.s permissions'}
+  - it: an install without a readable namespace writes no UID field rather than an empty one
+    release: {name: ghost, namespace: tenant-ghost}
+    set: {instanceName: ghost}
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
+    documentSelector: {path: metadata.name, value: tenant-ghost-ghost-llm-permissions}
+    asserts:
+      - notExists: {path: data.tenantUid}
+  - it: a bad namespace name in the platform key is refused
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: Not_A_Namespace}}
+    asserts:
+      - failedTemplate: {errorPattern: 'llm-permissions-namespace'}
+  - it: the key itself is unchanged - the hash is the sha256 of the same raw key as before the permissions existed
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: '"keyHash":"sha256:738f0bf860a5a8d889b750f98cf0ab59a64788a674e55ad25e5c8c5be7524dcf"'}
+  - it: the customer's host Secret keeps the same raw key
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: acme-llm-client}
+    asserts:
+      - equal: {path: stringData.apiKey, value: stable-test-key}

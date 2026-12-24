@@ -79,7 +79,7 @@ tests:
       childKrateo.ssoFederation.chart.version: "0.3.0"
     asserts:
       - failedTemplate:
-          errorPattern: 'needs child-sso-federation >= 0.3.1 .*is 0.3.0'
+          errorPattern: 'source installer needs childKrateo\.ssoFederation\.chart\.version to be at least'
   - it: an unknown source is refused
     profile:
       childKrateo.keycloak.source: both

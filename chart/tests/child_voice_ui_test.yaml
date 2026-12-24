@@ -161,7 +161,7 @@ tests:
       childKrateo.voiceUi.routePath: /live/v1
       childKrateo.voiceUi.maxSessionSeconds: 300
     asserts:
-      - failedTemplate: {errorPattern: 'childKrateo\.voiceUi\.provider is required .*got "whisper"'}
+      - failedTemplate: {errorPattern: 'childKrateo\.voiceUi\.provider is required'}
 
   - it: on without a routePath fails, naming it
     template: templates/vcluster.yaml
@@ -199,7 +199,7 @@ tests:
       childKrateo.voiceUi.routePath: /live/v1
       childKrateo.voiceUi.maxSessionSeconds: 59
     asserts:
-      - failedTemplate: {errorPattern: 'childKrateo\.voiceUi\.maxSessionSeconds is required .*got 59'}
+      - failedTemplate: {errorPattern: 'childKrateo\.voiceUi\.maxSessionSeconds is required while'}
 
   - it: on without a chart version fails, naming it
     template: templates/vcluster.yaml
@@ -246,7 +246,19 @@ tests:
       childKrateo.voiceUi.routePath: /live/v1
       childKrateo.voiceUi.maxSessionSeconds: 300
     asserts:
-      - failedTemplate: {errorPattern: 'llm-gateway-url must be an https:// URL'}
+      - failedTemplate: {errorPattern: 'llm-gateway-url must be an https:// URL with a host to derive the voice relay from$'}
+
+  - it: on with a gateway URL carrying a user and a password is refused, and the message holds neither
+    template: templates/vcluster.yaml
+    set:
+      childKrateo.agents.llmGatewayUrl: https://planted-user-4711:planted-pass-4712@llm.example.test/v1
+    profile:
+      childKrateo.voiceUi.enabled: true
+      childKrateo.voiceUi.provider: vertex-live
+      childKrateo.voiceUi.routePath: /live/v1
+      childKrateo.voiceUi.maxSessionSeconds: 300
+    asserts:
+      - failedTemplate: {errorPattern: 'llm-gateway-url must not contain a user or password, the gateway key is the tenant''s client key$'}
 
   - it: on without the tenant edge fails, naming the domain
     template: templates/vcluster.yaml

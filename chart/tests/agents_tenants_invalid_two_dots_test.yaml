@@ -27,4 +27,4 @@ tests:
   - it: refuses the entry
     template: templates/vcluster.yaml
     asserts:
-      - failedTemplate: {errorPattern: 'agents-tenants: entry "a.b.c" must be <owner>.<instance>'}
+      - failedTemplate: {errorPattern: 'selfservice-platform agents-tenants: an entry must be <owner>.<instance>'}

@@ -58,8 +58,7 @@ tenant-onboarding and user-layouts generate nothing new for a person with no acc
 2. **The label `identity.krateo.io/access: none`** (exact value) on the person's tenant namespace, written by whoever deactivates the person.
 
 What happens: nothing new is generated (namespace, onboarding binding, layout binding, layout ConfigMap), also when the session Secret is
-updated after the namespace was deleted. Removed at once: the person's right to their own dashboard layout (the layout Role and RoleBinding,
-whose policy has synchronize on). Stays: the namespace, the onboarding binding (until the writer deletes it once; after that it stays deleted)
+updated after the namespace was deleted. Removed at the next sweep of the clean-up policy `krateo-user-layouts-gc` (default every 5 minutes): the person's right to their own dashboard layout (the layout Role and RoleBinding; the layout access is created by one policy and removed by the clean-up policy, see user-layouts.md). Stays: the namespace, the onboarding binding (until the writer deletes it once; after that it stays deleted)
 and the saved layout ConfigMap. Any other label value, a missing ledger or an entry removed gives access back at the next sign-in or
 scan (the namespace-triggered policies in `krateo-capability-roles` react at once). Until the identity component sets this label itself, a platform administrator sets it when deactivating a person, before deleting the person's bindings. Signing in treats a ledger that cannot be read as "allowed", generating treats it as "nothing new"; both are on purpose. A ledger that exists but cannot be read changes nothing
 on that run.
@@ -102,13 +101,17 @@ helm install trial-reaper oci://ghcr.io/krateo-blueprints/charts/trial-reaper \
 ```
 
 `trial.defaultPlan` and `trial.durationHours` have no default and write the ConfigMap `tenant-onboarding` (trial-reaper
-README, "The trial rules"). It starts in **dry run**: it logs `EXPIRED … DRY_RUN (would tear down)` and deletes nothing.
-Read a dry pass, or preview another length with `TRIAL_PREVIEW_HOURS` (README), then set `dryRun: false`. A render that
-would start to end tenants while `dryRun` is off needs `trial.acceptEndingAtHours` equal to `trial.durationHours`.
+README, "The trial rules"). It starts in **practice mode**: it logs `EXPIRED … DRY_RUN (would tear down)` and deletes nothing, and blocks nobody. Blocking customers over their
+USD allowance and tearing down expired trials are two switches (`blockOverLimit`, `tearDownExpired`; with both unset `dryRun` decides both, see
+[llm-credits](./llm-credits.md#two-switches-blocking-and-tearing-down)). While tearing down is in practice mode an expired trial stays a normal
+customer: nothing is deleted, no key is revoked, nothing is written to the ledger, sign-in works, and the portal shows the end date it reads from `tenant-trial-info` (`expiresAt`).
+`tenant-trial-info` also carries `tearDown` (below), so the portal words the card by it: `"false"` means the environment keeps working past the end date (the card says when the trial ends), `"true"` means the end is real. Read a practice pass, or preview another length with `TRIAL_PREVIEW_HOURS` (README), then turn tearing down on
+(`tearDownExpired: true`, or `dryRun: false` with the switches unset). A render that would start to end tenants needs `trial.acceptEndingAtHours`
+equal to `trial.durationHours`.
 
 ### What the tenant sees
 
-The blueprint writes the same deadline into the child as ConfigMap `krateo-system/tenant-trial-info` (`expiresAt` in UTC, `plan`): a host ConfigMap `<cluster>-trial-info` in the tenant's namespace, rendered only while the tenant has a deadline, which a static `sync.fromHost.configMaps` mapping copies into the child (older charts wrote `tenant-trial` through the vcluster init manifests; see "The vcluster config" below). The child portal's dashboard turns it into a countdown card (portal `list.dashboard-trial`, which computes the time left on every view). A tenant that is not on a trial gets no ConfigMap and no card. The ConfigMap is display-only: the reaper never reads it, so editing it inside the child changes nothing.
+The blueprint writes the same deadline into the child as ConfigMap `krateo-system/tenant-trial-info` (`expiresAt` in UTC, `plan`, `tearDown`): a host ConfigMap `<cluster>-trial-info` in the tenant's namespace, rendered only while the tenant has a deadline, which a static `sync.fromHost.configMaps` mapping copies into the child (older charts wrote `tenant-trial` through the vcluster init manifests; see "The vcluster config" below). The child portal's dashboard turns it into a countdown card (portal `list.dashboard-trial`, which computes the time left on every view). `tearDown` is `"true"` or `"false"`: whether an expired trial is really torn down. It is copied from the trial-reaper's own ConfigMap `trial-reaper-state` (key `tearDown`, which follows the reaper's tearing-down switch); when that ConfigMap does not exist (a render without the reaper, a CI render) it is `"false"`, so the card never promises a deletion that nobody announced. While it is `"false"` an expired trial is still a usable customer, and the portal says when the trial ends, not that its data is deleted. A tenant that is not on a trial gets no ConfigMap and no card. The ConfigMap is display-only: the reaper never reads it, so editing it inside the child changes nothing.
 
 It never carries the LLM credit state (`llm-credit-state`, rewritten by the reaper; the child gets that as `tenant-credit`). Nothing that an admin or the platform can change during a tenant's life may be part of the vcluster init manifests: the vcluster chart hashes them into `vClusterConfigHash`, so a changing value there restarts the child's control plane. The trial length and plan are such values, so they travel as the synced `tenant-trial-info`. The vcluster config is a pure function of the composition's spec, the ChildPlatformProfile and stable platform settings, which `hack/vcluster-config-determinism.sh` enforces in CI. The credit state reaches the parent gateway key (`selfservice-krateo.creditSuspension`, a parent Secret, not in the vcluster config) and is served to the child by showback `/v1/credit`.
 
@@ -201,8 +204,11 @@ string (an empty string means not applicable):
 | `allowanceUsd` | the allowance as text (`7.5`, `40`, `0`), `""` when none |
 | `windowEnd` | RFC 3339 UTC end of the standard window, `""` for a trial |
 | `suspendedUntil` | RFC 3339 UTC, only while suspended with `monthly_limit`, else `""` |
+| `usedUsd` | the amount spent in the window as text with two decimals (`"3.20"`), `""` when there is no entry. For display; `state` is the only truth for "used up" (a spend of 7.499 of 7.5 shows `7.50` and is still active) |
+| `usedAt` | RFC 3339 UTC, when that amount was last published; `""` when there is no entry. It moves when the amount or the state changes, or once an hour, so the ConfigMap is not rewritten on every pass |
+| `notice` | `"100"` when the 100 % notice of the window was sent, `"80"` when only the 80 % one was, else `""`. For a banner: `"80"` nearly used up, `"100"` used up. It changes at most twice per window |
 
-The amount spent is deliberately not copied: it changes on every reaper pass.
+The unrounded amount is deliberately not copied: it changes on every reaper pass.
 
 **Absent entry.** A tenant without an entry in `llm-credit-state` (an unmetered plan, a namespace without an owner, or an entry the reaper removed)
 gets `metered: "false"`, `state: "active"` and empty strings, never its previous values. A missing ConfigMap in the child (credit sync off, or the

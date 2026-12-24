@@ -41,6 +41,7 @@ kubernetesProvider:
       kind: Namespace
       metadata:
         name: tenant-acme
+        uid: uid-tenant-acme
         creationTimestamp: "2026-11-01T00:00:00Z"
         labels: {krateo.io/tenant-user: alice}
     - apiVersion: v1

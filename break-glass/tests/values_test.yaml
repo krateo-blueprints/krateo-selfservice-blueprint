@@ -31,4 +31,4 @@ tests:
         - {name: a, clusterRole: edit}
     asserts:
       - failedTemplate:
-          errorMessage: "break-glass: scope \"a\" is declared twice"
+          errorMessage: "break-glass: scopes[1].name is the name of an earlier scope: each scope needs its own name"

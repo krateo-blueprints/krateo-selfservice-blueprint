@@ -34,4 +34,4 @@ tests:
   - it: an unknown kind fails the render
     asserts:
       - failedTemplate:
-          errorPattern: "kind .* must be request or interval"
+          errorPattern: "kind must be request or interval"

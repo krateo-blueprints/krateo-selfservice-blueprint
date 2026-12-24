@@ -1,0 +1,61 @@
+# The helper that adds a path to the child installer values' componentValuesUnset, driven with planted values through the test-only template
+# chart/tests/fixtures/unset-path-probe.yaml: a list that is not there is started, one that is there is extended and never replaced, a path that is
+# already in it is not written twice, and a list in flow form is refused.
+suite: componentValuesUnset, the helper with planted values
+templates:
+  - templates/unset-path-probe.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ssoFederation.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+tests:
+  - it: no list yet - one is started at the end
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: unset-values, namespace: probe}, data: {before: "features:\n  portal: true\ncomponentValues:\n  frontend:\n    service:\n      port: 80\n", path: incident-provider.closedReason}}
+    asserts:
+      - equal: {path: data.after, value: "features:\n  portal: true\ncomponentValues:\n  frontend:\n    service:\n      port: 80\ncomponentValuesUnset:\n  - incident-provider.closedReason\n"}
+  - it: a list is there - the path is added to it, the entries are kept in order
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: unset-values, namespace: probe}, data: {before: "features:\n  portal: true\ncomponentValues:\n  frontend:\n    service:\n      port: 80\ncomponentValuesUnset:\n  - agentgateway-policies.llm.retry\n  - alert-provider.observer.apiGroups\n", path: incident-provider.closedReason}}
+    asserts:
+      - equal: {path: data.after, value: "features:\n  portal: true\ncomponentValues:\n  frontend:\n    service:\n      port: 80\ncomponentValuesUnset:\n  - incident-provider.closedReason\n  - agentgateway-policies.llm.retry\n  - alert-provider.observer.apiGroups\n"}
+  - it: a list in the middle of the values keeps what follows it
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: unset-values, namespace: probe}, data: {before: "features:\n  portal: true\ncomponentValuesUnset:\n  - a.b\ncomponentValues:\n  x: 1\n", path: incident-provider.closedReason}}
+    asserts:
+      - equal: {path: data.after, value: "features:\n  portal: true\ncomponentValuesUnset:\n  - incident-provider.closedReason\n  - a.b\ncomponentValues:\n  x: 1\n"}
+  - it: the path is already listed - unchanged
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: unset-values, namespace: probe}, data: {before: "features:\n  portal: true\ncomponentValues:\n  frontend:\n    service:\n      port: 80\ncomponentValuesUnset:\n  - incident-provider.closedReason\n", path: incident-provider.closedReason}}
+    asserts:
+      - equal: {path: data.after, value: "features:\n  portal: true\ncomponentValues:\n  frontend:\n    service:\n      port: 80\ncomponentValuesUnset:\n  - incident-provider.closedReason\n"}
+  - it: a list in flow form is refused
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: unset-values, namespace: probe}, data: {before: "features:\n  portal: true\ncomponentValues:\n  frontend:\n    service:\n      port: 80\ncomponentValuesUnset: [a.b]\n", path: incident-provider.closedReason}}
+    asserts:
+      - failedTemplate: {errorPattern: "is not a block list"}

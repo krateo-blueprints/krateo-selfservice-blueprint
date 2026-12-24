@@ -26,7 +26,7 @@ failurePolicy Fail: a policy that cannot be evaluated denies the reaper's reques
 */ -}}
 {{- if .Values.deletePolicy.enabled }}
 {{- $label := .Values.deletePolicy.personLabel | default "" }}
-{{- if and $label (not (regexMatch "^[^=]+=[^=]+$" $label)) }}{{ fail (printf "deletePolicy.personLabel must be key=value or empty, got %q" $label) }}{{- end }}
+{{- if and $label (not (regexMatch "^[^=]+=[^=]+$" $label)) }}{{ fail "deletePolicy.personLabel must be key=value or empty" }}{{- end }}
 {{- $labelKey := first (splitList "=" $label) }}
 {{- $labelVal := join "=" (rest (splitList "=" $label)) }}
 apiVersion: admissionregistration.k8s.io/v1

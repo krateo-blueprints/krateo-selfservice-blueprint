@@ -124,3 +124,9 @@ tests:
       extraReservedGroups: ['a"] + ["b']
     asserts:
       - failedTemplate: {}
+
+  - it: rejects an account name that holds a space in the accounts that never write install.*
+    set:
+      installRefusedUsers: ['a b']
+    asserts:
+      - failedTemplate: {}

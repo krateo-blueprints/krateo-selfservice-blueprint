@@ -267,7 +267,7 @@ LT=$(rollout web.last-test)
 case "$LT" in "Passed;$RID;20"*Z) pass "web.last-test = $LT";; *) fail "web.last-test = '$LT'";; esac
 expect "$(rollout web.tested-digest)" sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "web.tested-digest is the digest stamped on the run namespace"
 expect "$(rollout other.stage)" platform "another blueprint's key survived the write"
-o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;2026-12-05T00:00:00Z"}}' 2>&1); contains "$o" "blueprint-rollout: web: last-test, tested-digest and tested-contract are written by the platform only." "an approver cannot write last-test (the guard refuses)"
+o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;2026-12-05T00:00:00Z"}}' 2>&1); contains "$o" "blueprint-rollout: last-test, tested-digest and tested-contract are written by the platform only." "an approver cannot write last-test (the guard refuses)"
 o=$(k -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.tested-digest":"sha256:evil"}}' 2>&1); contains "$o" "written by the platform only" "cluster-admin cannot write tested-digest"
 o=$(k --as=system:serviceaccount:krateo-sandbox:sandbox-runner -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;x"}}' 2>&1); contains "$o" "forbidden" "the runner service account cannot write the rollout ConfigMap"
 expect "$(rollout web.last-test)" "$LT" "last-test is unchanged after the forgeries"
@@ -284,6 +284,7 @@ case "$LTB" in "Failed;"*";reason-malformed") pass "web-badreason.last-test = $L
 expect "$(rollout web-fail.tested-digest)" sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "a failed run also records the digest it ran"
 APP='{"data":{"approved.by":"admin-b","approved.at":"2026-12-05T09:00:00Z","approved.version":"1.0.0","approved.digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
 o=$(B -n krateo-blueprint-records patch cm blueprint-record-web-fail --type merge -p "$APP" 2>&1); contains "$o" "the sandbox test has not passed for this digest" "a second admin cannot approve a blueprint whose test Failed"
+o=$(k --as=admin-b --as-group=admins -n krateo-blueprint-records patch cm blueprint-record-web --type merge -p "$APP" 2>&1); contains "$o" "krateo:step-up-required acr=gold capability=blueprint.record.decide" "the same second admin WITHOUT krateo:loa:2 is refused with the step-up text"
 o=$(B -n krateo-blueprint-records patch cm blueprint-record-web --type merge -p "$APP" 2>&1); contains "$o" "patched" "a second admin approves web after the Passed write (the record guard reads last-test)"
 
 step "7. Teardown leaves nothing (request, run namespaces, Jobs, pods)"
@@ -354,7 +355,7 @@ expect "$(rolloutHas cplain.tested-contract)" no "a run without the stamp writes
 case "$(rollout cweb-fail.last-test)" in "Failed;"*";install:helm-failed") pass "cweb-fail.last-test = $(rollout cweb-fail.last-test)";; *) fail "cweb-fail.last-test = '$(rollout cweb-fail.last-test)'";; esac
 expect "$(rolloutHas cweb-fail.tested-contract)/$(rollout cweb-fail.tested-contract)" "yes/" "a stamped run that failed writes tested-contract as the empty string"
 # Only the platform writes the key.
-o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"cplain.tested-contract":"v2"}}' 2>&1); contains "$o" "blueprint-rollout: cplain: last-test, tested-digest and tested-contract are written by the platform only." "an approver cannot write tested-contract"
+o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"cplain.tested-contract":"v2"}}' 2>&1); contains "$o" "blueprint-rollout: last-test, tested-digest and tested-contract are written by the platform only." "an approver cannot write tested-contract"
 o=$(k -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"cweb-fail.tested-contract":"v2"}}' 2>&1); contains "$o" "written by the platform only" "cluster-admin cannot forge a pass over a cleared tested-contract"
 o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"cweb.tested-contract":""}}' 2>&1); contains "$o" "written by the platform only" "an approver cannot clear it either"
 expect "$(rollout cweb.tested-contract)" v2 "tested-contract is unchanged after the forgeries"

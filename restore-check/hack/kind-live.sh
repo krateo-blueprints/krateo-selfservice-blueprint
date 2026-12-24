@@ -35,6 +35,7 @@ h() { helm --kubeconfig "$KC" --kube-context "$CTX" "$@"; }
 
 HACK=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HACK/lib.sh"
+CILIUM_VERSION=1.20.6
 GARAGE_IMAGE=mirror.gcr.io/dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
 AWSCLI_IMAGE=public.ecr.aws/aws-cli/aws-cli:2.22.35@sha256:71a65c33c30e36dbfdff15707514f3b7b6fc789f2f134722f959b5cd13b93dd5
 
@@ -75,7 +76,14 @@ scratch_left() { # what is left of any copy in the scratch namespace
       | grep -v '^objectstore.barmancloud.cnpg.io/keep-me$'; } | tr '\n' ' '; }
 
 step "kind cluster $NAME"
-kind create cluster --name "$NAME" --kubeconfig "$KC" --image "$NODE_IMAGE" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
+# The network layer is Cilium (the platform's own, and one that ENFORCES NetworkPolicy: the keycloak copy's rule is proven below). Kind's
+# default CNI is switched off; the chart's own images are pinned by digest by Cilium's chart (image.useDigest).
+printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnetworking:\n  disableDefaultCNI: true\n' > "$S/kind-config.yaml"
+kind create cluster --name "$NAME" --kubeconfig "$KC" --image "$NODE_IMAGE" --config "$S/kind-config.yaml" --wait 0s > "$S/kind.log" 2>&1 || { tail -25 "$S/kind.log"; exit 1; }
+h upgrade --install cilium cilium --repo https://helm.cilium.io --version "$CILIUM_VERSION" -n kube-system --set operator.replicas=1 --set ipam.mode=kubernetes \
+  --wait --timeout 8m > "$S/cilium.log" 2>&1 || { tail -8 "$S/cilium.log"; fail "install Cilium"; exit 1; }
+k wait node --all --for=condition=Ready --timeout=300s > /dev/null || { fail "the node is not Ready with Cilium"; exit 1; }
+pass "kind cluster with Cilium $CILIUM_VERSION as the network layer"
 
 step "the backup-copier image (its read-only inventory subcommand), built from this working tree, loaded into the cluster"
 docker build -q -t backup-copier:rc-e2e "$REPO/backup-copier" > "$S/build.log" 2>&1 || { tail -20 "$S/build.log"; fail "docker build of the backup-copier image"; exit 1; }
@@ -225,9 +233,14 @@ SQL=$(cat <<'EOF'
 create table realm (id serial primary key, name text, created timestamptz default clock_timestamp());
 create table user_entity (id serial primary key, name text, created timestamptz default clock_timestamp());
 create table client (id serial primary key, name text, created timestamptz default clock_timestamp());
+create table keycloak_group (id serial primary key, name text);
+create table credential (id serial primary key, user_id int, type text);
 insert into realm (name) values ('master');
 insert into user_entity (name) select 'user-' || g from generate_series(1, 5) g;
 insert into client (name) select 'client-' || g from generate_series(1, 3) g;
+-- made-up rows: 2 groups; 4 of the 5 people have a password (one has two rows, so the count is of PEOPLE); 2 have a code app
+insert into keycloak_group (name) values ('group-a'), ('group-b');
+insert into credential (user_id, type) values (1, 'password'), (1, 'password'), (2, 'password'), (3, 'password'), (4, 'password'), (1, 'otp'), (2, 'otp');
 grant select on all tables in schema public to app;
 EOF
 )
@@ -265,12 +278,23 @@ out=$(AWS s3 cp /etc/hostname s3://backups/keycloak/ro-probe 2>&1); rc=$?
 if [ $rc -ne 0 ] && grep -qiE 'AccessDenied|Forbidden|denied|not allowed' <<<"$out"; then pass "the read-only key cannot write to the bucket"; ev "$out"; else fail "the read-only key WROTE or failed otherwise (rc=$rc): $out"; fi
 
 step "install restore-check (job image from the mirror, no alerts: this cluster has no alert provider)"
+# The two read-only commands installer runs to find the API server (see the chart's values.yaml):
+API_SVC=$(k get svc kubernetes -n default -o jsonpath='{.spec.clusterIP}')
+API_EP=$(k get endpointslices -n default -l kubernetes.io/service-name=kubernetes -o jsonpath='{range .items[*].endpoints[*]}{.addresses[*]}{"\n"}{end}' | head -1)
+API_EP_PORT=$(k get endpointslices -n default -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].ports[0].port}')
+[[ "$API_SVC" =~ ^[0-9.]+$ && "$API_EP" =~ ^[0-9.]+$ && "$API_EP_PORT" =~ ^[0-9]+$ ]] || { fail "could not read the API server addresses (svc '$API_SVC', endpoint '$API_EP', port '$API_EP_PORT')"; exit 1; }
+ev "API server: Service $API_SVC:443, endpoint $API_EP:$API_EP_PORT"
 HSET=(--set enabled=true --set alerts.enabled=false --set "image=$JOB_IMAGE" --set inventory.image.repository=backup-copier --set inventory.image.tag=rc-e2e --set "inventory.image.digest=$INV_DIGEST"
   --set sets.keycloak.enabled=true --set sets.keycloak.objectStore.destinationPath=s3://backups/keycloak
   --set sets.keycloak.objectStore.endpointURL="$S3URL" --set sets.keycloak.objectStore.s3AddressingStyle=path
   --set sets.keycloak.serverName=src --set sets.keycloak.database=app
   --set sets.keycloak.source.namespace=src --set sets.keycloak.source.clusterName=src
-  --set sets.keycloak.postgres.storage.size=1Gi --set sets.keycloak.readyTimeoutSeconds=900)
+  --set sets.keycloak.postgres.storage.size=1Gi --set sets.keycloak.readyTimeoutSeconds=900
+  # The keycloak copy's network rule is ON for every run in this script. The API server is named by its port alone (the default form, read from
+  # the cluster as installer would). The store (Garage) is inside the cluster, so it is given as peers: a CNI matches pods by identity, never by an ipBlock.
+  --set-json "networkPolicy.keycloak.apiServerPorts=[$API_EP_PORT]"
+  --set-json 'networkPolicy.storePorts=[3900]'
+  --set-json 'networkPolicy.keycloak.storePeers=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"s3"}}}]')
 h upgrade --install restore-check "$S/chart" -n restore-check-system --create-namespace --wait --timeout 3m "${HSET[@]}" > "$S/rc.log" 2>&1 || { tail -8 "$S/rc.log"; fail "helm install"; exit 1; }
 pass "installed; the scratch namespace exists"
 # The reader Secret, as the chart's ExternalSecret would make it (this cluster has no ESO). Only the read-only key. One in the scratch
@@ -338,6 +362,10 @@ else fail "no newest in the result line"; fi
 COUNTS=$(grep -E 'keycloak counts ' "$S/rc1.log" | head -1)
 has "the copy's counts equal the source's (the late rows came from replayed WAL): realms" "$COUNTS" " realms=$SRC_REALMS"
 has "users" "$COUNTS" " users=$SRC_USERS"; has "clients" "$COUNTS" " clients=$SRC_CLIENTS"
+has "groups (made-up: 2)" "$COUNTS" " groups=2"
+has "people with a password, counted by person and not by row (made-up: 4 people, 5 rows)" "$COUNTS" " withpw=4"
+has "people with a code app (made-up: 2)" "$COUNTS" " otp=2"
+hasnt "the log line carries no name or value of the made-up rows" "$(cat "$S/rc1.log")" "group-a"
 has "cleanup reported ok" "$L1" "restore-check-cleanup set=keycloak result=ok"
 check "no Cluster, ObjectStore, pod or PVC of the copy is left" "$(scratch_left)" ""
 hasnt "the log carries no S3 secret" "$L1" "$RO_SECRET"
@@ -519,7 +547,7 @@ step "5. the optional live comparison (the source stands in for the live databas
 k -n restore-check-system create secret generic live-ro --from-literal=host=src-rw.src.svc.cluster.local --from-literal=port=5432 \
   --from-literal=dbname=app --from-literal=user=app --from-literal=password="$SRC_PW" >/dev/null
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.serverName=src --set sets.keycloak.readyTimeoutSeconds=900 \
-  --set sets.keycloak.live.enabled=true --set sets.keycloak.live.connectionSecret=live-ro --set sets.keycloak.live.toleranceRows=5 --wait --timeout 3m > "$S/rc.log" 2>&1 || { tail -5 "$S/rc.log"; fail "helm upgrade (live)"; }
+  --set sets.keycloak.live.enabled=true --set sets.keycloak.live.connectionSecret=live-ro --set sets.keycloak.live.toleranceRows=5 --set-json 'networkPolicy.keycloak.livePeers=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"src"}}}]' --wait --timeout 3m > "$S/rc.log" 2>&1 || { tail -5 "$S/rc.log"; fail "helm upgrade (live)"; }
 run_job rc3 restore-check 360
 check "the job succeeded" "$(job_state rc3)" "1/"
 L3=$(cat "$S/rc3.log"); ev "$(json "$S/rc3.log"); $(grep -E 'counts ' "$S/rc3.log" | head -2)"
@@ -535,6 +563,17 @@ check "against a database with far more rows the job failed" "$(job_state rc4)" 
 L4=$(cat "$S/rc4.log"); ev "$(json "$S/rc4.log")"
 check "result failed, reason count_mismatch" "$(jq1 "$S/rc4.log" '[.result,.reason]')" '["failed","count_mismatch"]'
 has "cleanup reported ok" "$L4" "restore-check-cleanup set=keycloak result=ok"
+check "nothing of the copy is left" "$(scratch_left)" ""
+k -n restore-check-system delete secret live-ro >/dev/null
+k -n restore-check-system create secret generic live-ro --from-literal=host=no-such-db.src.svc.cluster.local --from-literal=port=5432 \
+  --from-literal=dbname=app --from-literal=user=app --from-literal=password="$SRC_PW" >/dev/null
+run_job rc4b restore-check 360
+check "a live database that cannot be reached: the job failed" "$(job_state rc4b)" "/1"
+L4B=$(cat "$S/rc4b.log"); ev "$(json "$S/rc4b.log")"
+check "result failed, reason live_unreachable (not verify_failed, not ok)" "$(jq1 "$S/rc4b.log" '[.result,.reason]')" '["failed","live_unreachable"]'
+check "the failed line still carries the restore's evidence (backup_id and rto_seconds)" "$(jq1 "$S/rc4b.log" '[has("backup_id"), has("rto_seconds")]')" '[true,true]'
+has "stderr says the copy passed its own checks" "$L4B" "the copy restored and passed its own checks"
+hasnt "the live password is not in the log" "$L4B" "$SRC_PW"
 check "nothing of the copy is left" "$(scratch_left)" ""
 
 step "5b. an idle source: a new Backup and no write after it. The copy has no newer commit, and still passes against the backup chain"
@@ -608,6 +647,70 @@ bad=$(sed 's/thresholdType: above/thresholdType: sideways/; s/name: restore-chec
 out=$(printf '%s\n' "$bad" | k apply --server-side -f - 2>&1); rc=$?
 check "an Alert with an invalid thresholdType is refused by the same CRD" "$([ "$rc" -ne 0 ] && grep -q 'sideways\|Unsupported value\|thresholdType' <<<"$out" && echo refused)" refused
 k -n krateo-system delete alerts.observability.krateo.io -l app.kubernetes.io/name=restore-check >/dev/null 2>&1 || true
+
+step "7. the keycloak copy's network rule, enforced by Cilium: a foreign pod cannot reach the database port, the operator still manages the copy"
+# Every restore above ran with this rule ON (the install passes it), so a copy that restores is already proof that the rule leaves the
+# restore alone. Here a stand-in copy (made-up data, no archiving) stays up long enough to be probed. It is a CloudNativePG Cluster in
+# the scratch namespace, so the rule selects its pods by the cnpg.io/cluster label exactly as it selects a real copy's.
+NP=restore-check-scratch
+check "the rule is in the scratch namespace BEFORE any copy (nothing of a copy exists yet)" "$(k -n $NP get networkpolicy restore-check-keycloak -o name 2>&1)/$(scratch_left)" "networkpolicy.networking.k8s.io/restore-check-keycloak/"
+k apply -f - >/dev/null <<EOF
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: netproof, namespace: $NP}
+spec:
+  instances: 1
+  imageName: $PG_IMAGE
+  storage: {size: 1Gi}
+  bootstrap:
+    initdb: {database: app, owner: app}
+EOF
+waitFor 150 ready $NP cluster/netproof && pass "the operator brought the stand-in copy up with the rule on (it reaches the instance manager, and the instance manager reaches the API server)" || { fail "the stand-in copy is not Ready with the rule on"; k -n $NP get pods -o wide; k -n $NP get cluster netproof -o jsonpath='{.status.phase}'; }
+check "the rule is older than the copy" "$([ "$(k -n $NP get networkpolicy restore-check-keycloak -o jsonpath='{.metadata.creationTimestamp}')" \< "$(k -n $NP get cluster netproof -o jsonpath='{.metadata.creationTimestamp}')" ] && echo older)" older
+k -n $NP patch cluster netproof --type merge -p '{"spec":{"instances":2}}' >/dev/null
+two() { [ "$(k -n $NP get cluster netproof -o jsonpath='{.status.readyInstances}')" = 2 ]; }
+waitFor 150 two && pass "the operator scaled the copy to two instances: the replica streams from the primary through the rule (the copy's own pods reach each other)" || fail "the second instance did not become ready with the rule on"
+PRIM=$(k -n $NP get cluster netproof -o jsonpath='{.status.currentPrimary}')
+PIP=$(k -n $NP get pod "$PRIM" -o jsonpath='{.status.podIP}')
+REPLICA=$(k -n $NP get pods -l cnpg.io/cluster=netproof -o name | sed 's#pod/##' | grep -v "^$PRIM$" | head -1)
+ev "primary $PRIM $PIP, replica $REPLICA"
+# the probes: a plain TCP connect to the port, six seconds at most; the answer is whether it connected
+k create ns foreign >/dev/null
+for ns in foreign $NP; do
+  k -n $ns run fp --image="$PG_IMAGE" --restart=Never --command -- sleep 3600 >/dev/null
+done
+k -n foreign wait --for=condition=Ready pod/fp --timeout=240s >/dev/null && k -n $NP wait --for=condition=Ready pod/fp --timeout=240s >/dev/null || fail "the probe pods did not start"
+conn() { # <ns> <pod> <ip> <port> -> prints connected|blocked
+  if k -n "$1" exec "$2" -- timeout 6 bash -c "exec 3<>/dev/tcp/$3/$4" >/dev/null 2>&1; then echo connected; else echo blocked; fi; }
+check "positive control for the probe itself: the copy's OWN replica reaches the primary's database port" "$(conn $NP "$REPLICA" "$PIP" 5432)" connected
+check "a pod in another namespace cannot reach the copy's database port" "$(conn foreign fp "$PIP" 5432)" blocked
+check "a pod in the SCRATCH namespace that is not part of a copy cannot either" "$(conn $NP fp "$PIP" 5432)" blocked
+check "...nor the instance manager's status port" "$(conn foreign fp "$PIP" 8000)" blocked
+# the positive control the proof needs: WITHOUT the rule the same pod gets in, so the refusal above is the rule's doing and nothing else
+h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set networkPolicy.enabled=false --wait --timeout 3m > "$S/rc.log" 2>&1 || fail "helm upgrade (rule off)"
+check "switching the policy off removes the rule with it (it goes away with the chart's objects)" "$(k -n $NP get networkpolicy restore-check-keycloak -o name 2>&1 | grep -c 'NotFound')" 1
+open_now() { [ "$(conn foreign fp "$PIP" 5432)" = connected ]; }
+waitFor 30 open_now && pass "positive control: with no rule the same foreign pod DOES connect to the database port" || fail "positive control failed: the foreign pod cannot connect even without the rule, so 'blocked' above proves nothing"
+h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set networkPolicy.enabled=true --wait --timeout 3m > "$S/rc.log" 2>&1 || fail "helm upgrade (rule back on)"
+shut_now() { [ "$(conn foreign fp "$PIP" 5432)" = blocked ]; }
+waitFor 30 shut_now && pass "with the rule back, the same foreign pod is refused again" || fail "the rule did not close the port again"
+# what the copy's own pods may open: the API server, by its port alone. Measured on this CNI: the pod reaches it by the Service address and by the
+# node's address, and the one port is open to every other host too, and nothing else.
+check "the copy reaches the API server by its Service address ($API_SVC:443)" "$(conn $NP "$PRIM" "$API_SVC" 443)" connected
+check "the copy reaches the API server by the control plane's own address ($API_EP:$API_EP_PORT)" "$(conn $NP "$PRIM" "$API_EP" "$API_EP_PORT")" connected
+check "the copy cannot reach the node's kubelet port ($API_EP:10250): only the one port is open" "$(conn $NP "$PRIM" "$API_EP" 10250)" blocked
+ev "what the one port also opens: $API_EP_PORT on any other host (by design of the port form, see values.yaml)"
+# the cilium form: a CiliumNetworkPolicy by entity, in place of the port peer. Measured here only (kind: the API server is a node).
+h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set networkPolicy.keycloak.apiServerEgress=cilium --wait --timeout 3m > "$S/rc.log" 2>&1 || fail "helm upgrade (cilium form)"
+check "the cilium form renders a CiliumNetworkPolicy next to the standard rule" "$(k -n $NP get ciliumnetworkpolicy restore-check-keycloak-api-server -o name 2>&1 | grep -c ciliumnetworkpolicy)" 1
+sleep 15
+check "cilium form: the copy reaches the API server by its Service address ($API_SVC:443)" "$(conn $NP "$PRIM" "$API_SVC" 443)" connected
+check "cilium form: the copy reaches the API server by the control plane's own address ($API_EP:$API_EP_PORT)" "$(conn $NP "$PRIM" "$API_EP" "$API_EP_PORT")" connected
+check "cilium form: the copy cannot reach the node's kubelet port ($API_EP:10250)" "$(conn $NP "$PRIM" "$API_EP" 10250)" blocked
+h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set networkPolicy.keycloak.apiServerEgress=port --wait --timeout 3m > "$S/rc.log" 2>&1 || fail "helm upgrade (back to port form)"
+k -n $NP delete cluster netproof --wait=true --timeout=180s >/dev/null 2>&1; k -n $NP delete pod fp --wait=false >/dev/null 2>&1; k delete ns foreign --wait=false >/dev/null 2>&1
+gone_np() { [ -z "$(scratch_left | tr -d ' ' | sed 's#pod/fp##')" ]; }
+waitFor 60 gone_np && pass "the stand-in copy is gone" || fail "the stand-in copy left: $(scratch_left)"
 
 step "6. the sweeper: expired labelled scratch objects only, in the scratch namespace only"
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set testing.ttlSeconds=5 --wait --timeout 3m > "$S/rc.log" 2>&1 || fail "helm upgrade (ttl)"

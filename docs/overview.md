@@ -10,7 +10,7 @@ timestamp: 2026-08-11T00:00:00Z
 # Overview
 
 krateo-selfservice-blueprint hands a tenant admin their **own** Krateo. From a single
-`SelfServiceKrateo` CR it provisions an isolated child Krateo inside a vcluster virtual
+`SelfserviceKrateo` CR it provisions an isolated child Krateo inside a vcluster virtual
 cluster, seeds the tenant admin, and pre-registers the OpenStack catalog blueprint —
 so the admin can log into their own portal and self-serve an OpenStack install without
 touching (or being able to see) the host platform.
@@ -24,7 +24,7 @@ and nothing to schedule as a Job — the constraint that shaped the whole design
 Krateo composition's Composition Dynamic Controller cannot get/delete hook Jobs, and
 the chart ships no image).
 
-**One child per namespace — structurally, not by convention.** A `SelfServiceKrateo`
+**One child per namespace — structurally, not by convention.** A `SelfserviceKrateo`
 CR renders into its own namespace, and a Service only selects pods in its own
 namespace, so putting each child in a per-tenant namespace makes the parent/child
 collision impossible rather than relying on label uniqueness between two installs of

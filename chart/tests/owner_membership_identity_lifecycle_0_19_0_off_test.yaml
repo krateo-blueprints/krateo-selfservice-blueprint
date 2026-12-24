@@ -1,0 +1,230 @@
+# The owner's membership is bound to the account's id (selfservice-krateo.ownerMembership). Generated fixture, one case per file.
+suite: 'owner membership: identity_lifecycle_0_19_0_off'
+templates:
+- templates/parent-sso.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+  objects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: selfservice-platform
+      namespace: krateo-system
+    data:
+      ingress-domain: cmp.example.test
+      os-interface: internal
+      underlay-mtu: '1460'
+      cluster-issuer: issuer
+      parent-sso-enabled: 'true'
+      parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+      parent-sso-realm: krateo
+      parent-sso-client-configuration: keycloak-admin
+      parent-sso-group-configuration: keycloak-admin-groups
+      parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+      parent-sso-hook-realm: krateo-hook
+      parent-sso-hook-client-id: identity-lifecycle
+      parent-sso-hook-secret: identity-lifecycle-idp
+      parent-sso-hook-secret-key: clientSecret
+      parent-sso-membership-by-id: 'off'
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: unrelated
+      namespace: elsewhere
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-acme
+      annotations:
+        krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+        krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+  - apiVersion: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    metadata:
+      annotations:
+        controller-gen.kubebuilder.io/version: v0.20.1
+        helm.sh/resource-policy: keep
+      name: groupmemberships.identity.krateo.io
+    spec:
+      group: identity.krateo.io
+      names:
+        categories:
+        - identity
+        - krateo
+        kind: GroupMembership
+        listKind: GroupMembershipList
+        plural: groupmemberships
+        singular: groupmembership
+      scope: Namespaced
+      versions:
+      - additionalPrinterColumns:
+        - jsonPath: .spec.username
+          name: USERNAME
+          type: string
+        - jsonPath: .spec.group
+          name: GROUP
+          type: string
+        - jsonPath: .status.phase
+          name: PHASE
+          type: string
+        - jsonPath: .status.member
+          name: MEMBER
+          type: boolean
+        - jsonPath: .status.conditions[?(@.type=='Ready')].status
+          name: READY
+          type: string
+        - jsonPath: .status.conditions[?(@.type=='Synced')].status
+          name: SYNCED
+          type: string
+        - jsonPath: .metadata.creationTimestamp
+          name: AGE
+          type: date
+        name: v1alpha1
+        schema:
+          openAPIV3Schema:
+            properties:
+              apiVersion:
+                type: string
+              kind:
+                type: string
+              metadata:
+                type: object
+              spec:
+                properties:
+                  group:
+                    type: string
+                    x-kubernetes-validations:
+                    - message: group is immutable
+                      rule: self == oldSelf
+                  identityProvider:
+                    properties:
+                      baseURL:
+                        type: string
+                      clientID:
+                        type: string
+                      clientSecretRef:
+                        properties:
+                          key:
+                            type: string
+                          name:
+                            type: string
+                          namespace:
+                            type: string
+                        required:
+                        - key
+                        - name
+                        - namespace
+                        type: object
+                      insecure:
+                        type: boolean
+                      realm:
+                        type: string
+                        x-kubernetes-validations:
+                        - message: realm is immutable
+                          rule: self == oldSelf
+                      type:
+                        default: keycloak
+                        enum:
+                        - keycloak
+                        type: string
+                    required:
+                    - realm
+                    type: object
+                  username:
+                    type: string
+                    x-kubernetes-validations:
+                    - message: username is immutable
+                      rule: self == oldSelf
+                required:
+                - group
+                - identityProvider
+                - username
+                type: object
+                x-kubernetes-validations:
+                - message: a group given by bare name needs identityProvider.baseURL, clientID and clientSecretRef to be resolved to its path; give the group as a path (/parent/child) to omit them
+                  rule: self.group.startsWith('/') || (has(self.identityProvider.baseURL) && has(self.identityProvider.clientID) && has(self.identityProvider.clientSecretRef))
+              status:
+                properties:
+                  conditions:
+                    items:
+                      properties:
+                        lastTransitionTime:
+                          format: date-time
+                          type: string
+                        message:
+                          type: string
+                        reason:
+                          type: string
+                        status:
+                          type: string
+                        type:
+                          type: string
+                      required:
+                      - lastTransitionTime
+                      - reason
+                      - status
+                      - type
+                      type: object
+                    type: array
+                  groupId:
+                    type: string
+                  groupPath:
+                    type: string
+                  member:
+                    type: boolean
+                  phase:
+                    type: string
+                  userId:
+                    type: string
+                type: object
+            required:
+            - spec
+            type: object
+        served: true
+        storage: true
+        subresources:
+          status: {}
+tests:
+- it: 'an older CRD (0.19.0): stage off refuses, nothing falls back to the name'
+  template: templates/parent-sso.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: does not declare spec.(expectedUserId|accountId)

@@ -122,6 +122,8 @@ Rules, in the order a violation is reported (the first wins):
   48  rejected.* are added as a whole rejection and removed only by a new submission (a write that removes them counts as one: rules 8 and 9)
   49  a rejected version cannot be approved until it is submitted again; an older approval stays in force meanwhile
   51  a version that was approved keeps its digest: with chart.version equal to approved.version, the pin must be approved.digest (a different build is a new version)
+      An approval of a previous version stays in the record when a new version is submitted (rule 49), so a reader must compare approved.digest with
+      chart.digest before it treats the approval as the current version's.
   50  chart.groups and approved.groups name no reserved group: the platform's own groups and the system components' (built in, extendable with
       extraReservedGroups, never reducible)
   26  contract.version, when present, is "v2" (checked on CREATE and when the value changes)
@@ -175,13 +177,18 @@ hold any character but a quote, a backslash, ";", a control character, DEL, U+20
 {{- $repoUrlRe := `^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+$` }}
 {{- $pinDigestRe := `^sha256:[0-9a-f]{64}$` }}
 {{- $usagePiece := `^\{?"name":"[a-z0-9._-]{1,128}","unit":"[A-Za-z0-9._/%{}-]{1,32}","kind":"(gauge|capacity|counter)"\}?$` }}
+{{- $insKeys := list "install.state" "install.upgradePolicy" "install.targets" "install.by" "install.at" "install.presentBy" "install.presentAt" }}
+{{- $insSet := list "install.state" "install.by" "install.at" "install.presentBy" "install.presentAt" }}
+{{- $insDec := list "install.state" "install.upgradePolicy" "install.targets" }}
+{{- $targetsRe := `^\["[a-z0-9]([-a-z0-9]*[a-z0-9])?"(,"[a-z0-9]([-a-z0-9]*[a-z0-9])?")*\]$` }}
+{{- $stampRe := `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$` }}
 {{- $rejKeys := list "rejected.by" "rejected.at" "rejected.version" "rejected.digest" "rejected.reason" }}
 {{- /* The groups no blueprint may claim to ship (rule 50): the platform's own API groups and the groups of the components every cluster runs. Built in, so a value can only
 add to them (extraReservedGroups). A provider blueprint's own group (for example github.krateo.io) is not here: it ships its kinds. */ -}}
 {{- $reservedExact := list "core.krateo.io" "templates.krateo.io" "widgets.templates.krateo.io" "breakglass.krateo.io" "showback.krateo.io" "observability.krateo.io" "selfservice.krateo.io" "identity.krateo.io" "audit.krateo.io" "authn.krateo.io" "oidc.authn.krateo.io" "serviceaccount.authn.krateo.io" "accessreview.krateo.io" "marketplace.krateo.io" "builders.templates.krateo.io" "basic.authn.krateo.io" "oauth.authn.krateo.io" "ldap.authn.krateo.io" "ogen.krateo.io" "wgpolicyk8s.io" "apps" "batch" "policy" "autoscaling" "k8s.io" "kubernetes.io" "cilium.io" "kyverno.io" "cert-manager.io" }}
 {{- $reservedSuffix := list ".authn.krateo.io" ".templates.krateo.io" ".k8s.io" ".kubernetes.io" ".cilium.io" ".kyverno.io" ".cert-manager.io" }}
 {{- $reserved := concat $reservedExact .Values.extraReservedGroups | uniq | sortAlpha }}
-{{- $all := concat (list "chart.version" "chart.digest" "chart.archiveDigest" "chart.by" "chart.at" "chart.metering" "chart.usage" "chart.gate" "chart.groups" "chart.resource" "approved.metering" "approved.usage" "approved.gate" "approved.groups" "approved.resource" "approved.submittedBy" "contract.version") $rejKeys $regKeys $valKeys $appKeys }}
+{{- $all := concat $insKeys (list "chart.version" "chart.digest" "chart.archiveDigest" "chart.by" "chart.at" "chart.metering" "chart.usage" "chart.gate" "chart.groups" "chart.resource" "approved.metering" "approved.usage" "approved.gate" "approved.groups" "approved.resource" "approved.submittedBy" "contract.version") $rejKeys $regKeys $valKeys $appKeys }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -189,6 +196,8 @@ metadata:
   labels:
     reports.kyverno.io/disabled: "true"
   annotations:
+    # The version of the install.* rules this guard carries (rules 52 to 61). A program that acts on install.* checks it before it acts.
+    blueprints.krateo.io/install-rules: "1"
     policies.kyverno.io/title: Blueprint record
     policies.kyverno.io/description: >-
       Guards the blueprint records {{ $ns }}/{{ $prefix }}<name>: who registered, validated and approved a
@@ -502,6 +511,60 @@ spec:
         (cfg != null && has(cfg.data) && (variables.name + ".tested-values-typed") in cfg.data ? string(cfg.data[variables.name + ".tested-values-typed"]) : "none")
         == (doc == "" ? "none" : hash.sha256(doc)))))
 {{- end }}
+    # The install decision (rules 52 to 61): install.state present|removed, install.upgradePolicy, install.targets, who wrote them last (install.by, install.at)
+    # and who set the blueprint present (install.presentBy, install.presentAt). They are the person's decision that the platform installs or removes the
+    # blueprint from its approved record; a person writes them, never a program.
+    - name: insOld
+      expression: >-
+        {{ $insKeys | toJson }}.exists(k, variables.old[k] != "")
+    - name: insNew
+      expression: >-
+        {{ $insKeys | toJson }}.exists(k, variables.new[k] != "")
+    - name: insChanged
+      expression: >-
+        {{ $insKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
+    - name: insDecChanged
+      expression: >-
+        {{ $insDec | toJson }}.exists(k, variables.old[k] != variables.new[k])
+    - name: insRemoved
+      expression: >-
+        variables.insOld && !variables.insNew
+    - name: insSetMissing
+      expression: >-
+        {{ $insSet | toJson }}.exists(k, variables.new[k] == "")
+    - name: insTransition
+      expression: >-
+        variables.new["install.state"] == "present" && variables.old["install.state"] != "present"
+    # The targets, parsed only when the shape matched (so json.unmarshal sees nothing else): a sorted list of at most 64 DNS-1123 labels.
+    - name: oldTargets
+      expression: >-
+        variables.old["install.targets"].matches({{ $targetsRe | quote }}) ? json.unmarshal(variables.old["install.targets"]) : []
+    - name: newTargets
+      expression: >-
+        variables.new["install.targets"].matches({{ $targetsRe | quote }}) ? json.unmarshal(variables.new["install.targets"]) : []
+    - name: targetsOk
+      expression: >-
+        variables.new["install.targets"] == "" || (variables.new["install.targets"].matches({{ $targetsRe | quote }})
+        && size(variables.newTargets) <= 64
+        && variables.newTargets.all(i, t, size(t) <= 63 && (i == 0 || variables.newTargets[i - 1] < t)))
+    # No install.targets means every customer the blueprint is approved for, so going from none to a list narrows it (a removal), and from a list to none widens it.
+    - name: targetsRemoved
+      expression: >-
+        (variables.old["install.targets"] == "" && variables.new["install.targets"] != "")
+        || (variables.new["install.targets"] != "" && variables.oldTargets.exists(t, !(t in variables.newTargets)))
+    - name: insShapeOk
+      expression: >-
+        variables.new["install.state"] in ["present", "removed"]
+        && variables.new["install.upgradePolicy"] in ["", "Manual", "Automatic"]
+        && variables.targetsOk
+        && ["install.by", "install.presentBy"].all(k, variables.new[k].matches({{ `^[^\x00-\x1f\x7f\x{2028}\x{2029}]{1,253}$` | quote }}))
+        && ["install.at", "install.presentAt"].all(k, variables.new[k].matches({{ $stampRe | quote }}))
+    - name: insNeedsOther
+      expression: >-
+        variables.old["install.state"] == "present" && (variables.insRemoved || variables.new["install.state"] == "removed" || variables.targetsRemoved)
+    - name: insAutomaticAdded
+      expression: >-
+        variables.new["install.upgradePolicy"] == "Automatic" && variables.old["install.upgradePolicy"] != "Automatic"
     - name: violations
       expression: >-
         (
@@ -582,6 +645,31 @@ spec:
         ? ["49\u0001blueprint-rollout: " + variables.name + ": a rejected version cannot be approved; it has to be submitted again first."] : [])
         + (!variables.isCreate && variables.new["approved.version"] != "" && variables.new["chart.version"] == variables.new["approved.version"] && variables.pin != variables.new["approved.digest"]
         ? ["51\u0001blueprint-rollout: " + variables.name + ": a version that was approved keeps its digest; a different build needs a new chart.version."] : [])
+        + (variables.isCreate && variables.insNew
+        ? ["52\u0001blueprint-rollout: " + variables.name + ": a record starts with no install decision; install.* are written later, on a record that exists."] : [])
+        + (variables.insChanged && {{ .Values.installRefusedUsers | toJson }}.exists(u, u == variables.user)
+        ? ["53\u0001blueprint-rollout: " + variables.name + ": this account never writes install.*; installing and removing a blueprint is a person's decision."] : [])
+        + (variables.insChanged && !variables.isApprover
+        ? ["54\u0001blueprint-rollout: " + variables.name + ": only rollout approvers, acting in their own name and not through a delegated credential, can change install.*."] : [])
+        + (variables.insChanged && variables.insNew && variables.insSetMissing
+        ? ["55\u0001blueprint-rollout: " + variables.name + ": install.state, install.by, install.at, install.presentBy and install.presentAt are written together; install.* are removed only all together."] : [])
+        + (variables.insChanged && variables.insNew && !variables.insSetMissing && !variables.insShapeOk
+        ? ["56\u0001blueprint-rollout: " + variables.name + ": install.state is present or removed; install.upgradePolicy is Manual or Automatic; install.targets is a sorted JSON array of at most 64 names with no spaces; install.at and install.presentAt are UTC times."] : [])
+        + (variables.insChanged && variables.insNew && (variables.new["install.by"] != variables.user || variables.new["install.at"] == variables.old["install.at"])
+        ? ["57\u0001blueprint-rollout: " + variables.name + ": install.by must be the username of the person writing, and install.at a new time."] : [])
+        + (variables.insChanged && variables.insNew && !variables.insDecChanged
+        ? ["58\u0001blueprint-rollout: " + variables.name + ": install.by, install.at, install.presentBy and install.presentAt change only together with install.state, install.upgradePolicy or install.targets."] : [])
+        + (variables.insChanged && variables.insNew && !variables.insSetMissing
+        && (variables.insTransition
+        ? (variables.new["install.presentBy"] != variables.user || variables.new["install.presentAt"] == variables.old["install.presentAt"])
+        : (variables.new["install.presentBy"] != variables.old["install.presentBy"] || variables.new["install.presentAt"] != variables.old["install.presentAt"]))
+        ? ["59\u0001blueprint-rollout: " + variables.name + ": install.presentBy and install.presentAt are written only when the blueprint becomes present, by the person who makes it present; a repeated present leaves them as they were."] : [])
+        + (variables.insChanged && ((variables.insNeedsOther && variables.old["install.presentBy"] == variables.user)
+        || (variables.insNew && variables.insAutomaticAdded && (variables.old["install.state"] != "present" || variables.old["install.presentBy"] == variables.user))
+        || (variables.insNew && variables.insTransition && variables.new["install.upgradePolicy"] == "Automatic"))
+        ? ["60\u0001blueprint-rollout: " + variables.name + ": removing a blueprint, removing a target and moving every customer on each new approval (Automatic) need an approver other than the one who made it present, and Automatic only on a blueprint that is already present and never on the write that makes it present."] : [])
+        + (variables.insChanged && variables.insNew && variables.new["install.state"] == "present" && variables.new["approved.digest"] == ""
+        ? ["61\u0001blueprint-rollout: " + variables.name + ": only an approved version can be made present."] : [])
         + (variables.reservedHit != ""
         ? ["50\u0001blueprint-rollout: " + variables.name + ": chart.groups and approved.groups cannot name " + variables.reservedHit + ", a group of the platform or of a system component."] : [])
         + (variables.valChanged && variables.valMissing

@@ -37,7 +37,7 @@ metadata:
     {{- include "restore-check.labels" $ | nindent 4 }}
 spec:
   displayName: {{ printf "Restore test of the %s backup failed" $set | quote }}
-  description: {{ printf "The restore test of set %s printed a result \"failed\" line: see its reason (timeout, restore, verify_failed, count_mismatch, data_corrupt, check_timeout, chain_broken, rpo_exceeded over the %d second target) in the job log." $set ((index $.Values.rpoTargetSeconds $set) | int) | quote }}
+  description: {{ printf "The restore test of set %s printed a result \"failed\" line: see its reason (timeout, restore, verify_failed, live_unreachable, count_mismatch, data_corrupt, check_timeout, chain_broken, rpo_exceeded over the %d second target) in the job log." $set ((index $.Values.rpoTargetSeconds $set) | int) | quote }}
   where: >-
     {{ printf "Body LIKE '%%{\"event\":\"krateo.backup.restore_check\",\"set\":\"%s\",\"result\":\"failed\"%%'" $set }}
   interval: 1d

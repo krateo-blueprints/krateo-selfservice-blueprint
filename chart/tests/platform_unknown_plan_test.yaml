@@ -67,4 +67,4 @@ tests:
   - it: refuses to render rather than leave the tenant unalerted
     template: templates/llm-budget-alert.yaml
     asserts:
-      - failedTemplate: {errorPattern: 'no llm-budget-daily-usd-gold'}
+      - failedTemplate: {errorPattern: 'no llm-budget-daily-usd-<plan>'}

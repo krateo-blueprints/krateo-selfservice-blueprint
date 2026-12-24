@@ -1,0 +1,123 @@
+# The owner's membership is bound to the account's id (selfservice-krateo.ownerMembership). Generated fixture, one case per file.
+suite: 'owner membership: add_no_id_keeps_old'
+templates:
+- templates/parent-sso.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+  objects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: selfservice-platform
+      namespace: krateo-system
+    data:
+      ingress-domain: cmp.example.test
+      os-interface: internal
+      underlay-mtu: '1460'
+      cluster-issuer: issuer
+      parent-sso-enabled: 'true'
+      parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+      parent-sso-realm: krateo
+      parent-sso-client-configuration: keycloak-admin
+      parent-sso-group-configuration: keycloak-admin-groups
+      parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+      parent-sso-hook-realm: krateo-hook
+      parent-sso-hook-client-id: identity-lifecycle
+      parent-sso-hook-secret: identity-lifecycle-idp
+      parent-sso-hook-secret-key: clientSecret
+      parent-sso-membership-by-id: add
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: unrelated
+      namespace: elsewhere
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-acme
+  - apiVersion: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    metadata:
+      name: groupmemberships.identity.krateo.io
+    spec:
+      versions:
+      - name: v1alpha1
+        served: true
+        schema:
+          openAPIV3Schema:
+            type: object
+            properties:
+              spec:
+                type: object
+                properties:
+                  username:
+                    type: string
+                  group:
+                    type: string
+                  identityProvider:
+                    type: string
+                  expectedUserId:
+                    type: string
+                  accountId:
+                    type: string
+  - apiVersion: identity.krateo.io/v1alpha1
+    kind: GroupMembership
+    metadata:
+      name: child-acme.dev-member
+      namespace: tenant-acme
+    spec:
+      username: acme
+      group: child:acme.dev:member
+      identityProvider:
+        type: keycloak
+        realm: krateo-hook
+tests:
+- it: 'add, no id yet and an existing membership: only the old one, nothing is lost'
+  template: templates/parent-sso.yaml
+  asserts:
+  - hasDocuments:
+      count: 4
+  - equal:
+      path: metadata.name
+      value: child-acme.dev-member
+    documentSelector:
+      path: kind
+      value: GroupMembership

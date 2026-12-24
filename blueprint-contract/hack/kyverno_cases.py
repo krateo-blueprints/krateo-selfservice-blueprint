@@ -226,6 +226,8 @@ for i, (c, kind_of, pol, polname, nsk) in enumerate(runs):
         expected = spec["messages"][c["msg"]]
         if message != expected:
             problems.append("message\n   want: %r\n   got:  %r" % (expected, message))
+        if message and "planted-" in message:  # a refusal names the field and the reason, never a value that was entered
+            problems.append("a planted value is in the message: %r" % message)
     elif want == "error" and not (message or "").startswith(c["errPrefix"]):
         problems.append("expected an evaluation error starting %r, got %r" % (c["errPrefix"], message))
     elif want == "skip" and message != "Excluded":

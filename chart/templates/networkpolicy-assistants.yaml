@@ -1,0 +1,176 @@
+{{/*
+Network rules for the assistants' tool servers and their database, in this child's HOST namespace
+(docs/child-assistants-network.md). Rendered only when the assistants are on (childKrateo.agents.enabled).
+
+Why on the host: the rule is written on the host, because that is where the pods run. They are synced to this
+namespace with their labels, plus vcluster.loft.sh/managed-by and vcluster.loft.sh/namespace.
+
+What it does. The targets of _tenant_isolation.tpl admit only their callers: the agent gateway's proxy pods and the kagent controller
+(the database: the controller only), each on its one port. Nothing else, so also not allowedNamespaces and not the
+non-pod rule of the every-pod policy, and not the tool server's metrics port. Every other port of a target is closed.
+
+How the every-pod policy gives way: see networkpolicy.yaml. The controller and the UI of kagent are carved out of it by a
+second selector and get exactly its ingress rules back, below. The egress half of the every-pod policy is repeated for
+every pod in <cluster>-tenant-isolation-egress (full isolation only), so no pod loses or gains an egress rule.
+
+Order. This file sorts before networkpolicy.yaml and its documents are in the order that matters: egress copy, kagent
+rest, targets. All of them only add to what the every-pod policy admits until that one is updated, which happens last.
+At no point is a pod selected by no ingress policy, and at no point does a target admit more than before.
+*/}}
+{{- include "selfservice-krateo.applyPlatform" . -}}
+{{- if and .Values.tenantIsolation.enabled ((.Values.childKrateo.agents | default dict).enabled) }}
+{{- $ti := .Values.tenantIsolation }}
+{{- $full := not (empty $ti.podCIDRs) }}
+{{- $edge := not (empty $.Values.childKrateo.ingress.domain) }}
+{{- $inExcept := concat ($ti.podCIDRs | default list) ($ti.serviceCIDRs | default list) }}
+{{- $outExcept := concat $inExcept ($ti.nodeCIDRs | default list) }}
+{{- $iso := dict "ctx" $ "ti" $ti "full" $full "edge" $edge "inExcept" $inExcept "outExcept" $outExcept }}
+{{- $cluster := include "selfservice-krateo.clusterName" . }}
+{{- $childNs := required "childKrateo.namespace is required" .Values.childKrateo.namespace }}
+{{- $callers := include "selfservice-krateo.assistantCallers" . | fromYaml }}
+{{- $targets := (include "selfservice-krateo.assistantTargets" . | fromYaml).targets }}
+{{- if $full }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $cluster }}-tenant-isolation-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  # Every pod: the egress half of <cluster>-tenant-isolation, which no longer selects the assistants' targets.
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    {{- include "selfservice-krateo.isolationEgress" $iso | nindent 4 }}
+---
+{{- end }}
+{{- $cl := include "selfservice-krateo.assistantClasses" . | fromJson }}
+{{- $allNames := concat $cl.names (keys $cl.groups | sortAlpha) }}
+{{- /* The pods no target selects, in the classes the every-pod policy (networkpolicy.yaml) cannot select in one policy, because a
+       selector cannot say "not (A and B)". Together with that policy they are exactly the pods no target policy selects, each in one
+       class, with today's ingress rules. P: the pod's app.kubernetes.io/part-of is the assistants' value; M: its managed-by is.
+       1. not a target name, P without M: the pods that carry the part-of label only.
+       2. the pods of a chart that has targets (kagentapp), not one of the targets' components, not P.
+       3. the same, P without M.
+       Pods with P and M are the assistants' own pods, ruled by their own policy; they are in none of these. */}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $cluster }}-tenant-isolation-part-of
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values:
+          {{- range $allNames }}
+          - {{ . | quote }}
+          {{- end }}
+      - key: app.kubernetes.io/part-of
+        operator: In
+        values: [{{ $cl.agent.partOf | quote }}]
+      - key: app.kubernetes.io/managed-by
+        operator: NotIn
+        values: [{{ $cl.agent.managedBy | quote }}]
+  policyTypes:
+    - Ingress
+  ingress:
+    {{- include "selfservice-krateo.isolationIngress" $iso | nindent 4 }}
+{{- range $g, $comps := $cl.groups }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $cluster }}-tenant-isolation-{{ $g }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" $ | nindent 4 }}
+spec:
+  # The pods of {{ $g }} that are not a target: same rules as <cluster>-tenant-isolation.
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $g | quote }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: NotIn
+        values:
+          {{- range $comps }}
+          - {{ . | quote }}
+          {{- end }}
+      - key: app.kubernetes.io/part-of
+        operator: NotIn
+        values: [{{ $cl.agent.partOf | quote }}]
+  policyTypes:
+    - Ingress
+  ingress:
+    {{- include "selfservice-krateo.isolationIngress" $iso | nindent 4 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $cluster }}-tenant-isolation-{{ $g }}-part-of
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $g | quote }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: NotIn
+        values:
+          {{- range $comps }}
+          - {{ . | quote }}
+          {{- end }}
+      - key: app.kubernetes.io/part-of
+        operator: In
+        values: [{{ $cl.agent.partOf | quote }}]
+      - key: app.kubernetes.io/managed-by
+        operator: NotIn
+        values: [{{ $cl.agent.managedBy | quote }}]
+  policyTypes:
+    - Ingress
+  ingress:
+    {{- include "selfservice-krateo.isolationIngress" $iso | nindent 4 }}
+{{- end }}
+---
+{{- range $i, $t := $targets }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $cluster }}-{{ $t.policy }}-ingress
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: containment
+spec:
+  # Every pod with these labels, in any namespace of the child, so the carve-out in <cluster>-tenant-isolation
+  # and this policy select the same pods.
+  podSelector:
+    matchLabels:
+      {{- toYaml $t.podLabels | nindent 6 }}
+  policyTypes:
+    - Ingress
+  {{- if $t.from }}
+  ingress:
+    - from:
+        {{- range $t.from }}
+        - podSelector:
+            matchLabels:
+              {{- toYaml (index $callers .) | nindent 14 }}
+              vcluster.loft.sh/managed-by: {{ $cluster | quote }}
+              vcluster.loft.sh/namespace: {{ $childNs | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ $t.port }}
+  {{- end }}
+---
+{{- end }}
+{{- end }}

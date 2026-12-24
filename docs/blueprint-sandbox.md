@@ -133,7 +133,7 @@ namespace controller and the garbage collector, and an object an administrator d
   authenticated username), `krateo.io/values-set-at` (RFC 3339) and `krateo.io/values-sha256` (the sha256, lowercase hex, of the exact bytes
   of `data["values.yaml"]`; of the empty bytes when cleared). Clearing is a PATCH with an empty document: accepted, stamped, no typed values.
 * `krateo-sandbox-values` (ValidatingPolicy, `failurePolicy: Fail`) refuses, the first that applies winning. The message is
-  `blueprint-sandbox-values[<code>]: <blueprint>: <sentence>`; a value never appears in it, a credential is named by its key path.
+  `blueprint-sandbox-values[<code>]: <sentence>`; a value never appears in it, and neither does a blueprint name or a key path.
 
 | code | refused when |
 |---|---|
@@ -149,7 +149,7 @@ namespace controller and the garbage collector, and an object an administrator d
 | `stamp-forged` | a stamp is not what the platform sets |
 | `create-name` | an approver CREATES any ConfigMap in the namespace other than `blueprint-sandbox-values-<blueprint>`, except a record `blueprint-record-<name>`, which the record guard alone judges. An administrator who is an approver is held to the same rule. Needs no step-up |
 
-**No message carries a typed value.** The guard's own messages name the blueprint and a key path, never a value; the one text that is not ours, the evaluator's, is measured to quote the document only for the constructs `not-plain-yaml` refuses (every other parse error carries a line number and no content), and `hack/kyverno_cases.py` fails any case whose document holds the marker `UNIQMARK` if it comes back in the output. The runner redacts every typed value (raw lines and parsed strings of four characters or more) from its log and from the error it logs: a schema `pattern` error and a YAML error do quote them, and a test (`typed_redact_test.go`) holds a control that proves it.
+**No message carries a typed value.** The guard's own messages name neither the blueprint nor a key path, and never a value; the one text that is not ours, the evaluator's, is measured to quote the document only for the constructs `not-plain-yaml` refuses (every other parse error carries a line number and no content), and `hack/kyverno_cases.py` fails any case whose document holds the marker `UNIQMARK` if it comes back in the output. The runner redacts every typed value (raw lines and parsed strings of four characters or more) from its log and from the error it logs: a schema `pattern` error and a YAML error do quote them, and a test (`typed_redact_test.go`) holds a control that proves it.
 
 A document that does not parse has no code: CEL cannot catch a parse error, so `yaml.parse` fails the evaluation and, with
 `failurePolicy: Fail`, the write is refused with the evaluator's error text (`error converting YAML to JSON: ...`). Everything before it in
@@ -169,8 +169,8 @@ word below and the value is not NAME-SHAPED; so `passwordSecret.name`, `secretKe
 while `passwordKey: <a mixed-case run>` and `passwordKey: /etc/x` are refused. One exception: a key whose LAST part is `file` or `path` may hold an absolute path of ordinary characters (`^/[A-Za-z0-9._/-]+$`), so `passwordFile: /etc/x` and `tokenPath: /var/run/secrets/db.token` pass and `passwordFile: ../x` does not; (c) a STRONG word, containing `password`, `passwd`, `passphrase` or `pwd`, or `pass` as a
 whole key or as its last part (`pass`, `smtpPass`, `smtp_pass`; not `bypass` or `compass`): refused whatever the value; (d) containing `secret`, `token` or `credential`: refused unless the value is NAME-SHAPED (so `existingSecret: db-creds` passes and
 a mixed-case run of 16 letters and digits under `clientSecret` is refused). NAME-SHAPED is lowercase letters and digits separated by `-` or `.`, starting with a letter, at
-most 63 characters, not 16 or more hex digits, not 32 or more characters without a separator. The message names the dotted key path only:
-`blueprint-sandbox-values[credential]: <blueprint>: <path> looks like a credential; use the name of a Secret or a stand-in value.`
+most 63 characters, not 16 or more hex digits, not 32 or more characters without a separator. The message is:
+`blueprint-sandbox-values[credential]: a value in the values looks like a credential; use the name of a Secret or a stand-in value.`
 
 Known misses, by design (this is a guard against pasting, not a guarantee): a short low-entropy value under a weak word (`token: example`,
 `clientSecret: hunter2`) is name-shaped and passes; a credential under a key with none of these words passes; a secret split over keys passes.

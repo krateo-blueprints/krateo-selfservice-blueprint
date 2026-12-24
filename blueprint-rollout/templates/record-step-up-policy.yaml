@@ -1,6 +1,9 @@
 {{- /*
 Blueprint record: the second factor for a decision (rule 41 of templates/record-policy.yaml, docs/blueprint-rollout.md).
 
+A second validation does the same for installing or removing a blueprint (any change of an install.* key, capability blueprint.install.decide, text
+"Installing or removing a blueprint"). A write that is both asks for the first text.
+
 A decision is an approval written (approved.by, approved.at, approved.version and approved.digest all present, and one of them changed) or a
 rejection added (the rejected.* keys going from none to some). A rollout approver who makes one without carrying decisionStepUp.group is refused with
 "krateo:step-up-required acr=<acr> capability=blueprint.record.decide; Approving or rejecting a blueprint version", the text the portal turns into the
@@ -15,6 +18,7 @@ so it is not asked for the level. failurePolicy Fail, like the record guard.
 {{- $ns := .Values.recordNamespace }}
 {{- $prefix := .Values.recordPrefix }}
 {{- $appKeys := list "approved.by" "approved.at" "approved.version" "approved.digest" }}
+{{- $insKeys := list "install.state" "install.upgradePolicy" "install.targets" "install.by" "install.at" "install.presentBy" "install.presentAt" }}
 {{- $rejKeys := list "rejected.by" "rejected.at" "rejected.version" "rejected.digest" "rejected.reason" }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -60,6 +64,10 @@ spec:
     - name: isDecision
       expression: >-
         (variables.appChanged && !variables.appMissing) || (!variables.rejOld && variables.rejNew)
+    # Installing or removing (rules 52 to 61): any change of an install.* key, removal included.
+    - name: isInstall
+      expression: >-
+        {{ $insKeys | toJson }}.exists(k, (k in variables.oldData ? string(variables.oldData[k]) : "") != (k in variables.newData ? string(variables.newData[k]) : ""))
     - name: isApprover
       expression: >-
         has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups) && !({{ .Values.delegatedGroup | quote }} in request.userInfo.groups)
@@ -71,6 +79,10 @@ spec:
         !(variables.isDecision && variables.isApprover) || variables.hasLevel
       reason: Forbidden
       message: "krateo:step-up-required acr={{ .Values.decisionStepUp.acr }} capability=blueprint.record.decide; Approving or rejecting a blueprint version"
+    - expression: >-
+        !(variables.isInstall && variables.isApprover) || variables.hasLevel
+      reason: Forbidden
+      message: "krateo:step-up-required acr={{ .Values.decisionStepUp.acr }} capability=blueprint.install.decide; Installing or removing a blueprint"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

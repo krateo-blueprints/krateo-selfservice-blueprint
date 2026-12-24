@@ -1,0 +1,49 @@
+# incident-provider closedReason on the way back: from child installer 0.3.980 the chart writes closedReason.writers; below it the chart writes the
+# installer's own componentValuesUnset entry instead (the installer applies componentValues as a merge patch, so a key that is only left out stays on the
+# customer). 0.3.973 and later know componentValuesUnset (read in the installer's values.schema.json and helper inst.componentValuesPatch).
+suite: closedReason is written from 0.3.980 and unset below it
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ssoFederation.enabled: false
+tests:
+  - it: "installer 0.3.973: the unset is written and the value is not"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.973"
+    asserts:
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\ncomponentValuesUnset:\\n  - incident-provider.closedReason\\n"}
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "closedReason:\\n      writers"}
+  - it: "installer 0.3.979: the unset is written and the value is not"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.979"
+    asserts:
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\ncomponentValuesUnset:\\n  - incident-provider.closedReason\\n"}
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "closedReason:\\n      writers"}
+  - it: "installer 0.3.980: the value is written and no unset"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.980"
+    asserts:
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\n    closedReason:\\n      writers:\\n        - system:serviceaccount:krateo-system:krateo-alert-provider\\n"}
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "componentValuesUnset"}
+  - it: "installer 0.3.984: the value is written and no unset"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+    asserts:
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\n    closedReason:\\n      writers:\\n        - system:serviceaccount:krateo-system:krateo-alert-provider\\n"}
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "componentValuesUnset"}
+  - it: "installer 0.3.979: the unset list is the last top-level key and names nothing else"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.979"
+    asserts:
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\ncomponentValuesUnset:\\n  - incident-provider.closedReason\\n$"}

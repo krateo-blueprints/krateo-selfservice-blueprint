@@ -46,7 +46,7 @@ pamHop:
     name: ""
     namespace: krateo-system
 
-# authn's ServiceAccount: create and delete Secrets in credentialsNamespace, and the only approver of client-certificate CSRs.
+# authn's ServiceAccount: get and create Secrets in credentialsNamespace, and the only approver of client-certificate CSRs.
 authn:
   serviceAccount:
     name: authn
@@ -70,6 +70,27 @@ controller:
   resources:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {memory: 256Mi}
+  # Audit records of the steps of a grant: one OpenTelemetry log record each time a grant is requested, approved, denied, revoked or
+  # ends, sent over OTLP/HTTP to the platform's collector (README, "Audit records"). OFF while endpoint is empty: then the controller
+  # sends nothing and writes no audit field.
+  audit:
+    # The collector's OTLP/HTTP base URL, without /v1/logs (the controller appends it), for example
+    # http://otel-collector-daemonset-local.krateo-system.svc:4318. $(HOST_IP) is replaced by the node's address (a node-local collector).
+    endpoint: ""
+    # The longest one send may take (seconds). A send that fails ends the sends of that pass; revocation and expiry never wait for one.
+    timeoutSeconds: 3
+    # After repeated failures the controller waits before it sends again: intervalSeconds after two failures in a row, doubled per further
+    # failure, at most this many seconds; the first success ends the wait. A grant whose records the collector rejects is sent alone, on
+    # the same schedule of its own.
+    backoffMaxSeconds: 300
+    # The most records in one request (a grant's records always travel together; a grant has at most 5).
+    maxRecordsPerSend: 100
+    # The most grants whose records are sent and marked per pass, newest first (bounds the work of one pass after an upgrade).
+    maxGrantsPerPass: 25
+    # A decision the grant does not time itself (an approval before activation, a denial, a revocation) is timed by the pass that first
+    # sees it, only when the controller read the grant without it at most this many seconds before; otherwise its record carries no
+    # time (time source "unknown") rather than a wrong one.
+    observeWithinSeconds: 120
 
 # TEST ONLY. Lets a grant last as little as 10s instead of 1m so a live test can watch an expiry. Never on in a real install.
 testing:
