@@ -37,3 +37,8 @@ tests:
     set: {enabled: true, networkPolicy: {enabled: true, apiServerCidrs: ["10.1.2.3/32"]}}
     asserts:
       - equal: {path: "spec.egress[1].to[0].ipBlock.cidr", value: "10.1.2.3/32"}
+  - it: a filled global, injected by the composition controller, is accepted
+    template: templates/cronjob.yaml
+    set: {enabled: true, global: {compositionName: x, compositionNamespace: y, compositionId: z}}
+    asserts:
+      - isKind: {of: CronJob}
