@@ -4,6 +4,7 @@ templates:
   - templates/rbac.yaml
   - templates/deployment.yaml
   - templates/state.yaml
+  - templates/validate.yaml
 tests:
   - it: renders nothing by default
     asserts:
@@ -48,6 +49,7 @@ tests:
         documentIndex: 3
   - it: refuses a level whose acr holds a space
     set: {enabled: true, levels: {"urn:bad": {acr: "a b", group: g}}}
+    template: templates/validate.yaml
     asserts:
       - failedTemplate: {}
   - it: passes the levels to the program
