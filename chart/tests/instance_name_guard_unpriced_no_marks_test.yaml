@@ -5,6 +5,8 @@ templates:
 release:
   name: acme
   namespace: tenant-acme
+capabilities:
+  apiVersions: [observability.krateo.io/v1alpha1/Alert]
 set:
   instanceName: acme
   childAdmin.username: a

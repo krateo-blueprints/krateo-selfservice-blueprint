@@ -1276,11 +1276,15 @@ The instance name guard: a platform name that another customer already uses is r
 (list $ apiVersion kind namespace name), it reads the live object (a lookup; only its metadata is read, never its data) and fails when the
 object carries Helm's marks meta.helm.sh/release-name or meta.helm.sh/release-namespace and either names another release. Nothing of the other
 release goes into the message. Not refused: no live object (a first install, a CI render with no cluster), an object of this release, and an
-object with neither mark (it is adopted, as before).
+object with neither mark (it is adopted, as before). A kind the cluster doesn't serve (no Alert CRD) has no object to find, so it isn't looked up.
 */}}
 {{- define "selfservice-krateo.instanceNameGuard" -}}
 {{- $root := index . 0 -}}
-{{- $o := lookup (index . 1) (index . 2) (index . 3) (index . 4) -}}
+{{- $av := index . 1 -}}
+{{- $o := dict -}}
+{{- if or (not (contains "/" $av)) ($root.Capabilities.APIVersions.Has (printf "%s/%s" $av (index . 2))) -}}
+{{-   $o = lookup $av (index . 2) (index . 3) (index . 4) -}}
+{{- end -}}
 {{- if $o -}}
 {{-   $a := (($o.metadata | default dict).annotations) | default dict -}}
 {{-   $rn := index $a "meta.helm.sh/release-name" | default "" -}}
