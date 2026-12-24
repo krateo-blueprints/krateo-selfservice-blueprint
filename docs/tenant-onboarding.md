@@ -325,6 +325,12 @@ provider is bound to the account's id.
   `accountMarks.writers` (default: Kyverno's background controller). Customers, their ServiceAccounts, portal administrators and the cluster
   administrator are refused; everything else about a namespace is untouched. `hack/account-marks-e2e.sh` (workflow
   `tenant-onboarding-account-marks-kind`) proves each of these on a kind cluster.
+- **The owner's name.** The annotation `krateo.io/tenant-username` has its own validation in the same policy. It may be set when a namespace
+  is created, by whoever may create one (a prepared area carries it from the start). On an existing namespace every change, removal or later
+  addition is refused unless the request comes from an account in `accountMarks.writers`; an empty value counts as absent, and any other
+  annotation stays free. The owner's name on a tenant namespace is changed only by the onboarding policy. The refusal names the field and who
+  writes it, never a value. To record the name on a legacy namespace by hand (the migration runbook does it before the chart is installed), do it before the chart is
+  installed, or add your account to `accountMarks.writers` for the length of that step.
 - **Restoring a namespace.** A namespace created or restored WITH these marks by any other account is refused too. For the length of a
   restore, add the restoring account to `accountMarks.writers` (a platform administrator's change of the chart's values) and remove it
   afterwards; the policy is not loosened for anybody else.

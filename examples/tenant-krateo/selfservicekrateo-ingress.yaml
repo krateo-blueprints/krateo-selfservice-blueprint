@@ -20,7 +20,7 @@ metadata:
   name: tenant-b
 ---
 apiVersion: composition.krateo.io/v0-2-6
-kind: SelfServiceKrateo
+kind: SelfserviceKrateo
 metadata:
   name: tenant-b
   namespace: tenant-b

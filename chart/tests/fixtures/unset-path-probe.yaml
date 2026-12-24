@@ -1,0 +1,11 @@
+{{- /* Test-only (chart/tests is not packaged): hack/unittest-chart.sh copies this into the templates of the test copy, so the helper
+       selfservice-krateo.addUnsetPath can be driven with planted input, which a test supplies as the ConfigMap probe/unset-values
+       (keys before, path) through kubernetesProvider. The result is the ConfigMap's data.after. */ -}}
+{{- with (lookup "v1" "ConfigMap" "probe" "unset-values") -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: unset-result
+data:
+  after: {{ include "selfservice-krateo.addUnsetPath" (list (index .data "before") (index .data "path")) | toJson }}
+{{- end -}}

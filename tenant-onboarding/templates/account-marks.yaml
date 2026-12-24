@@ -6,6 +6,9 @@ accountMarks.writers (the onboarding policy's own, Kyverno's background controll
 and the marker krateo.io/tenant-account-conflict with them. Every other request on a namespace is not touched: the rule fires only
 when one of the three values differs between the old and the new object (an empty value counts as absent). A change of owner is a
 separate procedure by an administrator, who adds their account to accountMarks.writers for the length of that procedure.
+The annotation krateo.io/tenant-username has its own rule: it may be set on CREATE by whoever may create a namespace (a prepared
+area carries it from the start), but on an existing namespace every change, removal or later addition is refused unless the requester is in
+accountMarks.writers (an empty value counts as absent).
 Only `object`, `oldObject` and `request` are used.
 */}}
 apiVersion: admissionregistration.k8s.io/v1
@@ -29,9 +32,15 @@ spec:
       expression: 'object.metadata.?annotations.orValue({})'
     - name: changed
       expression: 'variables.marks.exists(k, variables.before[?k].orValue("") != variables.after[?k].orValue(""))'
+    - name: writer
+      expression: 'request.userInfo.username in {{ .Values.accountMarks.writers | toJson }}'
+    - name: nameChanged
+      expression: 'oldObject != null && variables.before[?"krateo.io/tenant-username"].orValue("") != variables.after[?"krateo.io/tenant-username"].orValue("")'
   validations:
-    - expression: '!variables.changed || request.userInfo.username in {{ .Values.accountMarks.writers | toJson }}'
+    - expression: '!variables.changed || variables.writer'
       message: "the marks krateo.io/tenant-account-issuer, krateo.io/tenant-account-id and krateo.io/tenant-account-conflict on a namespace are written only by the tenant onboarding policy"
+    - expression: '!variables.nameChanged || variables.writer'
+      message: "the owner's name, the annotation krateo.io/tenant-username, on an existing namespace is changed only by the tenant onboarding policy"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

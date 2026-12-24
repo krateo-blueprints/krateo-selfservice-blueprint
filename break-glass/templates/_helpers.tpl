@@ -124,3 +124,9 @@ the signed-in person (identityContext), which the table uses to decide which row
 | sort_by([.created, .name]) | reverse | .[:{{ .Values.portal.maxRows }}]
 | { count: length, rows: map(del(.created)), username: $u }
 {{- end }}
+{{- /* The audit files, in the controller's checksum only while the records are on (off, the checksum input is what it always was). */}}
+{{- define "break-glass.auditChecksumInput" -}}
+{{- if .Values.controller.audit.endpoint -}}
+{{ .Files.Get "files/audit-names.json" }}{{ .Files.Get "files/audit-records.jq" }}{{ toJson .Values.controller.audit }}
+{{- end -}}
+{{- end }}

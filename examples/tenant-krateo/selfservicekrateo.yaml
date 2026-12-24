@@ -1,4 +1,4 @@
-# A minimal SelfServiceKrateo CR: provisions one isolated child Krateo in a vcluster
+# A minimal SelfserviceKrateo CR: provisions one isolated child Krateo in a vcluster
 # with a tenant admin and the pre-registered OpenStack catalog.
 #
 # ONE CHILD PER NAMESPACE. Never create this in the platform's krateo-system — a
@@ -10,7 +10,7 @@ metadata:
   name: tenant-a
 ---
 apiVersion: composition.krateo.io/v0-2-6
-kind: SelfServiceKrateo
+kind: SelfserviceKrateo
 metadata:
   name: tenant-a
   namespace: tenant-a
