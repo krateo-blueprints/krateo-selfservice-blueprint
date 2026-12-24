@@ -53,7 +53,7 @@ NAMES="$HERE/files/audit-names.json"
 KEY() { jq -r --arg k "$1" '.keys[$k]' "$NAMES"; }
 REASON="AUDIT-LIVE-REASON-TEXT checking the payroll job"
 COLLECTOR_IMAGE=${COLLECTOR_IMAGE:-docker.io/otel/opentelemetry-collector-contrib:0.158.0@sha256:c5918f78992ee73b0d6f0e599423ac5ec52dd5d9726733114d6eca53d5a32ed5}
-BUSYBOX_IMAGE=${BUSYBOX_IMAGE:-docker.io/library/busybox:1.36.1}
+BUSYBOX_IMAGE=${BUSYBOX_IMAGE:-docker.io/library/busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662}
 PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e}
 
 grant_yaml() { printf 'apiVersion: breakglass.krateo.io/v1alpha1\nkind: Grant\nmetadata: {name: %s}\nspec: {requester: admin-a, reason: "%s", scope: %s, duration: %s}\n' "$1" "$REASON" "${3:-view}" "$2"; }
