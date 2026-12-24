@@ -275,6 +275,8 @@ done
 
 **Roll back:** `kubectl annotate namespaces tenant-<u> krateo.io/tenant-username-`.
 
+This step, and its roll back, run before the chart is installed (step 6 of the runbook). Once the chart is installed, the owner's name on an existing namespace is changed only by the onboarding policy: an administrator's own account is refused unless it is listed in `accountMarks.writers` for the length of the step.
+
 ## Step 5: delete each eligible tenant's four namespaced objects
 
 Kyverno has no in-place ownership transfer. A GeneratingPolicy skips an existing object it did not

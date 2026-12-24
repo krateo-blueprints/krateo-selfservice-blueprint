@@ -1,0 +1,37 @@
+suite: the account marks policy, and the rule for the owner's name
+templates:
+  - templates/account-marks.yaml
+tests:
+  - it: renders the policy and its binding, denying
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 1
+  - it: the owner's name is its own validation with its own message
+    documentIndex: 0
+    asserts:
+      - equal: {path: "spec.validations[1].expression", value: '!variables.nameChanged || variables.writer'}
+      - equal: {path: "spec.validations[1].message", value: "the owner's name, the annotation krateo.io/tenant-username, on an existing namespace is changed only by the tenant onboarding policy"}
+  - it: the owner's name is judged on update only, so a create stays allowed
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: "spec.variables[5].expression"
+          value: 'oldObject != null && variables.before[?"krateo.io/tenant-username"].orValue("") != variables.after[?"krateo.io/tenant-username"].orValue("")'
+  - it: the three account marks keep their own rule and message, and the owner's name is not one of them
+    documentIndex: 0
+    asserts:
+      - equal: {path: "spec.validations[0].expression", value: '!variables.changed || variables.writer'}
+      - matchRegex: {path: "spec.validations[0].message", pattern: "written only by the tenant onboarding policy"}
+      - notMatchRegex: {path: "spec.variables[0].expression", pattern: "tenant-username"}
+  - it: the owner's name has no typed value in either message
+    documentIndex: 0
+    asserts:
+      - notMatchRegex: {path: "spec.validations[1].message", pattern: "\\$\\{|%s|%v"}
+  - it: both rules read the same writers list
+    documentIndex: 0
+    set: {accountMarks: {writers: ["system:serviceaccount:kyverno:kyverno-background-controller", "an-administrator"]}}
+    asserts:
+      - equal:
+          path: "spec.variables[4].expression"
+          value: 'request.userInfo.username in ["system:serviceaccount:kyverno:kyverno-background-controller","an-administrator"]'

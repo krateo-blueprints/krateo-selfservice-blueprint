@@ -1468,3 +1468,25 @@ assistants' switch says: no other mode is right on a customer platform. Nothing 
 {{-   fail "componentValues.kagent.kagentapp.controller.auth.mode must be trusted-proxy when the assistants' gateway is used" -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+selfservice-krateo.addUnsetPath: takes (list <child installer values as a YAML string> <path>) and returns the string with <path> in the
+installer's top-level componentValuesUnset list, so the installer writes an explicit null for it on the customer's Installer object (it is
+applied as a merge patch, where an omitted key is kept: a key this chart stopped writing would stay on the customer for ever). <path> is
+dotted and relative to componentValues, as the installer reads it (0.3.973 and later; templates/_helpers.tpl inst.componentValuesPatch).
+An existing block list is extended, never replaced, and a path that is already in it is not written twice. A list written in flow form
+is refused: nothing in this chart writes one, and guessing would drop an entry.
+*/}}
+{{- define "selfservice-krateo.addUnsetPath" -}}
+{{- $v := index . 0 -}}
+{{- $path := index . 1 -}}
+{{- if and (contains "\ncomponentValuesUnset:" (printf "\n%s" $v)) (contains (printf "\n  - %s\n" $path) (printf "%s\n" $v)) -}}
+{{-   $v -}}
+{{- else if contains "\ncomponentValuesUnset:\n" (printf "\n%s" $v) -}}
+{{-   replace "\ncomponentValuesUnset:\n" (printf "\ncomponentValuesUnset:\n  - %s\n" $path) (printf "\n%s" $v) | trimPrefix "\n" -}}
+{{- else if contains "\ncomponentValuesUnset:" (printf "\n%s" $v) -}}
+{{-   fail "componentValuesUnset in the child installer values is not a block list: this chart cannot extend it safely" -}}
+{{- else -}}
+{{-   printf "%s\ncomponentValuesUnset:\n  - %s\n" ($v | trimSuffix "\n") $path -}}
+{{- end -}}
+{{- end -}}

@@ -189,6 +189,37 @@ chk "a rejection without the level group is a 403 with the marker" "403 yes" "$(
 expect allow "an ordinary write of the record without the level group goes through" -- asNoLevel patch configmap blueprint-record-m1 --type merge -p '{"data":{"note":"x"}}'
 out="$(K -n "$ns" --as "$me" --as-group "$appr" --as-group krateo:principal:delegated --as-group krateo:loa:2 patch configmap blueprint-record-m1 --type merge -p "$APP" 2>&1 || true)"
 if [[ "$out" != *"$MARK"* && "$out" == *"only rollout approvers can approve a blueprint version"* ]]; then pass=$((pass+1)); echo "ok   a delegated credential is not asked for the level: rule 14 refuses it"; else fail=$((fail+1)); echo "FAIL a delegated credential: $(head -c 300 <<<"$out")"; fi
+# Installing or removing (rules 52 to 61): the same VAP, its own capability and text; the record guard's install rules decide the rest.
+INS='{"data":{"install.state":"present","install.by":"'"$me"'","install.at":"2026-12-23T20:00:00Z","install.presentBy":"'"$me"'","install.presentAt":"2026-12-23T20:00:00Z"}}'
+IMARK="krateo:step-up-required acr=gold capability=blueprint.install.decide; Installing or removing a blueprint"
+istatus() { local o c m=no; o="$(asNoLevel -v=8 patch configmap blueprint-record-m1 --type merge -p "$INS" 2>&1 || true)"
+  c="$(grep -aoE '"code":[0-9]+' <<<"$o" | tail -1 | tr -d '"code:' || true)"; [[ "$o" == *"$IMARK"* ]] && m=yes; echo "${c:-none} $m"; }
+chk "an install write without the level group is a 403 with the install marker" "403 yes" "$(istatus)"
+out="$(K -n "$ns" --as "$me" --as-group "$appr" --as-group krateo:principal:delegated --as-group krateo:loa:2 patch configmap blueprint-record-m1 --type merge -p "$INS" 2>&1 || true)"
+if [[ "$out" != *"capability=blueprint.install.decide"* && "$out" == *"not through a delegated credential, can change install"* ]]; then pass=$((pass+1)); echo "ok   a delegated credential is refused install.* by rule 54, and is not asked for the level"; else fail=$((fail+1)); echo "FAIL delegated install: $out"; fi
+out="$(K -n "$ns" --as system:serviceaccount:krateo-definition-writer:definition-writer --as-group "$appr" --as-group krateo:loa:2 patch configmap blueprint-record-m1 --type merge -p "$INS" 2>&1 || true)"
+if [[ "$out" == *"this account never writes install.*"* ]]; then pass=$((pass+1)); echo "ok   the definition writer is refused install.* by name, even with the approver and level groups"; else fail=$((fail+1)); echo "FAIL definition writer install: $out"; fi
+expect "deny:only an approved version can be made present" "with the level, install on a record that has no approval is refused by the guard" -- asU -n "$ns" patch configmap blueprint-record-m1 --type merge -p "$INS"
+K patch validatingadmissionpolicy krateo-blueprint-record-decision-level --type json -p '[{"op":"remove","path":"/spec/validations/1/reason"}]' >/dev/null
+sleep 3
+got="$(istatus)"
+if [ "$got" != "403 yes" ]; then pass=$((pass+1)); echo "ok   control: without the reason the install refusal is no longer a 403 ($got)"; else fail=$((fail+1)); echo "FAIL control: the install reason was removed and the refusal is still a 403"; fi
+K patch validatingadmissionpolicy krateo-blueprint-record-decision-level --type json -p '[{"op":"add","path":"/spec/validations/1/reason","value":"Forbidden"}]' >/dev/null
+sleep 3
+chk "the install refusal is a 403 with the marker again after the reason is restored" "403 yes" "$(istatus)"
+# The install path on an approved record (web): who may do what. Two approvers, both with the level group: $me and approver-v.
+v=approver-v
+asV() { K -n "$ns" --as "$v" --as-group "$appr" --as-group krateo:loa:2 "$@"; }
+iw() { local who=$1 by=$2 t=$3; shift 3; "$who" -n "$ns" patch configmap blueprint-record-web --type merge -p "{\"data\":{$* ,\"install.by\":\"$by\",\"install.at\":\"2026-12-24T01:0$t:00Z\"}}"; }
+OTHER="need an approver other than the one who made it present"
+expect allow "approver 1 makes web present" -- iw asU "$me" 1 '"install.state":"present","install.presentBy":"'"$me"'","install.presentAt":"2026-12-24T01:01:00Z"'
+expect allow "approver 2 sets Automatic on a present blueprint" -- iw asV "$v" 2 '"install.upgradePolicy":"Automatic"'
+expect allow "approver 2 removes the blueprint (another person than presentBy)" -- iw asV "$v" 3 '"install.state":"removed"'
+expect "deny:$OTHER" "approver 2 alone cannot make it present again with Automatic kept (the path that slipped)" -- iw asV "$v" 4 '"install.state":"present","install.presentBy":"'"$v"'","install.presentAt":"2026-12-24T01:04:00Z"'
+expect allow "approver 2 makes it present again once Automatic is cleared" -- iw asV "$v" 5 '"install.state":"present","install.presentBy":"'"$v"'","install.presentAt":"2026-12-24T01:05:00Z","install.upgradePolicy":null'
+expect "deny:$OTHER" "no install.targets means every customer: going from none to a list by the same person is refused" -- iw asV "$v" 6 '"install.targets":"[\"east\"]"'
+expect allow "the other approver may narrow it to a list" -- iw asU "$me" 7 '"install.targets":"[\"east\"]"'
+expect allow "from a list back to none (every customer) needs no second person" -- iw asU "$me" 8 '"install.targets":null'
 # Controls: the checks above must see a policy that is broken or absent.
 K patch validatingadmissionpolicy krateo-blueprint-record-decision-level --type json -p '[{"op":"remove","path":"/spec/validations/0/reason"}]' >/dev/null
 sleep 3
