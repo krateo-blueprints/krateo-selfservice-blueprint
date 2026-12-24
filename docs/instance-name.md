@@ -1,3 +1,11 @@
+---
+type: Decision
+title: The platform name
+description: A platform name (instanceName) that another customer already uses is refused at render, how that is decided, and what an upgrade adds.
+tags: [instance-name, claim, child, render]
+timestamp: 2026-12-24T00:00:00Z
+---
+
 # The platform name
 
 `instanceName` names a platform. Two customers cannot use the same one: the render of the second stops with one sentence,
