@@ -230,9 +230,10 @@ and uid) and carries:
   duplicates by request id, phase and action.
 
 **Every name is in one file**, `files/audit-names.json`: the instrumentation scope, the service name, the actions, the body texts and
-every attribute key (a key set to null is left off every record). The actions, `krateo.audit.time_source` and the keys under
-`krateo.audit.acted_by.` and `krateo.audit.grant.` are planned for audit v0.32.0; until then `auditschema check -writer controller` reports
-them. A change of name is a change of that file only.
+every attribute key (a key set to null is left off every record). A change of name is a change of that file only.
+`tests/audit-schema.sh` feeds every record the audit suite sends to the audit library's own check (`auditschema check -writer controller`,
+audit v0.32.0): all must pass, all five steps (request, approval, denial, revoke, end) must have been checked, and a planted record without
+its outcome must fail.
 
 **A restart, or several steps between two passes, doesn't skip a step.** The steps are read from the grant's stored state on every pass,
 never from what one process saw happen. The grant itself remembers, in `status.audit.recorded`, which steps the collector accepted (an
