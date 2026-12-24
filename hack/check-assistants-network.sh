@@ -17,10 +17,10 @@
 #   rules     the gateway's and the controller's stand-ins connect to what they may; a foreign pod of the same customer, a pod of
 #             another customer, and two tenant pods that copy the gateway's or the controller's labels without the syncer's
 #             namespace label are refused; the tool server's metrics port is closed; the controller admits the gateway and the
-#             assistants' pods only, the assistants' pods the controller and the gateway only, the dashboard nobody (a pod of the
-#             portal's web server asking it for /agentiko/ gets no answer); pods that only look like these (part-of label alone,
+#             assistants' pods only, the assistants' pods the controller and the gateway only, the dashboard nobody (another
+#             pod asking it for a page gets no answer); pods that only look like these (part-of label alone,
 #             the kagent chart's other components) keep exactly what the every-pod policy gives them; the targets keep their
-#             egress (full isolation). The portal's web server is a stand-in here: what is proven is the connection, not nginx.
+#             egress (full isolation). The pod that asks for a page is a stand-in here: what is proven is the connection, not a web server.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -78,7 +78,7 @@ spec:
   containers:
     - name: c
       image: $IMAGE
-      command: ["sh", "-c", "mkdir -p /www/agentiko; echo ok > /www/index.html; echo ok > /www/agentiko/index.html; for p in $ports; do httpd -f -p \$p -h /www & done; wait"]
+      command: ["sh", "-c", "mkdir -p /www/page; echo ok > /www/index.html; echo ok > /www/page/index.html; for p in $ports; do httpd -f -p \$p -h /www & done; wait"]
 EOF
 }
 svc() { # svc <name> <port> <label-key=value>
@@ -183,7 +183,7 @@ control() { # the assistants off: nothing but the every-pod policy
   want "$t control: foreign pod -> assistant:8080 (no rule)" $A foreign kagent-agent.$A 8080 ok
   want "$t control: foreign pod -> dashboard:8080 (no rule)" $A foreign kagent-ui.$A 8080 ok
   want "$t control: dashboard -> controller:8083 (no rule)" $A ui kagent-controller.$A 8083 ok
-  URLPATH=/agentiko/ want "$t control: portal web server -> dashboard /agentiko/ (no rule)" $A web kagent-ui.$A 8080 ok
+  URLPATH=/page/ want "$t control: another pod -> dashboard, a page (no rule)" $A web kagent-ui.$A 8080 ok
   want "$t control: another customer -> kagent-tools:8084 (the tenant isolation holds)" $G other kagent-tools.$A 8084 refused
 }
 
@@ -220,7 +220,7 @@ rules() {
   XHDR=1 want "$t gateway -> controller:8083 with the headers X-Agent-Name and X-User-Id (connects)" $A gateway kagent-controller.$A 8083 ok
   want "$t dashboard -> controller:8083" $A ui kagent-controller.$A 8083 refused
   want "$t kagent-tools -> controller:8083" $A tools kagent-controller.$A 8083 refused
-  want "$t portal web server -> controller:8083" $A web kagent-controller.$A 8083 refused
+  want "$t another pod (the one asking for a page) -> controller:8083" $A web kagent-controller.$A 8083 refused
   want "$t pod of another customer -> controller:8083" $G other kagent-controller.$A 8083 refused
   want "$t tenant pod with the gateway's label, wrong namespace label -> controller:8083" $A spoofgw kagent-controller.$A 8083 refused
   # the assistants' own pods: the controller and the gateway only
@@ -236,8 +236,8 @@ rules() {
   want "$t controller -> dashboard:8080" $A controller kagent-ui.$A 8080 refused
   want "$t assistant -> dashboard:8080" $A agent kagent-ui.$A 8080 refused
   want "$t pod of another customer -> dashboard:8080" $G other kagent-ui.$A 8080 refused
-  URLPATH=/agentiko/ want "$t portal web server -> dashboard:8080 /agentiko/ (no answer from the dashboard)" $A web kagent-ui.$A 8080 refused
-  want "$t portal web server -> another pod of the customer:8081 (the web server itself reaches what it may)" $A web foreign.$A 8081 ok
+  URLPATH=/page/ want "$t another pod -> dashboard:8080, a page (no answer from the dashboard)" $A web kagent-ui.$A 8080 refused
+  want "$t the same pod -> another pod of the customer:8081 (it reaches what it may)" $A web foreign.$A 8081 ok
   # what the carve-out must leave alone: pods that carry one of the labels but are none of the targets keep today's rules
   want "$t gateway -> foreign pod:8081 (as before)" $A gateway foreign.$A 8081 ok
   local sv2

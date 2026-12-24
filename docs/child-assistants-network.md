@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Network rules for the assistants, their tool servers, controller, dashboard and database
-description: With the assistants on, each of them admits only the callers it needs. Why the rules live on the host, how the every-pod policy gives way, and how an upgrade stays safe. Why the rules live on the host, how the every-pod policy gives way, and how an upgrade stays safe.
+description: With the assistants on, each of them admits only the callers it needs. Why the rules live on the host, how the every-pod policy gives way, and how an upgrade stays safe.
 tags: [agents, network-policy, tenant-isolation, child]
 timestamp: 2026-12-23T00:00:00Z
 ---
@@ -104,5 +104,5 @@ the inventory. The generator stops, and writes nothing, when a server's Service 
 moved) must each make it fail.
 
 A live check (`hack/check-assistants-network.sh`) runs on a kind cluster with Cilium: the controller-labelled and gateway-labelled pods
-connect, a foreign pod of the same customer, a pod of another customer, the dashboard (towards the controller) and a pod of the portal's web server asking the dashboard for `/agentiko/` are refused, the assistants' stand-in and the gateway reach the controller, the controller and the gateway reach the assistants' stand-in, a control without the rules connects, a
+connect, a foreign pod of the same customer, a pod of another customer, the dashboard (towards the controller) and another pod asking the dashboard for a page are refused, the assistants' stand-in and the gateway reach the controller, the controller and the gateway reach the assistants' stand-in, a control without the rules connects, a
 target keeps its egress, and the upgrade is applied document by document while a probe watches.
