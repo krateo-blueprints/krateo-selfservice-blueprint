@@ -1219,6 +1219,24 @@ openstack:
   underlayMTU: %s
 ` $osBase $childNs $osSso.keystoneHost $osSso.horizonHost $osBase (include "selfservice-krateo.keystoneImageLine" .) ($osSso.issuer | quote) ($osSso.clientId | quote) ($osSso.group | quote) ($ck.openstack.version | toString | quote) ($osSso.project | quote) (include "selfservice-krateo.osInterface" . | quote) (include "selfservice-krateo.underlayMTU" .) -}}
 {{-   $osf := $ck.ssoFederation.openstack | default dict -}}
+{{/*  consoleRequiresAcr: the level Horizon's console asks for at every sign-in (platform key openstack-console-requires-acr; empty: nothing is passed and
+      the release values stay as they were). The SAME value sets the minimum level and the flow binding of the -os Keycloak client (parent-sso.yaml), so
+      the mark, the client and the console check cannot disagree. The first child-sso-federation release that takes the value is NOT RELEASED YET: this
+      floor is an open constant, so the switch is refused altogether until it is named. The OpenStack blueprint must be 0.3.83 or later: the level is also
+      written as the Openstack object's own setting, which older releases refuse. reconcileConsole is passed whenever the platform key EXISTS, also empty: an empty value puts the old text back. */}}
+{{-   if $osSso.consoleRequiresAcr -}}
+{{-     if semverCompare "<0.3.83" ($ck.openstack.version | toString) -}}
+{{-       fail "krateo-system/selfservice-platform openstack-console-requires-acr is set, but childKrateo.openstack.version is below 0.3.83: older OpenStack releases refuse the setting that carries the level. Empty openstack-console-requires-acr, or set childKrateo.openstack.version to 0.3.83 or later." -}}
+{{-     end -}}
+{{-     $consoleFloor := "" -}}
+{{-     if or (not $consoleFloor) (semverCompare (printf "<%s" $consoleFloor) $ck.ssoFederation.chart.version) -}}
+{{-       fail "krateo-system/selfservice-platform openstack-console-requires-acr is set, but no child-sso-federation release takes openstack.consoleRequiresAcr yet (the first release that does is not published). Empty openstack-console-requires-acr until a release is named" -}}
+{{-     end -}}
+{{-     $osValues = printf "%s  consoleRequiresAcr: %s\n" $osValues ($osSso.consoleRequiresAcr | quote) -}}
+{{-   end -}}
+{{-   if eq $osSso.consoleKeyPresent "true" -}}
+{{-     $osValues = printf "%s  reconcileConsole: true\n" $osValues -}}
+{{-   end -}}
 {{-   with $osf.caBundleRef -}}
 {{-     $osValues = printf "%s  caBundleRef:\n    kind: %s\n    name: %s\n    key: %s\n" $osValues (.kind | default "ConfigMap" | quote) (.name | quote) (.key | quote) -}}
 {{-   end -}}
