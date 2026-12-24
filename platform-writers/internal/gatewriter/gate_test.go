@@ -317,12 +317,19 @@ func TestReconcileAbstainsWhenARecordListFails(t *testing.T) {
 	}
 }
 
-func TestReconcileAbstainsWhenASlotIsMissing(t *testing.T) {
+// A slot that does not exist is a known fact (lost capacity, reported); a slot that cannot be read is not: that round does nothing.
+func TestReconcileADeletedSlotCarriesOnButAnUnreadableOneAbstains(t *testing.T) {
 	cs, w := cluster(t, 2, map[string]map[string]string{"alpha": approval(gateJSON(capJSON("a", "urn:krateo:loa:2")))})
 	_ = cs.AdmissionregistrationV1().ValidatingAdmissionPolicies().Delete(context.Background(), SlotName(2), metav1.DeleteOptions{})
 	rd := w.Reconcile(context.Background())
+	if rd.Abstained != "" || rd.Wrote != 1 || slotOwner(t, cs, 1) != "alpha/a" || !hasReason(rd.Findings, "SlotMissing") {
+		t.Fatalf("a missing slot must be reported and the round must go on: %+v", rd)
+	}
+	cs2, w2 := cluster(t, 2, map[string]map[string]string{"alpha": approval(gateJSON(capJSON("a", "urn:krateo:loa:2")))})
+	cs2.PrependReactor("get", "validatingadmissionpolicies", func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, errors.New("forbidden") })
+	rd = w2.Reconcile(context.Background())
 	if rd.Abstained == "" || rd.Wrote != 0 {
-		t.Fatalf("a missing slot must stop the round: %+v", rd)
+		t.Fatalf("an unreadable slot must stop the round: %+v", rd)
 	}
 }
 

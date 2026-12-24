@@ -134,3 +134,27 @@ func TestPlanFreeSlotHoldingARuleIsEmptiedAfterTheMissingGateIsWritten(t *testin
 		t.Fatalf("write first, then empty: %s", kinds(acts))
 	}
 }
+
+// A deleted slot does not stop the round: the others are read, the gate is written into a free one, the status says how many are missing.
+func TestReconcileWithADeletedSlotCarriesOn(t *testing.T) {
+	ctx := context.Background()
+	cs, w := cluster(t, 3, map[string]map[string]string{"alpha": approval(gateJSON(capJSON("a", "urn:krateo:loa:2")))})
+	w.Reconcile(ctx)
+	if slotOwner(t, cs, 1) != "alpha/a" {
+		t.Fatalf("setup: %q", slotOwner(t, cs, 1))
+	}
+	if err := cs.AdmissionregistrationV1().ValidatingAdmissionPolicies().Delete(ctx, SlotName(1), metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rd := w.Reconcile(ctx)
+	if rd.Abstained != "" || rd.Wrote != 1 {
+		t.Fatalf("the round must carry on and write the gate again: %+v", rd)
+	}
+	if slotOwner(t, cs, 2) != "alpha/a" {
+		t.Fatalf("the gate is not back: slot 2 holds %q", slotOwner(t, cs, 2))
+	}
+	m := statusOf(t, cs)
+	if m["missing"] != float64(1) || m["abstained"] != "" {
+		t.Fatalf("%+v", m)
+	}
+}

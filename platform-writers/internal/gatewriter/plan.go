@@ -28,6 +28,9 @@ type Slot struct {
 	WrittenFrom string
 	// BindingChanged: the slot's binding is not the fixed one (Deny, no parameters, no selector).
 	BindingChanged bool
+	// Missing: the slot's policy or its binding does not exist ("policy" or "binding"). The program cannot create one; the slot is lost capacity,
+	// reported, never used, and a gate that was in it is written into a free slot like any gate that is not placed.
+	Missing string
 }
 
 // Record is what the plan needs to know of one record.
@@ -83,6 +86,7 @@ const (
 	SlotForeign    = "ForeignObject" // the slot is filled from another record UID (or has no mark): never overwritten, never emptied
 	SlotDrift      = "SlotChangedByHand"
 	BindingDrift   = "BindingChangedByHand"
+	SlotMissing    = "SlotMissing" // a slot's policy or binding does not exist: only the chart creates it again (a roll or any change of its values)
 	Released       = "Released" // an administrator's release is in force for this gate
 )
 
@@ -120,6 +124,10 @@ func Plan(slots []Slot, records []Record, listed bool, levels Levels, released m
 	emptyPrint := Print(EmptySpec())
 	var dirty []Slot // free slots that hold a rule: emptied only after the gates that are missing have been written
 	for _, s := range slots {
+		if s.Missing != "" {
+			finds = append(finds, Finding{Reason: SlotMissing, Detail: s.Name + " has no " + s.Missing})
+			continue
+		}
 		if s.BindingChanged {
 			finds = append(finds, Finding{Reason: BindingDrift, Detail: s.Name})
 			acts = append(acts, Action{Kind: Bind, Slot: s.Name})
@@ -204,7 +212,7 @@ func Plan(slots []Slot, records []Record, listed bool, levels Levels, released m
 	owners = rest
 	free := []string{}
 	for _, s := range slots {
-		if s.Owner == "" && !cleared[s.Name] && !isDirty(stillDirty, s.Name) && !isDirty(dirty, s.Name) {
+		if s.Missing == "" && s.Owner == "" && !cleared[s.Name] && !isDirty(stillDirty, s.Name) && !isDirty(dirty, s.Name) {
 			free = append(free, s.Name)
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	admv1 "k8s.io/api/admissionregistration/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -49,10 +50,18 @@ func (w *Writer) readSlots(ctx context.Context) ([]Slot, error) {
 	for i := 1; i <= w.Slots; i++ {
 		name := SlotName(i)
 		vap, err := w.Core.AdmissionregistrationV1().ValidatingAdmissionPolicies().Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			out = append(out, Slot{Name: name, Missing: "policy"})
+			continue
+		}
 		if err != nil {
 			return nil, kube.NewAbstain("read slot "+name, err)
 		}
 		b, err := w.Core.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings().Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			out = append(out, Slot{Name: name, Missing: "binding"})
+			continue
+		}
 		if err != nil {
 			return nil, kube.NewAbstain("read binding "+name, err)
 		}
@@ -259,17 +268,21 @@ func (w *Writer) status(ctx context.Context, slots []Slot, rd Round) {
 		}
 	}
 	var used any // unknown when the slots could not be read
+	missing := 0
 	if slots != nil {
-		n := 0
+		n, miss := 0, 0
 		for _, s := range slots {
-			if s.Owner != "" {
+			if s.Missing != "" {
+				miss++
+			} else if s.Owner != "" {
 				n++
 			}
 		}
 		used = n
+		missing = miss
 	}
 	b, _ := json.Marshal(map[string]any{
-		"at": now, "slots": w.Slots, "used": used, "wrote": rd.Wrote, "cleared": rd.Cleared,
+		"at": now, "slots": w.Slots, "used": used, "missing": missing, "wrote": rd.Wrote, "cleared": rd.Cleared,
 		"findings": rd.Findings, "abstained": rd.Abstained, "abstainingSince": since,
 	})
 	if cm.Data == nil {

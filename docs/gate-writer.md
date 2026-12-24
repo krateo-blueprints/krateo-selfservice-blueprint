@@ -89,6 +89,18 @@ Everything in the spec is in the fingerprint, so a narrowed `resourceNames`, a s
 
 When anything it needs cannot be read (a slot, a binding, the records, the releases) the round changes nothing. The ConfigMap `gate-writer-status` is written on every round, also then: `abstained` names the reason and `abstainingSince` the time the rounds began to abstain (it survives a restart of the program and is empty while rounds succeed). The program stays ready while abstaining, because existing gates keep working in the API server; a check must therefore alert when `abstainingSince` is set for more than ten minutes.
 
+## A slot deleted by hand
+
+A slot whose policy or binding does not exist is a known fact, not an unreadable one: the program reports it (`SlotMissing`, and `missing` in the status), never writes to it, and carries on with the others. A gate that was in the deleted slot is written into a free slot in the next round (measured on a real core-provider: the gate was back in force 4 seconds after the deletion, 3 seconds without it, with a 5 second interval). A slot that is merely unreadable (a forbidden or failing read) still stops the round, as above.
+
+The program has no right to create the slot, and nothing else brings it back by itself: the chart controller runs a Helm upgrade only when something it renders changes, so a deleted slot stayed missing for the whole 150 seconds watched. Any change of the composition's values (a roll, or `slots`) runs the upgrade, whose pre-upgrade hook creates exactly the objects that do not exist (measured: back 2 seconds after a change of `interval`). Every missing slot is capacity lost until then; `status.missing` counts them, and a gate is refused (`SlotsFull`) only when no free slot remains.
+
+A slot that has a policy but no binding does not enforce anything, so it is treated like a missing slot: its gate is written elsewhere. If the binding comes back later the same gate is in two slots; both enforce the same rule and neither is removed.
+
+## Install, uninstall, and the way back
+
+The slots are hook objects, so an uninstall leaves them (and any gate in force), and `gate-writer-releases`, and a fresh install over them creates only what is missing (measured on a real core-provider: the Deployment, ServiceAccount and Role went with the composition; the gate stayed in its slot with the slot's resourceVersion unchanged; the new install was ready 6 seconds later and the program found the gate in place). They carry the release's Helm ownership marks, so installing the previous chart (slots in the release manifest) over them is not refused; it brings the old behaviour back, in which the chart controller resets a filled slot on each of its passes (seen as "drift detected and self-healed" in the controller's log) and the program fills it again within one interval.
+
 ## A released gate
 
 A key `<record>.<capability>` in `gate-writer-releases` lifts that gate. While the key is there the gate is not written again, whether its record still approves it or not; the program reports it as `Released`. Remove the key to have the gate written again from the record.
