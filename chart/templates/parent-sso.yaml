@@ -95,17 +95,37 @@ spec:
   clientId: {{ $sso.clientId | quote }}
   type: browser
   flowAlias: {{ $sso.stepUpFlowAlias | quote }}
+{{- $pd := dict -}}
+{{- with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}
+{{-   $pd = .data | default dict -}}
+{{- end -}}
+{{- $om := include "selfservice-krateo.ownerMembership" (list . $sso $pd) | fromJson -}}
+{{- range $m := (list $om.old $om.new) }}
+{{- if $m }}
 ---
 apiVersion: identity.krateo.io/v1alpha1
 kind: GroupMembership
 metadata:
-  name: {{ printf "%s-member" $sso.objectName }}
-  namespace: {{ .Release.Namespace }}
+  name: {{ $m.name }}
+  namespace: {{ $.Release.Namespace }}
   labels:
+{{- if not $m.noLabel }}
     identity.krateo.io/user: {{ $sso.owner | quote }}
+{{- end }}
     {{- $labels | nindent 4 }}
+{{- if $m.note }}
+  annotations:
+    krateo.io/owner-membership-note: {{ $m.note | quote }}
+{{- end }}
 spec:
-  username: {{ $sso.owner | quote }}
+{{- if hasKey $m "accountId" }}
+  accountId: {{ $m.accountId | quote }}
+{{- else }}
+  username: {{ $m.username | quote }}
+{{- if hasKey $m "expectedUserId" }}
+  expectedUserId: {{ $m.expectedUserId | quote }}
+{{- end }}
+{{- end }}
   group: {{ $sso.group | quote }}
   identityProvider:
     type: keycloak
@@ -116,6 +136,8 @@ spec:
       name: {{ $sso.hookSecret | quote }}
       namespace: krateo-system
       key: {{ $sso.hookSecretKey | quote }}
+{{- end }}
+{{- end }}
 {{- $os := include "selfservice-krateo.openstackSso" . | fromYaml }}
 {{- if $os }}
 ---

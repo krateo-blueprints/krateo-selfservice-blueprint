@@ -34,6 +34,9 @@ metadata:
 spec:
   validationActions: [Deny]
   failurePolicy: Fail
+  # An own timeout gives this policy its own webhook, so that its refusal text reaches the person.
+  webhookConfiguration:
+    timeoutSeconds: {{ .Values.webhook.timeoutSeconds }}
   evaluation:
     admission:
       enabled: true
@@ -65,9 +68,9 @@ spec:
         : 0
   validations:
     - expression: "variables.taken == 0"
-      messageExpression: >-
-        "instanceName " + variables.wanted + " is already used by another Krateo instance on this
-        platform. Choose a different instanceName."
+      message: >-
+        this instanceName is already used by another Krateo instance on this platform. Choose a
+        different instanceName.
     - expression: 'variables.previous == "" || variables.previous == variables.wanted'
       message: >-
         instanceName can't be changed after creation: the instance's gateway key, budget alert and

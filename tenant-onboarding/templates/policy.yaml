@@ -162,6 +162,53 @@ spec:
       expression: >-
         variables.existing == null ||
         variables.existing.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == variables.user
+    # The owner's membership is bound to the account's id. The session Secret's claim annotation (authn: a JSON array of exactly three
+    # strings, [strategy, issuer, subject id]) is read, never the Secret's data. Only an oidc Secret whose claim has exactly that shape
+    # and whose id is not empty, at most 255 characters and free of control characters counts; anything else is "not known" and stamps nothing. The pair is written to the namespace once: a
+    # namespace that already carries one keeps it (the apply sends the existing values back unchanged, so nothing is overwritten and
+    # nothing is dropped), and a different pair is not written, only marked krateo.io/tenant-account-conflict=true, and that mark stays until an account in
+    # accountMarks.writers removes it (a later sign-in with the first pair does not clear it). A step-up or
+    # delegated Secret never reaches here: is-canonical admits only <username>-clientconfig, and a reservation has no strategy.
+    - name: claimText
+      expression: object.metadata.?annotations[?"authn.krateo.io/claim"].orValue("")
+    - name: claimParts
+      expression: >-
+        object.metadata.?annotations[?"authn.krateo.io/strategy"].orValue("") == "oidc" &&
+        variables.claimText.matches(r'^\["oidc","[^"\\]+","[^"\\]+"\]$')
+        ? variables.claimText.substring(2, size(variables.claimText) - 2).split("\",\"")
+        : []
+    - name: stamp
+      expression: >-
+        size(variables.claimParts) == 3 &&
+        size(variables.claimParts[2]) <= 255 &&
+        !variables.claimParts[2].matches(r'[\x00-\x1f\x7f]')
+        ? [variables.claimParts[1], variables.claimParts[2]]
+        : []
+    - name: existingId
+      expression: >-
+        variables.existing != null
+        ? dyn(variables.existing).?metadata.annotations[?"krateo.io/tenant-account-id"].orValue("")
+        : ""
+    - name: existingIssuer
+      expression: >-
+        variables.existing != null
+        ? dyn(variables.existing).?metadata.annotations[?"krateo.io/tenant-account-issuer"].orValue("")
+        : ""
+    - name: pair
+      expression: >-
+        variables.existingId != "" && variables.existingIssuer != ""
+        ? [variables.existingIssuer, variables.existingId]
+        : variables.stamp
+    - name: existingConflict
+      expression: >-
+        variables.existing != null &&
+        dyn(variables.existing).?metadata.annotations[?"krateo.io/tenant-account-conflict"].orValue("") == "true"
+    - name: conflict
+      expression: >-
+        variables.existingId != "" && variables.existingIssuer != "" &&
+        (variables.existingConflict ||
+         (size(variables.stamp) == 2 &&
+          (variables.stamp[0] != variables.existingIssuer || variables.stamp[1] != variables.existingId)))
     - name: namespace
       expression: >-
         [
@@ -173,7 +220,11 @@ spec:
               "labels": dyn(size(variables.user) <= 63
                 ? {"krateo.io/tenant": "true", "krateo.io/tenant-user": variables.user}
                 : {"krateo.io/tenant": "true"}),
-              "annotations": dyn({"krateo.io/tenant-username": variables.user})
+              "annotations": dyn(size(variables.pair) == 2
+                ? (variables.conflict
+                    ? {"krateo.io/tenant-username": variables.user, "krateo.io/tenant-account-issuer": variables.pair[0], "krateo.io/tenant-account-id": variables.pair[1], "krateo.io/tenant-account-conflict": "true"}
+                    : {"krateo.io/tenant-username": variables.user, "krateo.io/tenant-account-issuer": variables.pair[0], "krateo.io/tenant-account-id": variables.pair[1]})
+                : {"krateo.io/tenant-username": variables.user})
             })
           }
         ]

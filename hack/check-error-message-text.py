@@ -6,18 +6,22 @@ An argument of the message may be:
   - a string or number literal,
   - .Release.Name, .Release.Namespace, .Chart.Name, .Chart.Version (also with a leading $),
   - a variable that the same named template only ever assigns a literal, or one of those four, to (`$min := "0.3.800"`),
-  - (join "sep" $list) of a list that the template only builds from literals (`$k := list`, `$k = append $k "x"`).
+  - (join "sep" $list) of a list that the template only builds from literals (`$k := list`, `$k = append $k "x"`),
+  - (int $n) of an own counter (`$n := 0`, `$n = add1 $n`): the position of a list entry, never the range index of a map,
+  - the text a named template returns when that template prints only literals (a "clean" template), and the text it
+    chooses from literals it is given (`index . 1`, `index . 2`).
 Anything else is refused: a field (.Values...), a variable read from a field, a lookup result, a function result, an
 include, a joined list.
 
-  check-error-message-text.py [--self-test] [DIR ...]      DIR defaults to the chart directories named in CHARTS below.
+  check-error-message-text.py [--self-test] [DIR ...]      DIR defaults to every chart directory (CHARTS below).
 No helm and no cluster.
 """
 import os
 import re
 import sys
 
-CHARTS = ["chart", "child-platform-status"]
+# Every chart of the repository: a directory with a templates/ folder. A new chart is read from its first commit, with no list to remember.
+CHARTS = sorted(d for d in os.listdir(".") if os.path.isdir(os.path.join(d, "templates")))
 
 ALLOWED_ARG = re.compile(r"^\$?\.(Release\.(Name|Namespace)|Chart\.(Name|Version))$")
 LITERAL = re.compile(r'^("(?:[^"\\]|\\.)*"|`[^`]*`|-?\d+)$')
@@ -63,29 +67,75 @@ def split_top(s):
     return out
 
 
+PRINTING_SKIP = re.compile(r"^(/\*|if\b|else\b|end\b|range\b|with\b|define\b|break\b|continue\b|\$\w+\s*:?=|fail\b|required\b|template\b)")
+
+
+def clean_defines(texts):
+    """Named templates whose output is fixed text: every action that prints holds only a literal, or a variable that is
+    only ever assigned a literal. A caller may print what such a template returns."""
+    out = set()
+    for body in texts:
+        for _, scope in scopes(strip_comments(body)):
+            m = re.match(r'\s*\{\{-?\s*define\s+"([^"]+)"', scope)
+            if not m:
+                continue
+            lits, lists = literal_vars(scope)
+            ok = True
+            for a in ACTION.finditer(scope):
+                act = a.group(1).strip()
+                if not act or PRINTING_SKIP.match(act):
+                    continue
+                if check_operand(act, lits, lists):
+                    ok = False
+                    break
+            if ok:
+                out.add(m.group(1))
+    return out
+
+
+CLEAN = set()
+
+
 def literal_vars(text):
     """Variables that the text only ever assigns a literal, or the release's or chart's own name, namespace or version,
     and the variables that only collect such literals in a list (`$k := list`, `$k = append $k "x"`).
     Returns (single values, collected lists)."""
-    lit, other, lists, list_other, appends, binders = set(), set(), set(), set(), [], []
+    lit, other, lists, list_other, appends, binders, aliases = set(), set(), set(), set(), [], [], []
     # `range $k := list "a" "b"`: $k is one of the literals
+    for m in re.finditer(r'range\s+(\$\w+)\s*:=\s*\(include\s+"([^"]+)"[^()]*\|\s*fromJsonArray\)', text):
+        if m.group(2) in CLEAN:
+            lit.add(m.group(1))
+            binders.append(m.group(1))
     for m in re.finditer(r"range\s+(\$\w+)\s*:=\s*list((?:\s+(?:\"(?:[^\"\\]|\\.)*\"|`[^`]*`))+)\s*-?\}\}", text):
         lit.add(m.group(1))
         binders.append(m.group(1))
     for m in re.finditer(r"(\$\w+)\s*(:?=)\s*([^}]*?)\s*-?\}\}", text, re.S):
         name, _, value = m.groups()
         v = value.strip()
-        if name in binders and v.startswith("list") and v != "list":
+        if name in binders and ((v.startswith("list") and v != "list") or v.startswith("(include")):
             continue
-        if v == "list":
+        im2 = re.match(r'^include\s+"([^"]+)"\s+.*\|\s*fromJsonArray$', v)
+        if v == "list" or (im2 and im2.group(1) in CLEAN):
             lists.add(name)
         elif re.match(r"^append\s+%s\s+" % re.escape(name), v):
             appends.append((name, v.split(None, 2)[2].strip() if len(v.split(None, 2)) > 2 else ""))
         else:
-            (lit if (LITERAL.match(v) or ALLOWED_ARG.match(v)) else other).add(name)
+            im = re.match(r'^include\s+"([^"]+)"\s', v + " ")
+            counted = re.match(r"^add1\s+%s$" % re.escape(name), v) or re.match(r"^add\s+%s\s+\d+$" % re.escape(name), v)
+            if re.match(r"^\$\w+$", v) and v != name:
+                aliases.append((name, v))
+                continue
+            ok = LITERAL.match(v) or ALLOWED_ARG.match(v) or counted or (im and im.group(1) in CLEAN and "|" not in split_top(v))
+            (lit if ok else other).add(name)
+    # `$a = $b`: $a stays a literal only when $b is one (a few passes settle chains)
+    for _ in range(4):
+        for a_, b_ in aliases:
+            if b_ not in lit or b_ in other:
+                other.add(a_)
     singles = lit - other
     for name, arg in appends:
-        (lists if (LITERAL.match(arg) or ALLOWED_ARG.match(arg) or arg in singles) else list_other).add(name)
+        clean = LITERAL.match(arg) or ALLOWED_ARG.match(arg) or arg in singles or (arg.startswith("(printf") and not check_operand(arg, singles))
+        (lists if clean else list_other).add(name)
     # a range variable that is also assigned something else in the scope is not a literal
     return lit - other, lists - list_other - lit - other
 
@@ -149,6 +199,30 @@ def scopes(body):
         pos += len(part)
 
 
+def say_defines(texts):
+    """Named templates that only choose between the texts they are given (`index . 1`, `index . 2`) and print nothing else."""
+    out = set()
+    for body in texts:
+        for _, scope in scopes(strip_comments(body)):
+            m = re.match(r'\s*\{\{-?\s*define\s+"([^"]+)"', scope)
+            if not m:
+                continue
+            ok, printed = True, False
+            for a in ACTION.finditer(scope):
+                act = a.group(1).strip()
+                if not act or PRINTING_SKIP.match(act):
+                    continue
+                printed = True
+                if not re.match(r"^index\s+\.\s+\d+$", act):
+                    ok = False
+            if ok and printed:
+                out.add(m.group(1))
+    return out
+
+
+SAY = set()
+
+
 def check_operand(op, lits, lists=frozenset()):
     """Return a reason the operand may carry a value, or None."""
     op = op.strip()
@@ -156,14 +230,27 @@ def check_operand(op, lits, lists=frozenset()):
         return None
     if ALLOWED_ARG.match(op) or (op in lits):
         return None
+    pj = split_top(op)
+    if op.startswith("(") and op.endswith(")"):
+        inner0 = split_top(op[1:-1].strip())
+        if len(inner0) == 3 and inner0[0] == "include" and inner0[1].strip('"') in SAY and inner0[2].startswith("(list"):
+            args = split_top(inner0[2][1:-1].strip())[1:]
+            for a in args[1:]:
+                if not LITERAL.match(a):
+                    return "a text chosen from arguments that are not literals: " + a[:40]
+            return None
+    if len(pj) == 3 and pj[1] == "|" and pj[2] == "toJson" and pj[0] in lists:
+        return None
     if op.startswith("(") and op.endswith(")"):
         j = split_top(op[1:-1].strip())
         if len(j) == 3 and j[0] == "join" and LITERAL.match(j[1]) and j[2] in lists:
             return None
     if op.startswith("(") and op.endswith(")"):
         inner = split_top(op[1:-1].strip())
+        if len(inner) == 2 and inner[0] == "int":
+            return check_operand(inner[1], lits, lists)
         if inner and inner[0] == "printf":
-            if len(inner) < 2 or not LITERAL.match(inner[1]):
+            if len(inner) < 2 or not (LITERAL.match(inner[1]) or check_operand(inner[1], lits, lists) is None and inner[1].startswith("(include")):
                 return "the format of printf is not a literal"
             for a in inner[2:]:
                 r = check_operand(a, lits, lists)
@@ -177,7 +264,12 @@ def check_operand(op, lits, lists=frozenset()):
 def check_text(text, name, sites=None):
     problems = []
     body = strip_comments(text)
-    sites = call_sites([body]) if sites is None else sites
+    if sites is None:
+        sites = call_sites([body])
+        CLEAN.clear()
+        CLEAN.update(clean_defines([text]))
+        SAY.clear()
+        SAY.update(say_defines([text]))
     for base, scope in scopes(body):
         lits, lists = literal_vars(scope)
         lits = lits | (fixed_params(scope, sites) - {v for v, _ in re.findall(r"(\$\w+)\s*(:?=)", re.sub(r"\$\w+\s*:=\s*index\s+\.\s+\d+", "", scope))})
@@ -206,6 +298,10 @@ def check_dirs(dirs):
                     with open(p, encoding="utf-8") as fh:
                         files.append((p, fh.read()))
     sites = call_sites([strip_comments(t) for _, t in files])
+    CLEAN.clear()
+    CLEAN.update(clean_defines([t for _, t in files]))
+    SAY.clear()
+    SAY.update(say_defines([t for _, t in files]))
     problems = []
     for p, t in files:
         problems += check_text(t, p, sites)
@@ -223,7 +319,25 @@ def self_test():
     ]
     good.append('{{- define "x" }}{{- $k := index . 0 }}{{- fail (printf "key %s is bad" $k) -}}{{- end }}{{- include "x" (list "some-key") }}{{- include "x" (list "other-key") }}')
     good.append('{{- $k := list }}{{- range $x := list "a" "b" }}{{- if $.Values.on }}{{- $k = append $k $x }}{{- end }}{{- end }}{{- fail (printf "keys: %s" (join ", " $k)) -}}')
+    good.append('{{- $n := 0 }}{{- range $x := .Values.items }}{{- if $x.bad }}{{- fail (printf "items[%d] is bad" (int $n)) -}}{{- end }}{{- $n = add1 $n }}{{- end }}')
+    good.append('{{- define "p" }}{{- $m := 0 }}{{- if .a }}{{- $m = 32 }}{{- end }}is bad: the limit is {{ $m }}, not more{{- end }}{{- $p := include "p" . }}{{- fail (printf "field: it %s" $p) -}}')
+    good.append('{{- $h := "hint" }}{{- $t := "" }}{{- if .Values.on }}{{- $t = $h }}{{- end }}{{- fail (printf "bad%s" $t) -}}')
+    good.append('{{- define "r" }}{{- $o := list }}{{- if .a }}{{- $o = append $o (printf "reads %s" "Secrets") }}{{- end }}{{- $o | toJson }}{{- end }}{{- $r := include "r" .Values.x | fromJsonArray }}{{- fail (printf "bad: %s" (join "; " $r)) -}}')
+    good.append('{{- define "c" }}{{- $o := list }}{{- if .a }}{{- $o = append $o "audit" }}{{- end }}{{- $o | toJson }}{{- end }}{{- range $n := (include "c" . | fromJsonArray) }}{{- fail (printf "sets.%s.x is required" $n) -}}{{- end }}')
+    good.append('{{- define "s" }}{{- if .Values.org }}{{ index . 2 }}{{ else }}{{ index . 1 }}{{ end -}}{{- end }}{{- fail (include "s" (list . "a tenant must pick one" "an organization must pick one")) -}}')
+    good.append('{{- define "s" }}{{- if .Values.org }}{{ index . 2 }}{{ else }}{{ index . 1 }}{{ end -}}{{- end }}{{- fail (printf (include "s" (list . "a %s one" "b %s one")) .Release.Name) -}}')
     bad = {
+        "a printf whose format is chosen from a field": '{{- define "s" }}{{- if .Values.org }}{{ index . 2 }}{{ else }}{{ index . 1 }}{{ end -}}{{- end }}{{- fail (printf (include "s" (list . "a %s one" .Values.x)) .Release.Name) -}}',
+        "a chosen text with one argument from a field": '{{- define "s" }}{{- if .Values.org }}{{ index . 2 }}{{ else }}{{ index . 1 }}{{ end -}}{{- end }}{{- fail (include "s" (list . "a tenant must pick one" .Values.x)) -}}',
+        "a template that prints more than its arguments": '{{- define "s" }}{{ index . 1 }}{{ .Values.x }}{{- end }}{{- fail (include "s" (list . "a" "b")) -}}',
+        "a set name ranged from a list that holds a field": '{{- define "c" }}{{- $o := list }}{{- $o = append $o .Values.k }}{{- $o | toJson }}{{- end }}{{- range $n := (include "c" . | fromJsonArray) }}{{- fail (printf "sets.%s.x is required" $n) -}}{{- end }}',
+        "a list of texts from a template that appends a field": '{{- define "r" }}{{- $o := list }}{{- $o = append $o (printf "reads %s" .Values.x) }}{{- $o | toJson }}{{- end }}{{- $r := include "r" . | fromJsonArray }}{{- fail (printf "bad: %s" (join "; " $r)) -}}',
+        "a variable set from a variable that holds a field": '{{- $v := .Values.x }}{{- $t := "" }}{{- $t = $v }}{{- fail (printf "bad%s" $t) -}}',
+        "a counter that is also set from a field": '{{- $n := 0 }}{{- $n = .Values.n }}{{- fail (printf "items[%d] is bad" (int $n)) -}}',
+        "the range index of a map": '{{- range $k, $v := .Values.items }}{{- fail (printf "items[%s] is bad" $k) -}}{{- end }}',
+        "the text of a template that prints its argument": '{{- define "p" }}is bad: {{ . }}{{- end }}{{- $p := include "p" .Values.x }}{{- fail (printf "field: it %s" $p) -}}',
+        "the text of a template that prints a field": '{{- define "p" }}is bad: {{ .Values.x }}{{- end }}{{- $p := include "p" . }}{{- fail (printf "field: it %s" $p) -}}',
+        "the text of a template piped through something else": '{{- define "p" }}fixed{{- end }}{{- $p := include "p" . | printf "%s%s" .Values.x }}{{- fail (printf "field: %s" $p) -}}',
         "a parameter that one caller fills from a field": '{{- define "x" }}{{- $k := index . 0 }}{{- fail (printf "key %s is bad" $k) -}}{{- end }}{{- include "x" (list "some-key") }}{{- include "x" (list .Values.k) }}',
         "a parameter of a template that is called with something else than a list": '{{- define "x" }}{{- $k := index . 0 }}{{- fail (printf "key %s is bad" $k) -}}{{- end }}{{- include "x" . }}',
         "a list collecting a field": '{{- $k := list }}{{- $k = append $k .Values.name }}{{- fail (printf "keys: %s" (join ", " $k)) -}}',
@@ -258,11 +372,6 @@ def main(argv):
     if argv[:1] == ["--self-test"]:
         return self_test()
     dirs = argv or CHARTS
-    if not argv:
-        # a chart this check does not read yet is named, so that nobody believes everything is covered
-        here = [d for d in sorted(os.listdir(".")) if os.path.isdir(os.path.join(d, "templates")) and d not in CHARTS]
-        if here:
-            print("not covered yet: " + ", ".join(here))
     problems = check_dirs(dirs)
     for p in problems:
         print(p)

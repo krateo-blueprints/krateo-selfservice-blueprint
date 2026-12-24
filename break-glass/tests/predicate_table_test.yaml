@@ -114,7 +114,7 @@ tests:
       objects:
         - {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": {"name": "table-role"}, "rules": [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": ["db-password"]}]}
     asserts:
-      - failedTemplate: {errorPattern: "only\\ db\\-password"}
+      - failedTemplate: {errorPattern: "reads\\ Secrets"}
   - it: "secrets through a resource wildcard: refused"
     set:
       scopes: [{name: probe, clusterRole: table-role}]
@@ -434,4 +434,4 @@ tests:
       objects:
         - {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": {"name": "table-role"}, "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get"]}, {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": ["only-this"]}]}
     asserts:
-      - failedTemplate: {errorPattern: "only\\ only\\-this"}
+      - failedTemplate: {errorPattern: "reads\\ Secrets"}

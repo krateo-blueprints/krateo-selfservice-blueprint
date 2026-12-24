@@ -85,6 +85,7 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [child-composition-status](./child-composition-status.md): the child as a composition: `status.runningImages`, `runningImagesByComposition` and `childPlatform`
   read from the pods vcluster syncs to the host, the statusDataTemplate entries, the RBAC identity and grant, and what the host cannot see.
 - [child-access](./child-access.md): a read-only identity in each child, a kubeconfig Secret for it on the parent, and `status.childAccess` (off by default)
+- [owner-membership-by-account-id](./owner-membership-by-account-id.md): the owner's membership bound to the account's id, the stages `off`, `add`, `switch` of `parent-sso-membership-by-id`, their order and checks
 - [child-platform-status](./child-platform-status.md): the `child-platform-status` chart, a page in each child portal that shows the child installer's
   version and Ready condition and the compositions that are not Ready, read inside the child; why the installer's own CompositionDefinition cannot project
   them, the RBAC, the field shape and the demo test plan.

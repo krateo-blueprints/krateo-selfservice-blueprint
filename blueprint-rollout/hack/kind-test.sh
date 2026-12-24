@@ -210,7 +210,7 @@ chk "the install refusal is a 403 with the marker again after the reason is rest
 # The install path on an approved record (web): who may do what. Two approvers, both with the level group: $me and approver-v.
 v=approver-v
 asV() { K -n "$ns" --as "$v" --as-group "$appr" --as-group krateo:loa:2 "$@"; }
-iw() { local who=$1 by=$2 t=$3; shift 3; "$who" patch configmap blueprint-record-web --type merge -p "{\"data\":{$* ,\"install.by\":\"$by\",\"install.at\":\"2026-12-24T01:0$t:00Z\"}}"; }
+iw() { local who=$1 by=$2 t=$3; shift 3; "$who" -n "$ns" patch configmap blueprint-record-web --type merge -p "{\"data\":{$* ,\"install.by\":\"$by\",\"install.at\":\"2026-12-24T01:0$t:00Z\"}}"; }
 OTHER="need an approver other than the one who made it present"
 expect allow "approver 1 makes web present" -- iw asU "$me" 1 '"install.state":"present","install.presentBy":"'"$me"'","install.presentAt":"2026-12-24T01:01:00Z"'
 expect allow "approver 2 sets Automatic on a present blueprint" -- iw asV "$v" 2 '"install.upgradePolicy":"Automatic"'

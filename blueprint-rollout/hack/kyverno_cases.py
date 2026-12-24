@@ -55,16 +55,16 @@ USERS = {
 }
 # The exact messages: a contract with the portal. Copied, not derived from the policy.
 MSG = {
-    "cap": "blueprint-rollout: this write changes {n} blueprints; at most {cap} may change in one write. Split it.",
-    "unknown": "blueprint-rollout: {name}: unknown stage; use platform, selected or all.",
-    "lower": "blueprint-rollout: {name}: lowering the stage from {old} to {new} is not allowed. Withdrawing a blueprint is not supported yet.",
-    "remove": "blueprint-rollout: {name}: removing the stage is not allowed. Withdrawing a blueprint is not supported yet.",
-    "raise": "blueprint-rollout: {name}: the stage can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).",
-    "empty": "blueprint-rollout: {name}: stage selected needs at least one tenant.",
-    "missing": "blueprint-rollout: {name}: {count} of the listed tenants do not exist.",
-    "dropped": "blueprint-rollout: {name}: removing tenants from a rollout is not allowed ({count} removed). Withdrawing a blueprint is not supported yet.",
-    "platform-only-values": "blueprint-rollout: {name}: tested-values-typed and tested-values-chart are written by the platform only.",
-    "platform-only": "blueprint-rollout: {name}: last-test, tested-digest and tested-contract are written by the platform only.",
+    "cap": "blueprint-rollout: this write changes more blueprints than one write may change (maxChangedBlueprints). Split it into several writes.",
+    "unknown": "blueprint-rollout: a stage is not one of platform, selected or all; use one of those.",
+    "lower": "blueprint-rollout: lowering the stage of a blueprint is not allowed (platform, then selected, then all; never back). Withdrawing a blueprint is not supported yet.",
+    "remove": "blueprint-rollout: removing the stage of a blueprint is not allowed. Withdrawing a blueprint is not supported yet.",
+    "raise": "blueprint-rollout: the stage of a blueprint can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).",
+    "empty": "blueprint-rollout: stage selected needs at least one tenant.",
+    "missing": "blueprint-rollout: a tenant added to a blueprint does not exist. Check the tenant names, or create the tenant first.",
+    "dropped": "blueprint-rollout: removing tenants from a rollout is not allowed. Withdrawing a blueprint is not supported yet.",
+    "platform-only-values": "blueprint-rollout: tested-values-typed and tested-values-chart are written by the platform only.",
+    "platform-only": "blueprint-rollout: last-test, tested-digest and tested-contract are written by the platform only.",
     "approvers": "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.",
 }
 # The record guard's messages, likewise copied.

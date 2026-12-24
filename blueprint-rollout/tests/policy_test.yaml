@@ -111,28 +111,28 @@ tests:
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": lowering the stage from " \+ r\.oS \+ " to " \+ r\.nS \+ " is not allowed\. Withdrawing a blueprint is not supported yet\."'
+          pattern: '"blueprint-rollout: lowering the stage of a blueprint is not allowed \(platform, then selected, then all; never back\)\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": unknown stage; use platform, selected or all\."'
+          pattern: '"blueprint-rollout: a stage is not one of platform, selected or all; use one of those\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": removing the stage is not allowed\. Withdrawing a blueprint is not supported yet\."'
+          pattern: '"blueprint-rollout: removing the stage of a blueprint is not allowed\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": the stage can be raised only after a second admin approved a version that passed the sandbox test \(last-test Passed and tested-digest equal to the approved digest\)\."'
+          pattern: '"blueprint-rollout: the stage of a blueprint can be raised only after a second admin approved a version that passed the sandbox test \(last-test Passed and tested-digest equal to the approved digest\)\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": stage selected needs at least one tenant\."'
+          pattern: '"blueprint-rollout: stage selected needs at least one tenant\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": " \+ string\(r\.missing\.size\(\)\) \+ " of the listed tenants do not exist\."'
+          pattern: '"blueprint-rollout: a tenant added to a blueprint does not exist\. Check the tenant names, or create the tenant first\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": removing tenants from a rollout is not allowed \(" \+ string\(r\.removed\.size\(\)\) \+ " removed\)\. Withdrawing a blueprint is not supported yet\."'
+          pattern: '"blueprint-rollout: removing tenants from a rollout is not allowed\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": last-test, tested-digest and tested-contract are written by the platform only\."'
+          pattern: '"blueprint-rollout: last-test, tested-digest and tested-contract are written by the platform only\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: '"blueprint-rollout: only rollout approvers can change a blueprint.s stage or tenants\."'
@@ -208,7 +208,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: 'at most 7 may change in one write'
+          pattern: 'more blueprints than one write may change \(maxChangedBlueprints\)'
 
   - it: the number defaults to a bounded value and the schema refuses zero or an absurd one
     asserts:

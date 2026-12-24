@@ -120,11 +120,11 @@ tests:
   - it: refuses time limits that do not fit the job's deadline, and says what to raise
     set: {activeDeadlineSeconds: 3000}
     asserts:
-      - failedTemplate: {errorPattern: "can take [0-9]+ s one after the other.*raise activeDeadlineSeconds to at least"}
+      - failedTemplate: {errorPattern: "activeDeadlineSeconds is shorter than the switched-on sets can take one after the other.*raise activeDeadlineSeconds"}
   - it: a longer integrity budget of the Keycloak set that no longer fits is refused
     set: {sets: {keycloak: {integrityTimeoutSeconds: 14000}}}
     asserts:
-      - failedTemplate: {errorPattern: "can take [0-9]+ s one after the other"}
+      - failedTemplate: {errorPattern: "activeDeadlineSeconds is shorter than the switched-on sets can take one after the other"}
   - it: the same limits with a deadline that holds them are accepted
     set: {activeDeadlineSeconds: 20000, sets: {keycloak: {integrityTimeoutSeconds: 14000}}}
     asserts:
