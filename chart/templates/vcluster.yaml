@@ -213,6 +213,15 @@ GONE under vcluster's syncer.
 {{-     end -}}
 {{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml ($parentSSO.claimGroups | toJson) -}}
 {{-   end -}}
+{{/* mcpServerSubjects.clickhouse-mcp-server.groups: the database tool admits only the administrators' groups
+     (selfservice-krateo.customerAdminGroups, the list the platform status page and the service desk read too). The agentgateway-policies
+     that declares and enforces the key is 0.4.1 or later; every installer from 0.3.757 on pins it, and the chart's own installer
+     floor ($minInstallerTrialInfo below) lies above that, so no further floor is needed here. */}}
+{{/* One fixed entry beyond the administrators' groups: krateo:alert-provider, the login the automatic incident analysis runs under (not a
+     person's group; without it the analysis gets no logs). It is added here and not in the helper, so the platform status page's
+     readers stay the administrators' groups only. */}}
+{{-   $dbGroups := append (include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray) "krateo:alert-provider" -}}
+{{-   $modelRouteYaml = printf "%s\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: %s" $modelRouteYaml ($dbGroups | toJson) -}}
 {{-   with $ck.ingress.domain -}}
 {{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - https://%s.%s" $modelRouteYaml (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
 {{-   end -}}
@@ -258,8 +267,7 @@ GONE under vcluster's syncer.
 {{-   end -}}
 {{-   $sdGroups := $sd.requesterGroups | default list -}}
 {{-   if not $sdGroups -}}
-{{-     $sdGroups = splitList "," (include "selfservice-krateo.adminGroups" $) -}}
-{{-     if $parentSSO -}}{{- $sdGroups = concat $sdGroups $parentSSO.claimGroups -}}{{- end -}}
+{{-     $sdGroups = include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray -}}
 {{-   end -}}
 {{-   $sdSecret := $sdp.tokenSecret | default dict -}}
 {{-   $sdBase := $sdp.baseUrl | default "" -}}
@@ -719,7 +727,7 @@ componentValues:
   $tagPropsKind $tagPropsConfig
   $snowplowCPU $otelValues
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
-{{/* Assistants need the agent gateway: it is what checks the caller's identity. The installer values just built are read back (helper
+{{/* Assistants need the agent gateway (helper assistantsNeedGateway). The installer values just built are read back (helper
      assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
 {{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}
 {{/* incident-provider closedReason.writers (the account the alert pipeline writes closed-reason annotations as). Without it, from
@@ -1276,8 +1284,7 @@ adminTokenSecret:
      `admins` group, plus the instance's parent-SSO group when parent SSO is on (the same two groups the service desk
      uses). Same chart repository and tag as this chart. Off renders no entry. */}}
 {{- if (($ck.platformStatus | default dict).enabled | default false) -}}
-{{-   $psGroups := splitList "," (include "selfservice-krateo.adminGroups" $) -}}
-{{-   if $parentSSO -}}{{- $psGroups = concat $psGroups $parentSSO.claimGroups -}}{{- end -}}
+{{-   $psGroups := include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray -}}
 {{-   $helm = append $helm (dict
         "chart" (dict "name" "child-platform-status" "repo" "oci://ghcr.io/krateo-blueprints/charts" "version" .Chart.Version)
         "release" (dict "name" "platform-status" "namespace" $childNs)
