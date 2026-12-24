@@ -62,6 +62,7 @@ tests:
             - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
             - {apiGroups: [""], resources: [pods/log], verbs: [get]}
             - {apiGroups: [""], resources: [pods/exec], verbs: [create]}
+            - {apiGroups: [networking.k8s.io], resources: [networkpolicies], resourceNames: [restore-check-keycloak], verbs: [get]}
             - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list]}
   - it: the sweeper Role can only list and delete the two kinds, and create nothing
     documentIndex: 4

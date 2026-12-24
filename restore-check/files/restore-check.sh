@@ -7,7 +7,7 @@
 #
 # What it prints: on STDOUT, ONE JSON object per set per run, closed-set values only, no free text (the Alerts read it):
 #   {"event":"krateo.backup.restore_check","set":"keycloak","result":"ok|failed","reason":"none|download|restore|count_mismatch|
-#    chain_mismatch|chain_broken|data_corrupt|check_timeout|verify_failed|timeout|rpo_exceeded|rpo_unknown","backup_id":"..","newest":"RFC 3339 UTC","rto_seconds":N,
+#    chain_mismatch|chain_broken|data_corrupt|check_timeout|verify_failed|live_unreachable|timeout|rpo_exceeded|rpo_unknown","backup_id":"..","newest":"RFC 3339 UTC","rto_seconds":N,
 #    "rpo_seconds":N,"run_id":".."}
 # A field that is not known is OMITTED (never 0 or -1): no rto_seconds when the copy never became Ready, no rpo_seconds and no newest
 # when the RPO could not be read, no backup_id when the locked copy's inventory could not be read. Everything else (progress, diagnostics, the
@@ -308,6 +308,13 @@ run_set_keycloak() {
     fail_set $set restore "the scratch Cluster would archive or sit outside the scratch namespace"; return 1
   fi
 
+  # The copy holds password hashes, code-app seeds and signing keys: it never starts without its network rule (restore-check-keycloak, part
+  # of the chart's scratch namespace). Without the rule every pod in the cluster could open its database port.
+  if [ "$(jq -r '(.networkPolicy.enabled // false) and (.networkPolicy.keycloak.enabled // false)' "$CONFIG")" = true ]; then
+    if ! k get networkpolicies.networking.k8s.io restore-check-keycloak -o name >/dev/null 2>&1; then
+      fail_set $set restore "the network rule restore-check-keycloak is not in the scratch namespace: the copy is not created without it"; return 1
+    fi
+  fi
   printf '%s' "$store" | k apply -f - >/dev/null || { fail_set $set restore "create objectstore"; return 1; }
   t0=$(now)
   printf '%s' "$cluster" | k apply -f - >/dev/null || { fail_set $set restore "create cluster"; return 1; }
@@ -395,7 +402,9 @@ run_set_keycloak() {
     line="$line $n=$v"
     if [ "$live_on" = true ]; then
       lv=$(kc_live "$sql" 2>/dev/null) || lv=""
-      if ! [[ "$lv" =~ ^[0-9]+$ ]]; then fail_set $set verify_failed "live count $n unreachable"; return 1; fi
+      if ! [[ "$lv" =~ ^[0-9]+$ ]]; then
+        fail_set $set live_unreachable "the copy restored and passed its own checks (integrity and counts above); only the live database could not be read for count $n. Check networkPolicy.keycloak.livePeers and livePorts, the connection Secret named in sets.keycloak.live.connectionSecret and that its role can SELECT. This is not shown to be a broken backup"; return 1
+      fi
       if [ "$v" -gt "$lv" ] || [ $(( lv - v )) -gt "$tol" ]; then fail_set $set count_mismatch "$n restored=$v live=$lv tolerance=$tol"; return 1; fi
       line="$line live_$n=$lv"
     fi

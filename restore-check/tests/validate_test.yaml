@@ -90,7 +90,7 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "connectionSecret is required"}
   - it: accepts the live comparison with its connection Secret
-    set: {sets: {keycloak: {live: {enabled: true, connectionSecret: keycloak-ro}}}}
+    set: {sets: {keycloak: {live: {enabled: true, connectionSecret: keycloak-ro}}}, networkPolicy: {keycloak: {livePeers: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: live-db}}}]}}}
     asserts:
       - hasDocuments: {count: 0}
   - it: refuses a scratch namespace that is not restore-check-*

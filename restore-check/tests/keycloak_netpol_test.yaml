@@ -1,0 +1,145 @@
+suite: restore-check keycloak copy network rule
+templates:
+  - templates/networkpolicy.yaml
+  - templates/config.yaml
+  - templates/rbac.yaml
+  - templates/validate.yaml
+values:
+  - ../ci/render-values.yaml
+release:
+  namespace: restore-check-system
+tests:
+  - it: the keycloak copy gets a rule that selects every CloudNativePG pod of the scratch namespace by label
+    template: templates/networkpolicy.yaml
+    asserts:
+      - isKind: {of: NetworkPolicy}
+      - equal: {path: metadata.name, value: restore-check-keycloak}
+      - equal: {path: metadata.namespace, value: restore-check-scratch}
+      - equal: {path: spec.podSelector.matchExpressions, value: [{key: cnpg.io/cluster, operator: Exists}]}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+  - it: ingress only from the operator (namespace and labels from values) and from the copy's own pods
+    template: templates/networkpolicy.yaml
+    asserts:
+      - lengthEqual: {path: spec.ingress, count: 2}
+      - equal: {path: 'spec.ingress[0].from[0].namespaceSelector.matchLabels', value: {kubernetes.io/metadata.name: cnpg-system}}
+      - equal: {path: 'spec.ingress[0].from[0].podSelector.matchLabels', value: {app.kubernetes.io/name: cloudnative-pg}}
+      - equal: {path: 'spec.ingress[0].ports', value: [{protocol: TCP, port: 8000}, {protocol: TCP, port: 5432}]}
+      - equal: {path: 'spec.ingress[1].from', value: [{podSelector: {matchExpressions: [{key: cnpg.io/cluster, operator: Exists}]}}]}
+  - it: no name of an operator is wired in, the values set it (labels from values are added to the default one)
+    template: templates/networkpolicy.yaml
+    set: {networkPolicy: {keycloak: {operator: {namespace: db-operators, podLabels: {app: pg-operator}, ports: [8000]}}}}
+    asserts:
+      - equal: {path: 'spec.ingress[0].from[0].namespaceSelector.matchLabels', value: {kubernetes.io/metadata.name: db-operators}}
+      - equal: {path: 'spec.ingress[0].from[0].podSelector.matchLabels', value: {app: pg-operator, app.kubernetes.io/name: cloudnative-pg}}
+      - equal: {path: 'spec.ingress[0].ports', value: [{protocol: TCP, port: 8000}]}
+  - it: egress only to DNS, the copy itself, the API server's port alone (the default form, no address) and the store
+    template: templates/networkpolicy.yaml
+    asserts:
+      - lengthEqual: {path: spec.egress, count: 4}
+      - equal: {path: 'spec.egress[0].ports', value: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]}
+      - equal: {path: 'spec.egress[1].to', value: [{podSelector: {matchExpressions: [{key: cnpg.io/cluster, operator: Exists}]}}]}
+      - equal: {path: 'spec.egress[2]', value: {ports: [{protocol: TCP, port: 6443}]}}
+      - equal: {path: 'spec.egress[3].ports', value: [{protocol: TCP, port: 443}]}
+      - contains: {path: 'spec.egress[3].to[0].ipBlock.except', content: 10.0.0.0/8}
+  - it: a store inside the cluster is reached by pod selector, not by address
+    template: templates/networkpolicy.yaml
+    set:
+      sets: {keycloak: {objectStore: {endpointURL: "http://garage.s3.svc.cluster.local:3900"}}}
+      networkPolicy: {storePorts: [3900], keycloak: {storePeers: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}}]}}
+    asserts:
+      - equal: {path: 'spec.egress[3].to[1]', value: {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}}}
+      - equal: {path: 'spec.egress[3].ports', value: [{protocol: TCP, port: 3900}]}
+  - it: switched off by values, the keycloak rule is gone
+    template: templates/networkpolicy.yaml
+    set: {networkPolicy: {keycloak: {enabled: false}}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the address form names the API server by /32 addresses on the given ports
+    template: templates/networkpolicy.yaml
+    set: {networkPolicy: {keycloak: {apiServerEgress: address, apiServerPorts: [6443], apiServerCIDRs: [10.96.0.1/32, 203.0.113.10/32]}}}
+    asserts:
+      - equal: {path: 'spec.egress[2].to', value: [{ipBlock: {cidr: 10.96.0.1/32}}, {ipBlock: {cidr: 203.0.113.10/32}}]}
+      - equal: {path: 'spec.egress[2].ports', value: [{protocol: TCP, port: 6443}]}
+  - it: the address form without an address is a refusal that says what to read
+    template: templates/validate.yaml
+    set: {networkPolicy: {keycloak: {apiServerEgress: address}}}
+    asserts:
+      - failedTemplate: {errorPattern: "networkPolicy.keycloak.apiServerCIDRs is required with apiServerEgress address"}
+  - it: the port form refuses addresses (a lost list must not silently change the rule)
+    template: templates/validate.yaml
+    set: {networkPolicy: {keycloak: {apiServerCIDRs: [10.96.0.1/32]}}}
+    asserts:
+      - failedTemplate: {errorPattern: "apiServerCIDRs must be empty with apiServerEgress port"}
+  - it: the port form refuses 443 (443 to any destination is too wide)
+    template: templates/validate.yaml
+    set: {networkPolicy: {keycloak: {apiServerPorts: [6443, 443]}}}
+    asserts:
+      - failedTemplate: {errorPattern: "lists 443 with apiServerEgress port"}
+  - it: the default values are accepted (the passing twin of the refusals above)
+    template: templates/validate.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: a store on a private address is refused unless allowed or given as peers
+    template: templates/validate.yaml
+    set: {sets: {keycloak: {objectStore: {endpointURL: "http://garage.s3.svc.cluster.local:3900"}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "points at a private address or a name inside the cluster"}
+  - it: a store port the rule does not allow is refused
+    template: templates/validate.yaml
+    set: {sets: {keycloak: {objectStore: {endpointURL: "https://s3.example.test:9000"}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "uses port 9000, but networkPolicy.storePorts allows only 443"}
+  - it: the rule is not rendered when the whole networkPolicy is off
+    template: templates/networkpolicy.yaml
+    set: {networkPolicy: {enabled: false}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the three added counts are in the config, numbers only
+    template: templates/config.yaml
+    asserts:
+      - matchRegex: {path: 'data["config.json"]', pattern: 'select count\(\*\) from keycloak_group'}
+      - matchRegex: {path: 'data["config.json"]', pattern: "select count\\(distinct user_id\\) from credential where type = 'password'"}
+      - matchRegex: {path: 'data["config.json"]', pattern: "select count\\(distinct user_id\\) from credential where type = 'otp'"}
+  - it: the job may read exactly one NetworkPolicy, by name, and nothing else of that kind
+    template: templates/rbac.yaml
+    documentIndex: 2
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [networking.k8s.io], resources: [networkpolicies], resourceNames: [restore-check-keycloak], verbs: [get]}
+  - it: the cilium form renders a CiliumNetworkPolicy by entity and keeps the standard rule without an API server peer
+    template: templates/networkpolicy.yaml
+    capabilities: {apiVersions: [cilium.io/v2/CiliumNetworkPolicy]}
+    set: {networkPolicy: {keycloak: {apiServerEgress: cilium}}}
+    asserts:
+      - isKind: {of: CiliumNetworkPolicy}
+        documentIndex: 1
+      - equal: {path: spec.egress, value: [{toEntities: [kube-apiserver], toPorts: [{ports: [{port: "6443", protocol: TCP}]}]}]}
+        documentIndex: 1
+      - equal: {path: 'spec.egress[2].to[0].ipBlock.cidr', value: 0.0.0.0/0}
+        documentIndex: 0
+  - it: the cilium form without the CRD is a refusal with a sentence
+    template: templates/validate.yaml
+    set: {networkPolicy: {keycloak: {apiServerEgress: cilium}}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs Cilium's CiliumNetworkPolicy CRD"}
+  - it: the cilium form refuses addresses
+    template: templates/validate.yaml
+    capabilities: {apiVersions: [cilium.io/v2/CiliumNetworkPolicy]}
+    set: {networkPolicy: {keycloak: {apiServerEgress: cilium, apiServerCIDRs: [10.96.0.1/32]}}}
+    asserts:
+      - failedTemplate: {errorPattern: "apiServerCIDRs must be empty with apiServerEgress cilium"}
+  - it: the live comparison is refused without the live database named, with the sentence that says why
+    template: templates/validate.yaml
+    set: {sets: {keycloak: {live: {enabled: true, connectionSecret: live-ro}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "networkPolicy.keycloak.livePeers"}
+  - it: the live comparison adds one egress rule to the live database's peers and ports
+    template: templates/networkpolicy.yaml
+    set: {sets: {keycloak: {live: {enabled: true, connectionSecret: live-ro}}}, networkPolicy: {keycloak: {livePeers: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: src}}}], livePorts: [5432]}}}
+    asserts:
+      - equal: {path: 'spec.egress[3]', value: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: src}}}], ports: [{protocol: TCP, port: 5432}]}}
+  - it: without the live comparison no live rule exists
+    template: templates/networkpolicy.yaml
+    asserts:
+      - lengthEqual: {path: spec.egress, count: 4}
