@@ -8,10 +8,13 @@
 #        run (ALLOW_NO_PREV=1 skips it).
 #   3    no ledger at all: a new person gets everything
 #   4    ledger entry: a new person gets nothing; an administrator with an entry still gets everything; a person who already has a
-#        tenant keeps it (nothing is deleted) but the access binding goes
+#        tenant keeps it (nothing is deleted) but the layout access goes: removed by the layouts chart's clean-up policy, on its
+#        schedule (set to one minute here). Control first: without that policy (gc.enabled=false) the binding of a person with a
+#        ledger entry stays; then the chart as delivered is installed again and the binding (by UID) must be gone; the time is printed.
 #   4b   the session Secret loses certificate and key after the person's namespace was deleted (and before it): with a ledger entry
 #        nothing is generated, also after a policy change and a scan; the same sequence for a person with access generates the area
-#   5    the label on the namespace: a sign-in gives nothing new, the onboarding binding deleted once stays gone; saved layout stays
+#   5    the label on the namespace: a sign-in gives nothing new, the onboarding binding deleted once stays gone, the layout binding is
+#        removed by the clean-up policy and a further sign-in does not bring it back while the mark is there; saved layout stays
 #   6    the label removed and a sign-in: everything is back
 #   7    the ledger cannot be read (the background controller loses its ConfigMap reads): a new person gets nothing, existing objects keep
 #        their UIDs; with the reads restored the new person gets the area
@@ -89,6 +92,9 @@ lyRb()   { k -n krateo-user-layouts get rolebinding "dashboard-$(hex "$1")" -o j
 lyCm()   { k -n krateo-user-layouts get configmap "dashboard-$(hex "$1")" -o jsonpath='{.metadata.uid}' 2>/dev/null | cut -c1-8; }
 snap() { echo "$1: ns=$(nsUid "$1") onboardingBinding=$(obRb "$1") layoutBinding=$(lyRb "$1") layoutConfigMap=$(lyCm "$1")"; }
 waitFor() { local s=$(date +%s); for _ in $(seq 1 "$1"); do [ -n "$(eval "echo $2")" ] && { echo "$(( $(date +%s) - s ))s"; return; }; sleep 1; done; echo ">$1 s"; }
+# waitGone <max seconds> <expression that prints the UID>: prints the seconds until the expression prints nothing
+waitGone() { local s=$(date +%s); for _ in $(seq 1 $(( $1 / 2 ))); do [ -z "$(eval "echo $2")" ] && { echo "$(( $(date +%s) - s ))s"; return; }; sleep 2; done; echo ">$1 s"; }
+GCS='gc.schedule=*/1 * * * *'   # the layouts chart's clean-up policy sweeps every minute here (delivered default: every 5 minutes)
 expect() { # expect <label> <got> <want>
   if [ "$2" = "$3" ]; then echo "   ok   $1: $2"; else echo "   FAIL $1: got '$2', want '$3'"; FAIL=$((FAIL+1)); fi; }
 same() { if [ -n "$2" ] && [ "$2" = "$3" ]; then echo "   ok   $1 unchanged ($2)"; else echo "   FAIL $1: was '$2', now '$3'"; FAIL=$((FAIL+1)); fi; }
@@ -125,7 +131,7 @@ for REL in $RELEASES; do
   k -n krateo-user-layouts patch configmap "dashboard-$(hex acme)" --type merge -p '{"data":{"layout":"saved-by-acme"}}' >/dev/null
   step "2. replace release $REL by this checkout, then a policy change with a scan: nothing existing is replaced"
   inst tenant-onboarding "$WORK/new/tenant-onboarding" -n krateo-system --set-json 'tenantGroups=["/tenants"]' || echo "WARN replacing onboarding failed"
-  inst user-layouts "$WORK/new/user-layouts" -n krateo-system || echo "WARN replacing layouts failed"
+  inst user-layouts "$WORK/new/user-layouts" -n krateo-system --set "$GCS" || echo "WARN replacing layouts failed"
   sleep 30
   inst tenant-onboarding "$WORK/new/tenant-onboarding" -n krateo-system --set-json 'tenantGroups=["/tenants","/other"]' >/dev/null 2>&1 && echo "   spec changed (scan)"
   sleep 45
@@ -136,7 +142,7 @@ for REL in $RELEASES; do
 done
 expect "every release was installed and replaced" "$NOK" "$(echo $RELEASES | wc -w | tr -d ' ')"
 if [ "$NOK" = 0 ]; then
-  inst tenant-onboarding "$WORK/new/tenant-onboarding" -n krateo-system --set-json 'tenantGroups=["/tenants"]'; inst user-layouts "$WORK/new/user-layouts" -n krateo-system; sleep 25
+  inst tenant-onboarding "$WORK/new/tenant-onboarding" -n krateo-system --set-json 'tenantGroups=["/tenants"]'; inst user-layouts "$WORK/new/user-layouts" -n krateo-system --set "$GCS"; sleep 25
   for u in acme ada; do signin "$u"; done; sleep 20
   A_NS=$(nsUid acme); D_NS=$(nsUid ada); D_OB=$(obRb ada); D_LY=$(lyRb ada)
   k -n krateo-user-layouts patch configmap "dashboard-$(hex acme)" --type merge -p '{"data":{"layout":"saved-by-acme"}}' >/dev/null
@@ -148,6 +154,10 @@ signin bob; echo "   bob onboarding binding after $(waitFor 120 "\$(obRb bob)"),
 expect "bob namespace exists" "$([ -n "$(nsUid bob)" ] && echo yes)" yes; expect "bob layout binding" "$([ -n "$(lyRb bob)" ] && echo yes)" yes
 
 step "4. trial ledger with entries for eve (new), acme (has a tenant), root (administrator, new)"
+# control first: the chart WITHOUT its clean-up policy, so that nothing but the generating policies acts
+inst user-layouts "$WORK/new/user-layouts" -n krateo-system --set gc.enabled=false || echo "WARN user-layouts without the clean-up policy failed"
+expect "control: the clean-up policy is not installed" "$(k get deletingpolicy krateo-user-layouts-gc -o name 2>/dev/null)" ""
+A_LY4=$(lyRb acme)
 # kubectl apply of a single-key ConfigMap replaces the data: write all three keys at once
 k -n krateo-system create configmap trial-ledger --from-literal=eve=2026-12-22T10:00:00Z --from-literal=acme=2026-12-22T10:00:00Z --from-literal=root=2026-12-22T10:00:00Z --dry-run=client -o yaml | k apply -f - >/dev/null
 signin eve; signin root '/tenants\n/admins'; signin acme; sleep 30
@@ -155,7 +165,14 @@ echo "   eve: $(snap eve)"; echo "   root (administrator): $(snap root)"; snap a
 expect "eve gets no namespace" "$(nsUid eve)" ""; expect "eve gets no layout binding" "$(lyRb eve)" ""
 expect "administrator root still gets a namespace" "$([ -n "$(nsUid root)" ] && echo yes)" yes
 expect "acme keeps the namespace (nothing is deleted)" "$(nsUid acme)" "$A_NS"
-expect "acme layout binding is removed (access policy, synchronize on)" "$(lyRb acme)" ""
+sleep 60
+expect "control, without the clean-up policy: acme's layout binding stays (UID unchanged)" "$(lyRb acme)" "$A_LY4"
+inst user-layouts "$WORK/new/user-layouts" -n krateo-system --set "$GCS" || echo "WARN user-layouts as delivered failed"
+echo "   the clean-up policy is installed: $(k get deletingpolicy krateo-user-layouts-gc -o name 2>&1)"
+echo "   acme layout binding (ledger entry) removed after $(waitGone 240 "\$(lyRb acme)"); last sweep $(k get deletingpolicy krateo-user-layouts-gc -o jsonpath='{.status.lastExecutionTime}' 2>/dev/null)"
+expect "acme layout binding is removed by the clean-up policy (ledger entry)" "$(lyRb acme)" ""
+signin acme; sleep 20
+expect "a sign-in does not bring acme's layout binding back while the entry exists" "$(lyRb acme)" ""
 expect "acme keeps the saved layout" "$(k -n krateo-user-layouts get configmap dashboard-$(hex acme) -o jsonpath='{.data.layout}')" saved-by-acme
 k -n tenant-acme delete limitrange tenant-default-requests >/dev/null; signin acme; sleep 15
 expect "acme: a deleted LimitRange is NOT regenerated while ledgered" "$(k -n tenant-acme get limitrange tenant-default-requests -o name 2>/dev/null)" ""
@@ -183,8 +200,13 @@ k -n krateo-system delete configmap trial-ledger --ignore-not-found >/dev/null
 step "5. the mark on acme's namespace, and the onboarding binding deleted once"
 k label ns tenant-acme "$LBL=none" --overwrite >/dev/null
 k -n tenant-acme delete rolebinding tenant-composition-rolebinding >/dev/null
+A_LY5=$(lyRb acme)
+echo "   acme layout binding before the sign-in: ${A_LY5:-none}"
+signin acme
+echo "   acme layout binding (mark) removed after $(waitGone 240 "\$(lyRb acme)")"
+expect "layout binding gone (mark on the namespace)" "$(lyRb acme)" ""
 signin acme; sleep 25
-expect "layout binding gone after the next sign-in" "$(lyRb acme)" ""
+expect "a sign-in does not bring the layout binding back while the mark is there" "$(lyRb acme)" ""
 expect "onboarding binding stays gone after a sign-in" "$(obRb acme)" ""
 k -n tenant-acme delete limitrange tenant-default-requests >/dev/null 2>&1; signin acme; sleep 10
 expect "a deleted LimitRange is not regenerated while marked" "$(k -n tenant-acme get limitrange tenant-default-requests -o name 2>/dev/null)" ""

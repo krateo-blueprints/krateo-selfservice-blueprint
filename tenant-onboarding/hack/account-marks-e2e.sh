@@ -9,6 +9,9 @@
 #      stays through a later sign-in with the first account
 #   3  who may write the marks: a customer, a customer's ServiceAccount, a portal administrator and the cluster administrator are refused
 #      (set, change, remove), each with RBAC that would otherwise allow the write; the same subjects may still change an unrelated annotation
+#   3b the owner's name (annotation krateo.io/tenant-username): set on create by anybody who may create a namespace; on an existing namespace a
+#      change, a removal and a later addition are refused for everybody but the onboarding account; an unrelated annotation stays free; a control with
+#      the rule taken out lets the same change through
 #   4  a session Secret with no claim, a claim of another strategy, a malformed claim and an empty id record nothing; an id of another form (an external directory's) is recorded as it is
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"; root="$(cd "$here/.." && pwd)"
@@ -96,6 +99,65 @@ kind: Namespace
 metadata: {name: tenant-forged, annotations: {krateo.io/tenant-account-id: $ID1}}
 EOT
 expect "the pair is still the first one" "$(ann alice krateo.io/tenant-account-id)" "$ID1"
+
+step "3b. the owner's name: set on create by anybody, changed afterwards only by the onboarding account"
+NAMEMSG="is changed only by the tenant onboarding policy"; TYPED=typed-value-must-not-be-echoed
+k create clusterrole e2e-ns-creator --verb=create --resource=namespaces >/dev/null
+k create clusterrolebinding e2e-ns-creator --clusterrole=e2e-ns-creator --user=alice --user=system:serviceaccount:tenant-alice:default >/dev/null
+k create clusterrolebinding e2e-ns-writer-onb --clusterrole=e2e-ns-writer --user=system:serviceaccount:kyverno:kyverno-background-controller >/dev/null
+sleep 3
+for who in "customer:--as=alice" "customer's ServiceAccount:--as=system:serviceaccount:tenant-alice:default" "portal administrator:--as=portal-admin --as-group=admins" "cluster administrator:"; do
+  name="${who%%:*}"; asarg="${who#*:}"; as=(); [ -n "$asarg" ] && read -ra as <<<"$asarg"
+  slug="$(printf '%s' "$name" | tr -c 'a-z\n' '-' | sed 's/-*$//')"
+  if k "${as[@]}" create -f - >"$WORK/p.out" 2>&1 <<EOT; then echo "   ok   $name creates a namespace that carries the owner's name"; else echo "   FAIL $name could not create a namespace with the owner's name: $(head -c 200 "$WORK/p.out")"; FAIL=$((FAIL+1)); fi
+apiVersion: v1
+kind: Namespace
+metadata: {name: tenant-prep-$slug, annotations: {krateo.io/tenant-username: prep-$slug}}
+EOT
+  expect "$name: the name on the created namespace" "$(ann "prep-$slug" krateo.io/tenant-username 2>/dev/null)" "prep-$slug"
+done
+k create namespace tenant-late >/dev/null
+trynm() { # trynm <label> <as args...> -- <patch json>   (on tenant-alice unless NS is set)
+  local label="$1"; shift; local as=(); while [ "$1" != "--" ]; do as+=("$1"); shift; done; shift
+  if k "${as[@]}" patch ns "${NS:-tenant-alice}" --type merge -p "$1" >"$WORK/p.out" 2>&1; then echo "   FAIL $label: allowed"; FAIL=$((FAIL+1))
+  elif ! grep -q "$NAMEMSG" "$WORK/p.out"; then echo "   FAIL $label: refused for another reason: $(head -c 200 "$WORK/p.out")"; FAIL=$((FAIL+1))
+  elif grep -q "$TYPED" "$WORK/p.out"; then echo "   FAIL $label: the refusal repeats the typed value"; FAIL=$((FAIL+1))
+  else echo "   ok   $label: refused by the policy, with the owner's-name message"; fi; }
+for who in "customer:--as=alice" "customer's ServiceAccount:--as=system:serviceaccount:tenant-alice:default" "portal administrator:--as=portal-admin --as-group=admins" "cluster administrator:"; do
+  name="${who%%:*}"; asarg="${who#*:}"; as=(); [ -n "$asarg" ] && read -ra as <<<"$asarg"
+  NS=tenant-alice trynm "$name changes the owner's name" "${as[@]}" -- "{\"metadata\":{\"annotations\":{\"krateo.io/tenant-username\":\"$TYPED\"}}}"
+  NS=tenant-alice trynm "$name removes the owner's name" "${as[@]}" -- '{"metadata":{"annotations":{"krateo.io/tenant-username":null}}}'
+  NS=tenant-late trynm "$name adds the owner's name later" "${as[@]}" -- "{\"metadata\":{\"annotations\":{\"krateo.io/tenant-username\":\"$TYPED\"}}}"
+  if k "${as[@]}" annotate ns tenant-late e2e-unrelated=ok --overwrite >"$WORK/p.out" 2>&1; then echo "   ok   $name may change an unrelated annotation on a namespace without an owner's name"; else echo "   FAIL $name could not change an unrelated annotation: $(head -c 200 "$WORK/p.out")"; FAIL=$((FAIL+1)); fi
+done
+expect "the owner's name is still the first one" "$(ann alice krateo.io/tenant-username)" alice
+expect "no owner's name was added to the namespace that had none" "$(k get ns tenant-late -o jsonpath='{.metadata.annotations.krateo\.io/tenant-username}')" ""
+ON=(--as=system:serviceaccount:kyverno:kyverno-background-controller)
+if k "${ON[@]}" annotate ns tenant-late krateo.io/tenant-username=late-owner >"$WORK/p.out" 2>&1; then echo "   ok   the onboarding account adds the owner's name later"; else echo "   FAIL the onboarding account was refused: $(head -c 200 "$WORK/p.out")"; FAIL=$((FAIL+1)); fi
+if k "${ON[@]}" annotate ns tenant-late krateo.io/tenant-username=late-owner-2 --overwrite >"$WORK/p.out" 2>&1; then echo "   ok   the onboarding account changes the owner's name"; else echo "   FAIL the onboarding account was refused: $(head -c 200 "$WORK/p.out")"; FAIL=$((FAIL+1)); fi
+if k "${ON[@]}" annotate ns tenant-late krateo.io/tenant-username- >"$WORK/p.out" 2>&1; then echo "   ok   the onboarding account removes the owner's name"; else echo "   FAIL the onboarding account was refused: $(head -c 200 "$WORK/p.out")"; FAIL=$((FAIL+1)); fi
+# empty counts as absent: adding an empty value to a namespace without one changes nothing, so it is not refused
+if k annotate ns tenant-late krateo.io/tenant-username= --overwrite >"$WORK/p.out" 2>&1; then echo "   ok   an empty owner's name on a namespace without one is not a change"; else echo "   FAIL an empty value was refused: $(head -c 200 "$WORK/p.out")"; FAIL=$((FAIL+1)); fi
+# PLANTED CONTROL: the same policy without the rule lets the customer's change through, so the refusals above are the rule's and nothing else
+cp -R "$WORK/to" "$WORK/to-old"
+python3 - "$WORK/to-old/templates/account-marks.yaml" <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+s2 = re.sub(r"    - expression: '!variables\.nameChanged \|\| variables\.writer'\n      message: [^\n]*\n", "", s)
+if s2 == s: sys.exit("control: the owner's-name validation was not found in the template")
+open(p, "w").write(s2)
+PY
+[ $? = 0 ] || { echo "   FAIL control: could not build the policy without the rule"; FAIL=$((FAIL+1)); }
+inst tenant-onboarding "$WORK/to-old" -n krateo-system --set-json 'tenantGroups=["/tenants"]' && for _ in $(seq 1 30); do
+  k --as=alice patch ns tenant-alice --type merge -p '{"metadata":{"annotations":{"krateo.io/tenant-username":"control-changed"}}}' >"$WORK/p.out" 2>&1 && break; sleep 1; done
+expect "CONTROL: with the rule taken out the customer's change goes through" "$(ann alice krateo.io/tenant-username)" control-changed
+k annotate ns tenant-alice krateo.io/tenant-username=alice --overwrite >/dev/null 2>&1
+inst tenant-onboarding "$WORK/to" -n krateo-system --set-json 'tenantGroups=["/tenants"]' || { echo "FAIL reinstall"; FAIL=$((FAIL+1)); }
+# a patch with the value it already holds is no change, so every try carries a new value; the first refusal is the rule coming back
+for i in $(seq 1 30); do k --as=alice patch ns tenant-alice --type merge -p "{\"metadata\":{\"annotations\":{\"krateo.io/tenant-username\":\"again-$i\"}}}" >"$WORK/p.out" 2>&1 || break; sleep 1; done
+grep -q "$NAMEMSG" "$WORK/p.out" && echo "   ok   the rule is back after the control" || { echo "   FAIL the rule did not come back"; FAIL=$((FAIL+1)); }
+k "${ON[@]}" annotate ns tenant-alice krateo.io/tenant-username=alice --overwrite >/dev/null 2>&1
+expect "the owner's name is alice again" "$(ann alice krateo.io/tenant-username)" alice
 
 step "4. what records nothing"
 signin bob - -

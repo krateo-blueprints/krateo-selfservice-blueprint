@@ -233,7 +233,7 @@ jobs:
   # approval policy, the credential namespace's RBAC, and a planted control (the self-approval rule removed makes the test fail).
   break-glass-live:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -251,6 +251,15 @@ jobs:
           set -euo pipefail
           export SCRATCH="$(mktemp -d)"
           bash break-glass/hack/kind-test.sh
+
+      - name: break-glass audit records live, with a real OpenTelemetry collector (hack/kind-audit-test.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          COLLECTOR_IMAGE=mirror.gcr.io/otel/opentelemetry-collector-contrib:0.158.0@sha256:c5918f78992ee73b0d6f0e599423ac5ec52dd5d9726733114d6eca53d5a32ed5 \
+          BUSYBOX_IMAGE=mirror.gcr.io/library/busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 \
+          PYTHON_IMAGE=mirror.gcr.io/library/python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e \
+          bash break-glass/hack/kind-audit-test.sh
 
   # The blast radius of the two fail-closed guards, live (blueprint-rollout/hack/kind-scope.sh): Kyverno 3.9.2 on a disposable
   # kind cluster that the script creates, checks and deletes itself. It dumps the generated webhook configurations, scales
@@ -464,6 +473,15 @@ jobs:
       # line for an expired, an active, an unparsable, a fractional-seconds and a +00:00 expiresAt, each phase, and a refused patch.
       - name: break-glass reconcile tests
         run: bash break-glass/tests/reconcile.sh
+
+      # Authoritative. break-glass's audit records (the controller's audit stage and files/audit-records.jq) against canned grant lists, a fake
+      # kubectl that applies merge patches with the resourceVersion rule and a fake collector: one record per step, the stored times, no time
+      # for an old decision, the collector down (nothing marked, counted, the same records later), a deleted grant, the bounds; then planted
+      # mutants, each of which must make the suite fail.
+      - name: break-glass audit record tests and their mutants
+        run: |
+          bash break-glass/tests/audit.sh
+          bash break-glass/tests/audit-mutants.sh
 
       # Authoritative. break-glass's role predicate (which rights of a role reach Secrets, directly or indirectly) has two implementations,
       # the controller's jq and the render guard's template. One table of roles (tests/roles-table.json) runs against the jq here, with

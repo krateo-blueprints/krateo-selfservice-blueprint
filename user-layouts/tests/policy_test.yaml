@@ -15,7 +15,7 @@ tests:
         documentIndex: 0
       - equal:
           path: metadata.name
-          value: krateo-user-layouts-access
+          value: krateo-user-layouts-grant
         documentIndex: 1
 
   - it: the layout policy never synchronizes, so a saved layout can never be reverted
@@ -36,21 +36,24 @@ tests:
           path: spec.useServerSideApply
           value: true
 
-  - it: the access policy synchronizes, so Kyverno deletes the Role and RoleBinding with the trigger Secret
-    documentIndex: 1
+  - it: neither policy synchronizes, one mechanism creates and the DeletingPolicy removes, so a deletion can hold
     asserts:
       - equal:
           path: spec.evaluation.synchronize.enabled
-          value: true
+          value: false
+        documentIndex: 1
       - equal:
           path: spec.evaluation.orphanDownstreamOnPolicyDelete.enabled
           value: true
+        documentIndex: 1
       - equal:
           path: spec.evaluation.generateExisting.enabled
           value: true
+        documentIndex: 1
       - equal:
           path: spec.useServerSideApply
           value: true
+        documentIndex: 1
 
   - it: both trigger on human session Secrets in krateo-system only, on CREATE and UPDATE
     asserts:
@@ -209,4 +212,19 @@ tests:
       - matchRegex:
           path: spec.variables[6].expression
           pattern: 'in \["admins","ops"\]\)$'
+        documentIndex: 1
+
+  - it: a person with no access gets nothing from either policy, and the two sources are joined strictly (no ||)
+    asserts:
+      - equal:
+          path: spec.variables[9].name
+          value: noAccess
+        documentIndex: 0
+      - equal:
+          path: spec.variables[9].expression
+          value: '[variables.ledgered && !variables.ledgerExempt, variables.marked].exists(x, x)'
+        documentIndex: 0
+      - equal:
+          path: spec.variables[9].expression
+          value: '[variables.ledgered && !variables.ledgerExempt, variables.marked].exists(x, x)'
         documentIndex: 1

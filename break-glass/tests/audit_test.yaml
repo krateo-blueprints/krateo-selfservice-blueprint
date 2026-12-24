@@ -1,0 +1,139 @@
+suite: break-glass audit records
+templates:
+  - templates/controller.yaml
+  - templates/crd.yaml
+  - templates/grant-policy.yaml
+set:
+  pamHop: {serviceAccount: {name: gw-pam-hop}}
+tests:
+  - it: "is off by default: no audit setting reaches the controller and no audit file is mounted"
+    template: templates/controller.yaml
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: AUDIT_ENDPOINT}, any: true}
+        documentSelector: {path: kind, value: Deployment}
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: HOST_IP}, any: true}
+        documentSelector: {path: kind, value: Deployment}
+      - notExists: {path: "data[\"audit-names.json\"]"}
+        documentSelector: {path: kind, value: ConfigMap}
+      - notExists: {path: "data[\"audit-records.jq\"]"}
+        documentSelector: {path: kind, value: ConfigMap}
+
+  - it: "with an endpoint, passes every setting, the controller's own username and the node address first"
+    template: templates/controller.yaml
+    release: {namespace: NAMESPACE}
+    set:
+      controller:
+        audit: {endpoint: "http://$(HOST_IP):4318", timeoutSeconds: 2, maxRecordsPerSend: 50, maxGrantsPerPass: 10, observeWithinSeconds: 90, backoffMaxSeconds: 120}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: AUDIT_ENDPOINT, value: "http://$(HOST_IP):4318"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: AUDIT_TIMEOUT, value: "2"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: AUDIT_MAX_RECORDS, value: "50"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: AUDIT_MAX_GRANTS, value: "10"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: AUDIT_OBSERVE_WITHIN, value: "90"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: AUDIT_BACKOFF_MAX, value: "120"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: AUDIT_ACTOR, value: "system:serviceaccount:NAMESPACE:break-glass-controller"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: AUDIT_NAMES, value: /config/audit-names.json}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: AUDIT_JQ, value: /config/audit-records.jq}}
+      # the controller still runs read-only, as non-root, with the same resources: the records add a curl per send and files under /tmp
+      - equal: {path: "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", value: true}
+      - equal: {path: "spec.template.spec.containers[0].resources", value: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 256Mi}}}
+      - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: tmp, mountPath: /tmp}}
+
+  - it: "HOST_IP comes before the endpoint, so that $(HOST_IP) is expanded"
+    template: templates/controller.yaml
+    set:
+      controller: {audit: {endpoint: "http://$(HOST_IP):4318"}}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].env[8].name", value: HOST_IP}
+      - equal: {path: "spec.template.spec.containers[0].env[9].name", value: AUDIT_ENDPOINT}
+
+  - it: "with an endpoint, mounts the names file and the record program, the names being the chart's one file"
+    template: templates/controller.yaml
+    set:
+      controller: {audit: {endpoint: "http://collector:4318"}}
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: "data[\"audit-names.json\"]", pattern: '"requested": "grant.request"'}
+      - matchRegex: {path: "data[\"audit-names.json\"]", pattern: '"recordId": "krateo.audit.request_id"'}
+      - matchRegex: {path: "data[\"audit-records.jq\"]", pattern: 'def record\(\$g; \$s; \$w\)'}
+      # the record program names no key: every key comes from the names file
+      - notMatchRegex: {path: "data[\"audit-records.jq\"]", pattern: '"krateo\.audit\.'}
+      - notMatchRegex: {path: "data[\"audit-records.jq\"]", pattern: '"user\.name"'}
+
+  - it: "the script sends after the reconcile, bounded, and only when an endpoint is set"
+    template: templates/controller.yaml
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'if audit_on; then audit_pass; touch "\$HEARTBEAT_FILE"; fi'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'curl -sS -m "\$AUDIT_TIMEOUT"'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'audit_on\(\) \{ \[ -n "\$AUDIT_ENDPOINT" \]; \}'}
+
+  - it: "an endpoint that is not an http or https URL is refused"
+    template: templates/controller.yaml
+    set:
+      controller: {audit: {endpoint: "collector:4318"}}
+    asserts:
+      - failedTemplate: {}
+
+  - it: "an endpoint with a query is refused"
+    template: templates/controller.yaml
+    set:
+      controller: {audit: {endpoint: "http://collector:4318/?x=1"}}
+    asserts:
+      - failedTemplate: {}
+
+  - it: "a send may take at most 10s"
+    template: templates/controller.yaml
+    set:
+      controller: {audit: {endpoint: "http://collector:4318", timeoutSeconds: 11}}
+    asserts:
+      - failedTemplate: {}
+
+  - it: "a scope's access is view or change, nothing else"
+    template: templates/controller.yaml
+    set:
+      scopes: [{name: x, clusterRole: y, access: write}]
+    asserts:
+      - failedTemplate: {}
+
+  - it: "a declared access travels with the scopes to the controller"
+    template: templates/controller.yaml
+    set:
+      scopes: [{name: x, clusterRole: y, access: view}]
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - equal: {path: "data[\"scopes.json\"]", value: '[{"access":"view","clusterRole":"y","name":"x"}]'}
+
+  - it: "the CRD keeps the recorded steps and the step times in status.audit"
+    template: templates/crd.yaml
+    asserts:
+      - equal:
+          path: "spec.versions[0].schema.openAPIV3Schema.properties.status.properties.audit.properties.recorded.items.enum"
+          value: [requested, approved, denied, revoked, expired]
+      - equal: {path: "spec.versions[0].schema.openAPIV3Schema.properties.status.properties.audit.properties.recorded.x-kubernetes-list-type", value: set}
+      - exists: {path: "spec.versions[0].schema.openAPIV3Schema.properties.status.properties.audit.properties.times.properties.revoked"}
+      - contains:
+          path: "spec.versions[0].additionalPrinterColumns"
+          content: {name: Recorded, type: string, jsonPath: .status.audit.recorded, priority: 1, description: "The steps whose audit records the collector accepted (kubectl get -o wide)"}
+
+  - it: "only the controller may write status.audit (a forbidden write, whatever else it does)"
+    template: templates/grant-policy.yaml
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    asserts:
+      - contains:
+          path: spec.validations
+          content: {expression: 'variables.isController || variables.auditSame', message: "status.audit is written by the break-glass controller only", reason: Forbidden}
+      - contains:
+          path: spec.variables
+          content:
+            name: auditSame
+            expression: 'variables.n_arec == variables.o_arec && variables.n_at_approved == variables.o_at_approved && variables.n_at_denied == variables.o_at_denied && variables.n_at_revoked == variables.o_at_revoked && variables.n_at_expired == variables.o_at_expired'
+      - contains:
+          path: spec.variables
+          content: {name: o_arec, expression: 'variables.op == "UPDATE" ? oldObject.?status.?audit.?recorded.orValue([]) : []'}
+      - contains:
+          path: spec.variables
+          content: {name: n_at_revoked, expression: 'object.?status.?audit.?times.?revoked.orValue("")'}

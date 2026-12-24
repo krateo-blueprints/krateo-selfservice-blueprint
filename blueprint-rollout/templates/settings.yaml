@@ -5,6 +5,8 @@ guard and the portal have ONE source. No secret data. Lives in {{ .Values.settin
 ConfigMap there could be edited by them to add groups to approverGroups. Approvers get `get` on this one name
 (templates/approver-rbac.yaml).
   approverGroups   JSON array of the groups whose members may approve (the policies' approverGroups).
+  gatedActionLevels  JSON array, sorted, of the keys of gatedActions.levels (the levels a capability's requiresAcr may name) and nothing
+                   else: no acr name, group or any other part of the entry. The same expression as the record guard's levelKeys.
   decide.reject    "true": a fact about this release, not a setting. The record guard rendered next to this ConfigMap enforces the
                    rejection rules (8, 9, 10, 47, 49), so the portal may offer "Reject". A constant: no value switches it, and the guard
                    has no switch either (record-policy.yaml is always rendered). A release whose guard did not enforce them leaves the key out.
@@ -21,4 +23,5 @@ metadata:
     app.kubernetes.io/part-of: krateo-blueprint-rollout
 data:
   approverGroups: {{ .Values.approverGroups | toJson | quote }}
+  gatedActionLevels: {{ .Values.gatedActions.levels | keys | sortAlpha | toJson | quote }}
   decide.reject: "true"

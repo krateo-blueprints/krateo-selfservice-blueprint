@@ -69,3 +69,31 @@ tests:
     template: templates/settings.yaml
     asserts:
       - failedTemplate: {}
+
+  - it: lists the keys of gatedActions.levels, sorted, and nothing of the entries
+    template: templates/settings.yaml
+    set:
+      gatedActions:
+        levels:
+          "urn:krateo:loa:3": {acr: platinum, group: krateo:loa:3}
+          "urn:krateo:loa:2": {acr: gold, group: krateo:loa:2}
+    asserts:
+      - equal: {path: data.gatedActionLevels, value: '["urn:krateo:loa:2","urn:krateo:loa:3"]'}
+      - notMatchRegex: {path: data.gatedActionLevels, pattern: 'gold|platinum'}
+
+  - it: carries by default the one platform level
+    template: templates/settings.yaml
+    asserts:
+      - equal: {path: data.gatedActionLevels, value: '["urn:krateo:loa:2"]'}
+
+  - it: is the list the record guard checks a gate's level against
+    set:
+      gatedActions:
+        levels:
+          "urn:krateo:loa:3": {acr: platinum, group: krateo:loa:3}
+          "urn:krateo:loa:2": {acr: gold, group: krateo:loa:2}
+    asserts:
+      - equal: {path: data.gatedActionLevels, value: '["urn:krateo:loa:2","urn:krateo:loa:3"]'}
+        template: templates/settings.yaml
+      - equal: {path: 'spec.variables[?(@.name == "levelKeys")].expression', value: '["urn:krateo:loa:2","urn:krateo:loa:3"]'}
+        template: templates/record-policy.yaml

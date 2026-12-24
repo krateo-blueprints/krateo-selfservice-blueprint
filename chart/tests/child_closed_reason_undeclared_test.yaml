@@ -18,7 +18,7 @@ tests:
     asserts:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "closedReason"
+          pattern: "closedReason:|writers"
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "\\n  incident-provider:\\n    checks:\\n      createNamespace: false\\n"
