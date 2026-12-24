@@ -1,0 +1,21 @@
+{
+  "_note": "The English texts of the app.capabilities.titles.* keys in the portal's catalogue (frontend 1.8.245), copied. test_title_keys.py compares the keys the chart uses by default with this list, both ways.",
+  "en": {
+    "app.capabilities.titles.alerts-read": "See your namespace’s alerts",
+    "app.capabilities.titles.announcements-read": "Read announcements",
+    "app.capabilities.titles.audit-read": "Read the audit trail of your namespaces",
+    "app.capabilities.titles.role-auditor": "Auditor",
+    "app.capabilities.titles.role-operator": "Operator",
+    "app.capabilities.titles.role-organization-admin": "Organization Admin",
+    "app.capabilities.titles.role-read-only": "Read-only",
+    "app.capabilities.titles.role-tenant-admin": "Tenant Admin",
+    "app.capabilities.titles.role-tenant-admin-organization": "Organization Admin",
+    "app.capabilities.titles.role-tenant-reader": "Tenant reader",
+    "app.capabilities.titles.role-tenant-reader-organization": "Organization reader",
+    "app.capabilities.titles.selfservice-resources-read": "Read self-service resources",
+    "app.capabilities.titles.showback-read": "See your tenant’s costs",
+    "app.capabilities.titles.showback-read-organization": "See your organization’s costs",
+    "app.capabilities.titles.tickets-open": "Open support requests",
+    "app.capabilities.titles.tickets-read-all": "See all support requests of your namespace"
+  }
+}
