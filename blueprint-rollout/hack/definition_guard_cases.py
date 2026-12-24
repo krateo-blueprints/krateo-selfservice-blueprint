@@ -102,7 +102,8 @@ for name, c, want, message in CASES:
     dump(os.path.join(d, "crd-apps.yaml"), crd(GROUP, VER, KIND, PLURAL))
     dump(os.path.join(d, "crd-definitions.yaml"), crd("core.krateo.io", "v1alpha1", "CompositionDefinition", "compositiondefinitions"))
     dump(os.path.join(d, "cluster-resources.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "ClusterResource", "metadata": {"name": "crds"},
-                                                     "spec": {"crds": ["crd-apps.yaml", "crd-definitions.yaml"]}})
+                                                     "spec": {"crds": ["crd-apps.yaml", "crd-definitions.yaml"],
+                                                              "resources": [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": n}} for n in (NS, "bp2")]}})
     with open(os.path.join(d, "policy.yaml"), "w") as f:
         f.write(open(policy).read())
     dump(os.path.join(d, "kyverno-test.json"), {
