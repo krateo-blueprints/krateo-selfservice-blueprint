@@ -416,6 +416,8 @@ jobs:
           # chart/ reads the ChildPlatformProfile with lookup and refuses to render without it: the runner fakes the profile in
           # every test (hack/unittest-chart.sh). A plain `helm unittest chart` fails every suite, by design.
           bash hack/unittest-chart.sh
+          # An existing platform renders the same spec whatever the storage class key says (hack/check-storage-class-stable.py).
+          python3 -I hack/check-storage-class-stable.py
           # The vcluster config (what vClusterConfigHash covers) must not depend on runtime state; has its own planted controls.
           bash hack/vcluster-config-determinism.sh
           # The age of a stored time is the same in every time zone of the renderer (hack/check-child-access-timezone.sh).
@@ -780,7 +782,7 @@ jobs:
             echo "::error::restore-check renders objects with enabled at its default"; exit 1
           fi
           helm template restore-check restore-check --namespace restore-check-system -f restore-check/ci/render-values.yaml > "$RUNNER_TEMP/rc.yaml"
-          for kind in Namespace:1 ServiceAccount:2 Role:3 RoleBinding:3 ConfigMap:1 CronJob:2 ExternalSecret:2 Alert:2; do
+          for kind in Namespace:1 ServiceAccount:2 Role:3 RoleBinding:3 ConfigMap:1 CronJob:2 ExternalSecret:2 Alert:2 NetworkPolicy:1; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/rc.yaml")" = "${kind##*:}" ] || { echo "::error::restore-check renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/rc.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done
           if grep -qE '^kind: (ClusterRole|ClusterRoleBinding)$' "$RUNNER_TEMP/rc.yaml"; then

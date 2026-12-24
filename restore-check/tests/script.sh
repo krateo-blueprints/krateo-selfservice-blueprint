@@ -61,6 +61,7 @@ case "$cmd" in
   delete) echo deleted ;;
   get)
     res=$1
+    if [ "$res" = networkpolicies.networking.k8s.io ]; then [ -z "${NO_NETPOL:-}" ] || exit 1; echo networkpolicy.networking.k8s.io/restore-check-keycloak; exit 0; fi
     if [ "$ns" = example-keycloak ]; then
       case "$res" in
         clusters.postgresql.cnpg.io)
@@ -116,8 +117,11 @@ public.user_entity}"; exit 0 ;;
       *pg_wal_lsn_diff*) if [ -n "${LSN_SHORT:-}" ]; then echo f; else echo t; fi ;;
       *"::timestamptz"*) echo "${LOGTS_EPOCH:-1797600000}" ;;
       "select count(*) from realm") if [[ "$*" == *" -h "* ]]; then echo "${LIVE_REALMS:-1}"; else echo "${REALMS:-1}"; fi ;;
-      "select count(*) from user_entity") if [[ "$*" == *" -h "* ]]; then echo "${LIVE_USERS:-10}"; else echo "${USERS:-10}"; fi ;;
+      "select count(*) from user_entity") if [[ "$*" == *" -h "* ]]; then [ -z "${LIVE_FAIL:-}" ] || exit 2; echo "${LIVE_USERS:-10}"; else echo "${USERS:-10}"; fi ;;
       "select count(*) from client") echo "${CLIENTS:-5}" ;;
+      "select count(*) from keycloak_group") echo "${GROUPS_N:-3}" ;;
+      "select count(distinct user_id) from credential where type = 'password'") echo "${PASSWORDS:-8}" ;;
+      "select count(distinct user_id) from credential where type = 'otp'") echo "${OTPS:-2}" ;;
       *) echo 0 ;;
     esac
     case "$*" in *" -i "*) cat > /dev/null ;; esac ;;
@@ -205,6 +209,25 @@ contains "the applied Cluster is named rc-keycloak-<suffix>" "$applied" '"name":
 contains "the applied objects carry the run label" "$applied" 'restore-check.krateo.io/run'
 lacks "the placeholder name is gone" "$applied" 'RC_NAME'
 
+contains "the counts line carries the three new counts, numbers only" "$(cat "$work/stderr")" "counts realms=1 users=10 clients=5 groups=3 withpw=8 otp=2"
+contains "it checked for the network rule before it created anything" "$(cat "$work/calls")" "get networkpolicies.networking.k8s.io restore-check-keycloak"
+check "the check for the rule comes before the first apply" "$(grep -n 'networkpolicies\| apply ' "$work/calls" | head -1 | grep -c networkpolicies)" 1
+
+# the network rule is not there (the namespace was changed by hand, or a rule removed): nothing is created, the run fails, and says why
+run run REPLAY="$GOOD_REPLAY" NO_NETPOL=1
+check "without the network rule: failed, reason restore" "$(J '[.result,.reason]')" '["failed","restore"]'
+contains "stderr names the missing rule" "$(cat "$work/stderr")" "restore-check-keycloak is not in the scratch namespace"
+check "and nothing was applied (the copy never started)" "$(ls "$work"/applied-*.json 2>/dev/null | wc -l | tr -d ' ')" 0
+# its passing twin with the rule switched off by values: no check, the run goes on
+jq '.networkPolicy.keycloak.enabled = false' "$work/cfg/config.json" > "$work/cfg/c.json"
+cp "$work/cfg/config.json" "$work/cfg/config.orig"; mv "$work/cfg/c.json" "$work/cfg/config.json"
+run run REPLAY="$GOOD_REPLAY" NO_NETPOL=1
+check "with networkPolicy.keycloak.enabled false the missing rule is not looked for (twin)" "$(J '.result')" '"ok"'
+mv "$work/cfg/config.orig" "$work/cfg/config.json"
+# a count of people with a password below the minimum fails the run
+run run REPLAY="$GOOD_REPLAY" PASSWORDS=0
+check "no person with a password in the copy: failed, verify_failed" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
+
 run run REPLAY="$GOOD_REPLAY" PGVER=170004
 check "a copy on another PostgreSQL major than the source image: failed, reason restore" "$(J '[.result,.reason]')" '["failed","restore"]'
 contains "stderr names the major mismatch" "$(cat "$work/stderr")" "PostgreSQL major mismatch"
@@ -286,7 +309,7 @@ run run REPLAY="" FAKE_NOW=1797700000 LOGS='{"msg":"x","record":{"message":"last
 contains "the end-of-recovery log line is the fallback RPO source" "$(cat "$work/stderr")" "replay_source=log"
 
 # --- 8. the live comparison ---------------------------------------------------------------------------------------------------
-render --set sets.keycloak.live.enabled=true --set sets.keycloak.live.connectionSecret=ro --set sets.keycloak.live.toleranceRows=5; extract "$work/cfg"
+render --set sets.keycloak.live.enabled=true --set sets.keycloak.live.connectionSecret=ro --set sets.keycloak.live.toleranceRows=5 --set-json 'networkPolicy.keycloak.livePeers=[{"namespaceSelector":{}}]'; extract "$work/cfg"
 live=(LIVE_KEYCLOAK_HOST=live.example.test LIVE_KEYCLOAK_PORT=5432 LIVE_KEYCLOAK_DBNAME=keycloak LIVE_KEYCLOAK_USER=ro LIVE_KEYCLOAK_PASSWORD=not-a-real-password-xyz)
 run run REPLAY="$GOOD_REPLAY" USERS=10 LIVE_USERS=12 "${live[@]}"
 check "a copy within the tolerance of live passes" "$(J .result)" '"ok"'
@@ -295,6 +318,11 @@ run run REPLAY="$GOOD_REPLAY" USERS=10 LIVE_USERS=40 "${live[@]}"
 check "a copy that lags live beyond the tolerance fails with count_mismatch" "$(J '[.result,.reason]')" '["failed","count_mismatch"]'
 run run REPLAY="$GOOD_REPLAY" USERS=50 LIVE_USERS=12 "${live[@]}"
 check "a copy with MORE rows than live fails with count_mismatch" "$(J '[.result,.reason]')" '["failed","count_mismatch"]'
+run run REPLAY="$GOOD_REPLAY" USERS=10 LIVE_FAIL=1 "${live[@]}"
+check "a live database that cannot be read is live_unreachable, never ok and never verify_failed" "$(J '[.result,.reason]')" '["failed","live_unreachable"]'
+check "and the line still carries the restore's evidence (backup_id, rto)" "$(J '[has("backup_id"), has("rto_seconds")]')" '[true,true]'
+contains "stderr says the copy passed its own checks" "$(cat "$work/stderr")" "the copy restored and passed its own checks"
+lacks "and does not print the live host" "$(cat "$work/stderr")" "live.example.test"
 run run REPLAY="$GOOD_REPLAY" USERS=10 LIVE_USERS=12 "${live[@]}"
 lacks "the live password is never in a kubectl argument" "$(cat "$work/calls")" "not-a-real-password-xyz"
 lacks "nor on stderr nor stdout" "$(cat "$work/stderr" "$work/out")" "not-a-real-password-xyz"

@@ -233,16 +233,23 @@ tests:
     template: templates/networkpolicy.yaml
     asserts:
       - equal: {path: spec.ingress, value: []}
+        documentIndex: 0
       - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/managed-by: restore-check}}
+        documentIndex: 0
       - lengthEqual: {path: spec.egress, count: 2}
+        documentIndex: 0
       - equal: {path: 'spec.egress[1].ports', value: [{protocol: TCP, port: 443}]}
+        documentIndex: 0
       - contains: {path: 'spec.egress[1].to[0].ipBlock.except', content: 10.0.0.0/8}
+        documentIndex: 0
   - it: a store inside the cluster network is allowed by allowPrivate
     template: templates/networkpolicy.yaml
-    set: {sets: {audit: {store: {url: "http://minio.store.svc.cluster.local:9000/bkt/pre"}}, billing: {store: {url: "http://minio.store.svc.cluster.local:9000/bkt/pre"}}}, networkPolicy: {allowPrivate: true, storePorts: [9000]}}
+    set: {sets: {audit: {store: {url: "http://minio.store.svc.cluster.local:9000/bkt/pre"}}, billing: {store: {url: "http://minio.store.svc.cluster.local:9000/bkt/pre"}}}, networkPolicy: {allowPrivate: true, storePorts: [9000], keycloak: {storePeers: [{namespaceSelector: {}}]}}}
     asserts:
       - notExists: {path: 'spec.egress[1].to[0].ipBlock.except'}
+        documentIndex: 0
       - equal: {path: 'spec.egress[1].ports', value: [{protocol: TCP, port: 9000}]}
+        documentIndex: 0
   - it: the policy is not rendered when switched off
     template: templates/networkpolicy.yaml
     set: {networkPolicy: {enabled: false}}
@@ -290,7 +297,7 @@ tests:
       - failedTemplate: {errorPattern: "sets.billing.store.url.*private address or a name inside the cluster"}
   - it: the same store is accepted with allowPrivate and its port
     template: templates/validate.yaml
-    set: {sets: {audit: {store: {url: "http://minio.store.svc.cluster.local:9000/bkt/pre"}}, billing: {store: {url: "http://minio.store.svc.cluster.local:9000/bkt/pre"}}}, networkPolicy: {allowPrivate: true, storePorts: [9000]}}
+    set: {sets: {audit: {store: {url: "http://minio.store.svc.cluster.local:9000/bkt/pre"}}, billing: {store: {url: "http://minio.store.svc.cluster.local:9000/bkt/pre"}}}, networkPolicy: {allowPrivate: true, storePorts: [9000], keycloak: {storePeers: [{namespaceSelector: {}}]}}}
     asserts:
       - notFailedTemplate: {}
   - it: a public store on a port the rule does not allow is refused, and the message names the port

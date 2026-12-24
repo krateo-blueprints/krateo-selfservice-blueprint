@@ -47,6 +47,11 @@ rules:
   - apiGroups: [""]
     resources: [pods/exec]
     verbs: [create]
+  # The keycloak copy is never created unless its network rule is there: one named object, read-only.
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    resourceNames: [restore-check-keycloak]
+    verbs: [get]
   # To prove the copy's disks are gone after the delete.
   - apiGroups: [""]
     resources: [persistentvolumeclaims]

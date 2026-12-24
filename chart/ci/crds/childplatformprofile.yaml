@@ -100,6 +100,12 @@
                         "type": "string",
                         "description": "Helm release name of the child installer inside the virtual cluster (must not be krateo)."
                       },
+                      "storageClass": {
+                        "type": "string",
+                        "maxLength": 253,
+                        "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+                        "description": "The StorageClass that the volumes of a NEW child platform take (its control store, ClickHouse and its keeper, and Keycloak's database when the child has its own). Empty or absent: the cluster's default class takes them, as before. It applies to new platforms only: a platform that exists keeps the class its control store was created with, whatever this says, and a changed or removed value changes nothing there. A class the cluster does not have, or a child installer older than the first that accepts the class keys, refuses the render of a new platform. Not a tenant setting."
+                      },
                       "namespace": {
                         "type": "string",
                         "description": "Child namespace the installer and the admin Secret land in."
