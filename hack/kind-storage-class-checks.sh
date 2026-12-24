@@ -13,7 +13,7 @@
 # Needs kind, kubectl, helm, docker, jq, python3 (PyYAML) on PATH. Prints no credentials. Env: KIND_NODE_IMAGE, CORE_PROVIDER_VERSION.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-docker.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 CORE_PROVIDER_VERSION="${CORE_PROVIDER_VERSION:-2.13.181}"
 VC=0.37.9
 ocirepo=oci://ghcr.io/krateo-platformops/charts
