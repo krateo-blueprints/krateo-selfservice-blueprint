@@ -145,7 +145,7 @@ same major version: a render cannot prove that, the handover Job checks it again
 {{- end -}}
 {{- $v := include "selfservice-krateo.platformKey" (list $ $p "postgres-image") | trim -}}
 {{- /* The image render (render-values.yaml, no cluster) has no ConfigMap to read; the value changes no image the chart pulls. */ -}}
-{{- if and (not $v) (eq (.Values.renderPreview | default false) true) -}}{{- $v = "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e" -}}{{- end -}}
+{{- if and (not $v) (eq (.Values.renderPreview | default false) true) -}}{{- $v = (.Files.Get "files/postgres-image.preview") | trim -}}{{- end -}}
 {{- if not (regexMatch "^[a-z0-9][a-z0-9._-]*(:[0-9]+)?(/[a-z0-9._-]+)+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$" $v) -}}
 {{-   fail "The child's sign-in has its own Keycloak and the federation chart is 0.5.0 or later, so the ConfigMap selfservice-platform (in krateo-system on a platform) must carry the key postgres-image: the PostgreSQL image of the Keycloak database, with a tag and a digest, name:tag@sha256:<64 hex digits>. For a platform that already runs this database set the image it runs now, or a newer patch of the same major version; never another major version. Example: postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:<digest>" -}}
 {{- end -}}

@@ -34,6 +34,8 @@ def possible():
     for f in pathlib.Path("chart/templates").glob("*"):
         for m in re.finditer(r'"((?:docker\.io|ghcr\.io|quay\.io|registry\.k8s\.io|gcr\.io)/%s)"' % REF[REF.index("[A-Za-z0-9._"):], f.read_text()):
             refs.add(m.group(1))
+    # the preview image of the platform key postgres-image (chart/files/postgres-image.preview): the render with no cluster emits it
+    refs.add(pathlib.Path("chart/files/postgres-image.preview").read_text().strip())
     return sorted(refs)
 
 

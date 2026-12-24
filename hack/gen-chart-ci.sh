@@ -51,7 +51,8 @@ PY
 } > "$tmp/render-profile.yaml"
 
 {
-  cat <<'HDR'
+  # the preview image of the platform key: ONE copy, chart/files/postgres-image.preview (hack/check-postgres-image-single.sh)
+  cat <<'HDR' | sed "s|__POSTGRES_IMAGE__|$(cat "$root/chart/files/postgres-image.preview")|"
 # Cluster-side inputs for the release image gate's render of chart/ (hack/gen-chart-ci.sh generates the ChildPlatformProfile document,
 # --check keeps it in step): the platform it renders against. One platform reaches every image the chart can emit, see
 # docs/child-platform-profile.md. Applied after chart/ci/crds/*.yaml, before `helm template --dry-run=server`. Kept out of the package.
@@ -77,7 +78,7 @@ data:
   sso-federation: "true"
   os-interface: internal
   underlay-mtu: "1460"
-  postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+  postgres-image: "__POSTGRES_IMAGE__"
   etcd-snapshot-class: ci-snapshots
   telemetry-gateway: "true"
   telemetry-gateway-dns-ip: 10.96.0.10

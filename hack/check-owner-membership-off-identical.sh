@@ -20,7 +20,7 @@ sleep 3; helm template p "$W/new/child-platform-profile" -s templates/profile.ya
 curl -fsSL https://raw.githubusercontent.com/krateo-platformops/identity-lifecycle/0.22.0/crds/identity.krateo.io_groupmemberships.yaml | kubectl apply -f - >/dev/null
 kubectl wait --for=condition=Established crd/groupmemberships.identity.krateo.io --timeout=60s >/dev/null
 kubectl create namespace krateo-system >/dev/null 2>&1 || true
-kubectl apply -f - >/dev/null <<'YAML'
+sed "s|__POSTGRES_IMAGE__|$(cat "$(dirname "$0")/../chart/files/postgres-image.preview")|" <<'YAML' | kubectl apply -f - >/dev/null
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: selfservice-platform, namespace: krateo-system}
@@ -28,7 +28,7 @@ data:
   ingress-domain: cmp.example.test
   os-interface: internal
   underlay-mtu: "1460"
-  postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+  postgres-image: "__POSTGRES_IMAGE__"
   cluster-issuer: issuer
   parent-sso-enabled: "true"
   parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
