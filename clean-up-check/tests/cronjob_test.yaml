@@ -1,0 +1,43 @@
+suite: clean-up-check CronJob
+templates:
+  - templates/cronjob.yaml
+values:
+  - ../ci/render-values.yaml
+release:
+  namespace: krateo-system
+tests:
+  - it: runs every 15 minutes, never two at once, with an absolute time limit
+    asserts:
+      - equal: {path: spec.schedule, value: "*/15 * * * *"}
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.jobTemplate.spec.activeDeadlineSeconds, value: 300}
+      - equal: {path: spec.jobTemplate.spec.backoffLimit, value: 0}
+  - it: the pod carries the fixed service name the Alerts filter on
+    asserts:
+      - equal: {path: 'spec.jobTemplate.spec.template.metadata.annotations["resource.opentelemetry.io/service.name"]', value: krateo-clean-up-check}
+  - it: the interval follows everyMinutes
+    set: {everyMinutes: 5}
+    asserts:
+      - equal: {path: spec.schedule, value: "*/5 * * * *"}
+  - it: the pod is hardened and has its own service account
+    asserts:
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: clean-up-check}
+      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation', value: false}
+  - it: the limits reach the script as environment variables (the call is bounded from outside, not by a kubectl flag)
+    set: {overdueAfterRuns: 4, kubectlTimeoutSeconds: 30}
+    asserts:
+      - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: OVERDUE_RUNS, value: "4"}}
+      - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: KUBECTL_TIMEOUT, value: "30"}}
+  - it: the clean-up controller's account reaches the script, and the values refuse it empty
+    asserts:
+      - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: CLEANUP_SA, value: kyverno-cleanup-controller}}
+      - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: CLEANUP_NS, value: kyverno}}
+  - it: an empty account is refused
+    set: {cleanupController: {serviceAccount: ""}}
+    asserts:
+      - failedTemplate: {errorPattern: "serviceAccount"}
+  - it: the image is pinned by digest
+    asserts:
+      - matchRegex: {path: 'spec.jobTemplate.spec.template.spec.containers[0].image', pattern: '@sha256:[0-9a-f]{64}$'}

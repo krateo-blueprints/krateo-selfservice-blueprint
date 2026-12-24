@@ -1,0 +1,76 @@
+{{- if .Values.enabled }}
+{{- include "clean-up-check.guard" . }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "clean-up-check.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clean-up-check.labels" . | nindent 4 }}
+spec:
+  schedule: {{ printf "*/%d * * * *" (int .Values.everyMinutes) | quote }}
+  suspend: {{ .Values.suspend }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: {{ .Values.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "clean-up-check.labels" . | nindent 12 }}
+          annotations:
+            # The node collector takes service.name from this annotation: the lines carry a fixed name, which the Alerts filter on.
+            resource.opentelemetry.io/service.name: {{ include "clean-up-check.serviceName" . | quote }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "clean-up-check.serviceAccountName" . }}
+          automountServiceAccountToken: true
+          {{- with .Values.podSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: check
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: [sh, /scripts/check.sh]
+              env:
+                - name: EVALUATE_JQ
+                  value: /scripts/evaluate.jq
+                - name: WORK_DIR
+                  value: /work
+                - name: CLEANUP_SA
+                  value: {{ .Values.cleanupController.serviceAccount | quote }}
+                - name: CLEANUP_NS
+                  value: {{ .Values.cleanupController.namespace | quote }}
+                - name: OVERDUE_RUNS
+                  value: {{ .Values.overdueAfterRuns | int | quote }}
+                - name: KUBECTL_TIMEOUT
+                  value: {{ .Values.kubectlTimeoutSeconds | int | quote }}
+                # kubectl writes its cache under $HOME at every call, and the root file system is read-only.
+                - name: HOME
+                  value: /work
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: work
+                  mountPath: /work
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+              {{- with .Values.containerSecurityContext }}
+              securityContext:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+          volumes:
+            - name: scripts
+              configMap:
+                name: {{ include "clean-up-check.fullname" . }}
+                defaultMode: 0555
+            - name: work
+              emptyDir:
+                sizeLimit: 64Mi
+{{- end }}
