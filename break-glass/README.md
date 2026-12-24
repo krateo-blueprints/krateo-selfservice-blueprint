@@ -45,6 +45,9 @@ status:                                     # a subresource
   expiresAt: ...                            # approvedAt + duration, set by the controller
   revokedBy: ...
   deniedBy: ...
+  audit:                                    # the controller's only, and only while its audit records are on
+    recorded: [requested, approved]         # steps whose records the collector accepted
+    times: {revoked: ...}                   # times of steps the grant does not time itself
 ```
 
 `spec` is immutable after create. A **scope** is a named, fixed choice declared in values: an elevated ClusterRole (bound with a
@@ -183,12 +186,139 @@ controller: remove scopes only when no grant of that scope is active (the ownerR
 deleted, and the orphan sweep covers only scopes still declared).
 
 **Memory, and a restart.** The controller holds no cache of cluster objects: each read is its own `kubectl` process, and the only things the script
-keeps between passes are three small maps (`SEEN`, `SEEND`, `SEENT`) that remember, per grant, the last line it logged so that it logs only a change.
+keeps between passes are three small maps (`SEEN`, `SEEND`, `SEENT`) that remember, per grant, the last line it logged so that it logs only a change
+(with the audit records on, also three small files in `/tmp/audit`: when it last read each grant, the records not yet accepted, and those of deleted grants).
 What the container's memory shows is therefore the `kubectl` process of the moment (a Go binary, about 100 MiB at its peak), not a store that grows with
 customers; the two cluster-wide reads are `get rolebindings -A -l <grant label>` (filtered by the server to the bindings the controller made) and the
 list of grants. A restart loses only those maps (a log line may repeat). Whether a grant is active, and when it ends, is in the Grant's status
 (`expiresAt`), written with the resourceVersion that was read, and every pass decides from a live read, so a new process carries on; a grant that
 has run out while the controller was down is torn down on its first pass.
+
+## Audit records
+
+Off by default. With `controller.audit.endpoint` set to the platform's OpenTelemetry collector (OTLP/HTTP base URL, for example
+`http://otel-collector-daemonset-local.krateo-system.svc:4318`; `$(HOST_IP)` stands for the node's address), the controller sends **one
+log record for each step of a grant**, in the shape of the platform's other audit records (`github.com/krateo-platformops/audit`, writer
+class `controller`).
+
+| Step | Action | When | `krateo.audit.acted_by.name` |
+|---|---|---|---|
+| requested | `grant.request` | the grant exists | `spec.requester` |
+| approved | `grant.approve` | `status.approvedBy` is set | `status.approvedBy` |
+| denied | `grant.deny` | phase `Denied` | `status.deniedBy` |
+| revoked | `grant.revoke` | phase `Revoked` | `status.revokedBy` |
+| expired | `grant.expire` | phase `Expired` (at `expiresAt`, or at once for a scope reason) | none: nobody acted |
+
+The actor of every record (`user.name`, actor class `controller`) is the controller's own ServiceAccount: the only identity the controller
+has verified itself. The person the grant is for is `krateo.audit.affected_user.name`. Who took a step is `krateo.audit.acted_by.name`,
+with `krateo.audit.acted_by.source` `admission` (see "Who the names are" below). Every record also names the grant (`object_ref`, name
+and uid) and carries:
+
+- `krateo.audit.grant.scope_name`: the grant's `spec.scope`, on every record.
+- `krateo.audit.grant.scope` (`view` for the chart's own read-only role or a scope that declares `access: view`, `change` otherwise) and
+  `krateo.audit.grant.target_namespace` (the namespace of a Role scope). The two go together: `target_namespace` never comes without
+  `scope`, and `scope` without `target_namespace` means cluster-wide. Both are left out when the scope is no longer declared in values, and
+  on a grant that ended because its scope changed or went away (`status.reason` starting with `ScopeChanged` or `ScopeRemoved`): the
+  values then describe another role, not the one the grant had. A grant that ended for another reason before a scope changed, but whose
+  record is sent only after the change (the collector was away, or the records were switched on later), is described from the values as
+  they are when the record is built: it cannot be ruled out that such a record names the new role.
+- `krateo.audit.grant.not_before` and `krateo.audit.grant.expires_at`: the grant's `approvedAt` and `expiresAt` as RFC 3339 text in UTC,
+  always both or neither. Sent on approved, revoked and expired when the grant has both; never on requested or denied.
+- `krateo.audit.grant.justification_given`: whether a reason was given. **The reason's text is never on a record.**
+- `krateo.audit.request_id`: the first 16 bytes of SHA-256(`grant:` + uid), base64url without padding, and `krateo.audit.record_phase`
+  `result`. The id is the same for every step of a grant and on every repeat; the step is told apart by the action, so a reader drops
+  duplicates by request id, phase and action.
+
+**Every name is in one file**, `files/audit-names.json`: the instrumentation scope, the service name, the actions, the body texts and
+every attribute key (a key set to null is left off every record). The actions, `krateo.audit.time_source` and the keys under
+`krateo.audit.acted_by.` and `krateo.audit.grant.` are planned for audit v0.32.0; until then `auditschema check -writer controller` reports
+them. A change of name is a change of that file only.
+
+**Nothing is lost by a restart or by several steps between two passes.** The steps are read from the grant's stored state on every pass,
+never from what one process saw happen. The grant itself remembers, in `status.audit.recorded`, which steps the collector accepted (an
+answer 200 whose body is a JSON object with `partialSuccess.rejectedLogRecords` absent or 0; an empty body, an HTML page or any other
+JSON is not an acceptance). A step not marked is sent again on the next pass, with the same request id. That is **at least once**: a record
+can arrive twice (accepted, then the mark could not be written; two controller pods for a moment during a rollout), always with the
+same request id, phase and action, and a reader drops the duplicate by those three. Only the controller may write `status.audit`: the grant policy refuses it to everybody else, `system:masters`
+included, so nobody can mark a step recorded that never was.
+
+**Times.** A record's time is the time of the step as the grant stores it, never the time it was sent, so a repeat carries the same
+time. Where the grant stores no time for a step, the time is the moment the controller **observed** the step, written on the grant
+before any record of it and read back from there on every repeat. `krateo.audit.time_source` says which, on every record:
+
+| Step | Time (`timeUnixNano`) | `time_source` |
+|---|---|---|
+| requested | `metadata.creationTimestamp` | `stored` |
+| approved | `status.approvedAt` (when the controller activated it, at most one pass after the approval, not the moment of the decision) | `stored` |
+| expired | the time the controller wrote together with the end, in the same write (`status.audit.times.expired`) | `stored` |
+| denied, revoked, approved but never activated | the pass that observed the step (`status.audit.times.<step>`); written only when the controller read the grant without that step at most `observeWithinSeconds` (default 120) earlier, so it is at most one pass after the step | `observed` |
+| anything else, among them an end written before the records were on | none: the record has no `timeUnixNano` | `unknown` |
+
+An observed time must never look like the time of a step it was not near. So a denial or revocation that was already on a grant when the
+records were switched on, or that happened while the controller was stopped and its pod replaced (the new pod has no memory of earlier
+reads), gets **no time** and `time_source` `unknown`, never the time of the upgrade or the restart. An end written before the records
+were on is `unknown` too: `expiresAt` says when it was due, not when access ended (the record still carries `expires_at`). Every record
+carries `observedTimeUnixNano` (when it was built for sending); a store that fills a missing time with the observed time shows the
+arrival there, and `time_source` `unknown` tells it apart.
+
+**Revocation and expiry never wait for a record.** The records are the last thing a pass does, after every grant was reconciled and the
+orphan sweep ran. Each send is limited to `timeoutSeconds` (default 3s), and a send that fails ends the sends of that pass, so a collector
+that hangs adds at most that much to a pass. Every grant is reconciled whether or not records can be sent, and nothing about the records
+can hold back a revocation, an expiry or an approval. At most `maxGrantsPerPass` grants (default 25, newest first) are sent and marked per pass, so
+the first pass after switching the records on is not long either; the rest follow on the next passes.
+
+**When the collector cannot be reached** the records stay unsent and are sent again on every pass. The pass line counts them
+(`pass N: G grants, A active, B bound, E errors, U audit records unsent`); an ERROR line names the collector and the reason when sending
+starts to fail, and a line says when it works again. After two failures in a row the controller waits `intervalSeconds` before it
+sends again, doubled after each further failure up to `backoffMaxSeconds` (default 300); the first accepted send ends the wait. The
+wait is kept in memory only: a restart sends at once. When the collector rejects part of a request, the grants of that request are sent
+again one by one in the same pass, so the others are marked and only the grant with the rejected record stays unsent; that grant is
+sent alone from then on, on a wait of its own that doubles the same way, and never again together with the others. `kubectl get grants -o wide` shows each grant's `Recorded` steps. The chart has no
+alert of its own.
+
+**A grant deleted before its records were accepted.** The controller keeps the records it could not send in `/tmp/audit` (an emptyDir)
+and sends them from there; a container restart keeps them, a new pod does not. Steps of a grant that is created and deleted between two
+passes, or that change after the last pass and before the deletion, are never seen. Only identities that may delete grants can do this:
+the admin groups cannot.
+
+**Not proven by the tests.** Two cases follow from the design but no test exercises them: the records of a grant deleted before the
+collector accepted them are lost when the pod is replaced (not only restarted) before they are sent; and during a rollout the old and
+the new pod can both send the same step, which then arrives twice, with the same request id, phase and action.
+
+**Who the names are.** The controller reads the people from the grant; it does not authenticate them, which is why it is the actor and the
+people are `acted_by` and `affected_user`. What makes `acted_by` true is the grant policy (`acted_by.source` `admission`): at create
+`spec.requester` must equal the authenticated user, and `approvedBy`, `deniedBy` and `revokedBy` must equal the user who wrote that
+transition, and none of them can be changed afterwards. The chart has no value that switches the policy off (it fails closed and its
+binding denies). A name is a Kubernetes username as the API server authenticated it. The policy and the CRD are installed together, so
+there is no grant from before the policy, and every record says `admission`. **What the controller cannot tell apart**, where the record
+says `admission` all the same:
+
+1. the seconds after an install before the API server enforces the policy;
+2. somebody with cluster-admin removed or changed the policy or its binding;
+3. impersonation: the policy saw, and the record names, the impersonated user;
+4. a direct write to etcd, which passes no policy.
+
+A decision whose name field is empty gets no `acted_by` at all.
+
+**Why there is no finalizer and why approvals are not refused while records cannot be written.** A finalizer on every grant would make
+a missing collector, or a controller that is not running, block the deletion of grants, and a chart uninstall would hang on them; the
+emptyDir keeps the records of a deleted grant for as long as the pod lives, and the remaining gap (a grant deleted between two passes,
+or with the pod gone) needs an identity that may delete grants, which the admin groups are not. Refusing approvals (or any step) while
+the collector is away would make the audit trail a way to stop break-glass access exactly when it is needed, in an outage, and an
+approval written while the collector is away is recorded once it is back, with the time the grant stores. So the records follow the
+grants and never gate them; the pass line's unsent count and the `Recorded` column show what is still missing.
+
+**Without its own username** (`AUDIT_ACTOR`, which the chart always sets to the controller's ServiceAccount): no record is sent, an ERROR
+says so at start and on the first pass, and the pass line reads `audit records not sent: ...` instead of the count. Grants are
+reconciled as usual.
+
+**Off** (no endpoint): the controller gets no audit setting, no audit file is mounted, nothing is sent and no audit field is written.
+What still differs from a chart without this feature: the controller's script (it restarts once on upgrade), the CRD's optional
+`status.audit` and its `Recorded` column, and the policy rule that keeps `status.audit` to the controller.
+
+**What the controller needs**: `curl` in the image (the default image has it), egress to the collector's port (the chart renders no
+NetworkPolicy; a platform default-deny must allow it), nothing more: no new RBAC (it already writes grant status), the same
+resources and the same read-only root filesystem (its files go to `/tmp`).
 
 ## The credential namespace
 
@@ -325,12 +455,20 @@ helm install break-glass oci://... --set pamHop.serviceAccount.name=<gateway rel
 ```
 
 Values worth knowing: `adminGroups`, `stepUpGroup`, `stepUpAcr`, `defaultDuration`, `scopes`, `credentialsNamespace`, `pamHop`, `authn`,
-`csrApproverUsers`, `controller.*`, `portal.*` (the admin page, off by default). `testing.allowShortDurations` lowers the shortest grant from 1m to 10s so a live test can watch an
+`delegatedGroup`, `csrApproverUsers`, `controller.*` (`controller.audit.*`: the audit records, off by default), `portal.*` (the admin page, off by default). `testing.allowShortDurations` lowers the shortest grant from 1m to 10s so a live test can watch an
 expiry; it is off by default and must stay off in a real install.
 
 ## Tests
 
 - `helm unittest break-glass`: the render (CRD, both policies, RBAC, the credential namespace, the controller, value checks).
+- `tests/audit.sh`: the audit records against canned grants, a fake kubectl (merge patches with the resourceVersion rule) and a fake
+  collector: one record per step, the stored times, no time for an old decision, a collector that refuses, rejects part, fails or hangs,
+  the same records later, a deleted grant, the bounds, the order within a pass, a 200 that is not an OTLP answer, a partial rejection
+  split grant by grant (counting what the collector received), the back-off. `tests/audit-mutants.sh` plants 39 faults, each of which
+  must make it fail.
+- `hack/kind-audit-test.sh` (kind, a real OpenTelemetry collector): all five steps, the policy refusing `status.audit` to anybody else, the four writes only a person may make, a
+  restart with steps made while the controller was down, and a collector that hangs and then is gone while expiry and revocation are
+  measured against the same run with the collector up.
 - `tests/filters.sh`: the list RESTAction's jq, extracted from the render, against grant lists (one row per grant, no phase = Requested, the gateway line only on Active, newest first, bounded).
 - `hack/check-widgets.sh`: the page's widgets against the frontend CRDs (CI), with planted controls.
 - `hack/kind-test.sh` (CI job `break-glass-live`, kind, impersonation): refused self-approval, refused second admin without the step-up

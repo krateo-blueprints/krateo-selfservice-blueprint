@@ -65,7 +65,7 @@ tests:
   # message beside it names the rule, so a reordering fails here loudly.
   - it: every validation names its reason, Forbidden for an authorization decision and Invalid for a shape rule
     asserts:
-      - lengthEqual: {path: spec.validations, count: 24}
+      - lengthEqual: {path: spec.validations, count: 25}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - equal: {path: "spec.validations[0].reason", value: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
@@ -164,6 +164,12 @@ tests:
       - equal: {path: "spec.validations[23].expression", value: 'variables.isController || (variables.n_reason == variables.o_reason && variables.n_srs == variables.o_srs)'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - matchRegex: {path: "spec.validations[23].message", pattern: 'written by the break-glass controller only'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[24].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[24].expression", value: 'variables.isController || variables.auditSame'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[24].message", pattern: '^status\.audit\ is\ written\ by\ the\ break\-glass\ controller\ only'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
 
   - it: the groups come from values
