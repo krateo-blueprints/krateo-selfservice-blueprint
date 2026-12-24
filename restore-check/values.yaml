@@ -193,7 +193,7 @@ sets:
     # value of the same column is read too and printed (`oldest`); the oldest later than the newest, or a newest later than the backup's own
     # end time (plus five minutes), fails the run (verify_failed).
     newest: {table: "", column: ""}
-    # The tamper-evidence chain of the audit trail. When on, the run copies krateo-audit-worm's own scripts (verify.sh, lib.sh, verify-chain.sql)
+    # The seal chain of the audit tables. When on, the run copies krateo-audit-worm's own scripts (verify.sh, lib.sh, verify-chain.sql)
     # from the ConfigMap that chart made (read at run time, so they are always the version the platform runs; the run's ServiceAccount gets
     # `get` on that ONE ConfigMap and nothing else in its namespace) into the throwaway pod and runs verify.sh on the RESTORED tables. The
     # script's JSON line is kept in a file in the pod and never printed (the platform's log collectors would take it for a live incident);
