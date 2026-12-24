@@ -212,7 +212,7 @@ fi
 if [ "${PLANT:-}" != 1 ]; then
   mkchart bp-out; mkdef ou do bp-out || die "definition do"
   K -n kyverno scale deployment kyverno-admission-controller --replicas=0 >/dev/null
-  poll 120 sh -c "[ -z \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o name)\" ]"
+  poll 180 sh -c "! kubectl --kubeconfig $kc --context kind-$cluster -n kyverno get pods -o name | grep -q admission-controller" || die "the Kyverno admission pod did not go away"
   t0=$(now_ms); out="$(K -n ou delete compositiondefinitions.core.krateo.io do --dry-run=server 2>&1)"; rc=$?; t1=$(now_ms)
   echo "delete of a definition while Kyverno is down: rc=$rc after $((t1-t0)) ms: $out" | tee "$work/out/kyverno-down.txt"
   [ "$rc" -ne 0 ] && ok "Kyverno down: the delete of a definition is refused (fail closed)" || bad "Kyverno down: the delete was accepted"

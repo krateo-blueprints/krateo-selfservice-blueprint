@@ -66,7 +66,7 @@ CASES = [
     ("g3-refuse-successor-remote", {"apps": [app(1)], "others": [definition("bp-b", "bp2", "uid-b", remote=True)]}, "fail", REFUSED % 1),
     ("g3-refuse-successor-of-another-kind", {"apps": [app(1)], "others": [definition("bp-b", "bp2", "uid-b", kind="Other")]}, "fail", REFUSED % 1),
     ("g3-refuse-successor-without-status", {"apps": [app(1)], "others": [definition("bp-b", "bp2", "uid-b", status="none")]}, "fail", REFUSED % 1),
-    ("g3-refuse-itself-is-not-a-successor", {"apps": [app(1)], "others": [definition(NAME, "bp2", "uid-a")]}, "fail", REFUSED % 1),
+    ("g3-refuse-itself-is-not-a-successor", {"apps": [app(1)], "others": [definition("bp-copy", "bp2", "uid-a")]}, "fail", REFUSED % 1),
     ("g4-allow-orphan-annotation", {"apps": [app(1)], "annotations": {"krateo.io/deletion-policy": "orphan"}}, "pass", None),
     ("g4-refuse-other-deletion-policy-value", {"apps": [app(1)], "annotations": {"krateo.io/deletion-policy": "Delete"}}, "fail", REFUSED % 1),
     ("g5-skip-exempt-account", {"apps": [app(1)], "user": "exempt"}, "skip", None),
