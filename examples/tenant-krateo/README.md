@@ -1,7 +1,7 @@
 ---
 type: Example
 title: tenant-krateo — provision a child Krateo
-description: A namespace-scoped SelfServiceKrateo CR that provisions one isolated child Krateo in a vcluster with a tenant admin and the pre-registered OpenStack catalog, plus the ingress/SSO variant.
+description: A namespace-scoped SelfserviceKrateo CR that provisions one isolated child Krateo in a vcluster with a tenant admin and the pre-registered OpenStack catalog, plus the ingress/SSO variant.
 resource: oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo
 tags: [example, selfservice, vcluster, openstack]
 timestamp: 2026-08-11T00:00:00Z
@@ -9,7 +9,7 @@ timestamp: 2026-08-11T00:00:00Z
 
 # tenant-krateo
 
-Two ready-to-apply `SelfServiceKrateo` CRs, each in its **own namespace** — the one rule
+Two ready-to-apply `SelfserviceKrateo` CRs, each in its **own namespace** — the one rule
 that matters most here (see below).
 
 - [`selfservicekrateo.yaml`](./selfservicekrateo.yaml) — the minimal child: a tenant
@@ -31,7 +31,7 @@ The `vcluster` CompositionDefinition must be registered on the host at chart ver
 $ kubectl apply -f selfservicekrateo.yaml
 ```
 
-This creates the `tenant-a` namespace and a `SelfServiceKrateo` CR in it. core-provider's
+This creates the `tenant-a` namespace and a `SelfserviceKrateo` CR in it. core-provider's
 Composition Dynamic Controller helm-installs the chart, which renders a `Vcluster` CR;
 vcluster then brings up the child control plane and, via its init stage, installs the
 child Krateo installer. The child's `admin-password` Secret is synced from the host Secret
@@ -42,7 +42,7 @@ as **`admin`** with the password the platform operator hands over from that Secr
 
 ## One child per namespace — do not skip this
 
-Both CRs create their own namespace deliberately. Never create a `SelfServiceKrateo` in
+Both CRs create their own namespace deliberately. Never create a `SelfserviceKrateo` in
 the platform's `krateo-system`: a composition renders into its CR's namespace, so the
 child's synced pods would join the **parent's** Service Endpoints (parent and child run
 the same charts under the same release name and carry identical pod labels), breaking the

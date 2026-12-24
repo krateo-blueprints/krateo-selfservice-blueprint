@@ -1,7 +1,7 @@
 ---
 type: Usage
 title: krateo-selfservice-blueprint — usage
-description: How to provision a child Krateo — register the vcluster CompositionDefinition, register this blueprint, then create a SelfServiceKrateo CR in a per-tenant namespace.
+description: How to provision a child Krateo — register the vcluster CompositionDefinition, register this blueprint, then create a SelfserviceKrateo CR in a per-tenant namespace.
 resource: oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo
 tags: [usage, vcluster, compositiondefinition, install]
 timestamp: 2026-11-08T00:00:00Z
@@ -40,8 +40,7 @@ chart, bump the `apiVersion` in `templates/vcluster.yaml` in the same change.
 ### Kubernetes versions
 
 - **Host cluster ≥ 1.36.** The installer's `krateo-composition-version` policy is a GA
-  `admissionregistration.k8s.io/v1` `MutatingAdmissionPolicy`, which needs k8s ≥ 1.36
-  (validated on `1.36.2-gke.1346000`).
+  `admissionregistration.k8s.io/v1` `MutatingAdmissionPolicy`, which needs k8s ≥ 1.36.
 - **Virtual control plane ≥ 1.34.** `MutatingAdmissionPolicy` was GA'd in 1.34;
   vcluster's default k3s satisfies this. On an older one the child installer's bootstrap
   `helm install` fails with `no matches for kind "MutatingAdmissionPolicy"`.
@@ -51,8 +50,13 @@ so the whole `k3k.serviceCIDR` class of failure is gone.
 
 ## Register this blueprint
 
-Apply the `CompositionDefinition` (`chart/compositiondefinition.yaml`) so the host serves the `SelfServiceKrateo`
-CRD:
+Apply the `CompositionDefinition` (`chart/compositiondefinition.yaml`) so the host serves the `SelfserviceKrateo`
+CRD. The namespace it names must exist first, and `version` must be a chart version that is
+published (the file in the chart carries the placeholder `CHART_VERSION`; replace it):
+
+```bash
+kubectl create namespace selfservice-krateo-system   # skip if it exists
+```
 
 ```yaml
 apiVersion: core.krateo.io/v1alpha1
@@ -63,19 +67,28 @@ metadata:
 spec:
   chart:
     url: oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo
-    version: "0.2.6"
+    version: "<published chart version, e.g. 1.2.3>"
+```
+
+core-provider then serves the CRD `selfservicekrateoes.composition.krateo.io` (kind
+`SelfserviceKrateo`, plural `selfservicekrateoes`) at the apiVersion
+`composition.krateo.io/v<chart version with the dots replaced by dashes>`, so chart `1.2.3` is
+`composition.krateo.io/v1-2-3`. Read the exact name from the host before writing a CR:
+
+```bash
+kubectl get crd selfservicekrateoes.composition.krateo.io -o jsonpath='{.spec.versions[*].name}'
 ```
 
 ## Provision a child — one per namespace
 
-Create the `SelfServiceKrateo` CR in a **per-tenant namespace**, never in the platform's
-`krateo-system`:
+Create the `SelfserviceKrateo` CR in a **per-tenant namespace**, never in the platform's
+`krateo-system`. Replace the `apiVersion` below with the one from the previous step:
 
 ```bash
 kubectl create namespace tenant-a
 kubectl apply -n tenant-a -f - <<'EOF'
-apiVersion: composition.krateo.io/v0-2-6
-kind: SelfServiceKrateo
+apiVersion: composition.krateo.io/v1-2-3
+kind: SelfserviceKrateo
 metadata:
   name: tenant-a
   namespace: tenant-a
@@ -85,6 +98,11 @@ spec:
     username: tenant-a
 EOF
 ```
+
+`instanceName` (lower-case letters, digits and `-`, at most 40 characters) can't be changed
+afterwards, and a new instance is created on `datastore: etcd` (the default). `childAdmin.username` is
+required unless the platform has parent SSO on. Check the result with
+`kubectl -n tenant-a get selfservicekrateoes`.
 
 **This is not tidiness — sharing `krateo-system` silently breaks the parent.** A Krateo
 composition renders into its CR's namespace, so a CR in `krateo-system` puts the
@@ -120,12 +138,16 @@ password is generated inside the child, readable only from the child's
 
 ## Reach the child
 
-On a cloud host, set `childKrateo.ingress.domain` (and `childKrateo.ingress.clusterIssuer`)
-to get a deterministic HTTPS surface at `<instanceName>.<domain>` with a per-tenant
-certificate — the blueprint renders the Gateway/HTTPRoutes/Certificate and pins the
-frontend `config.json` to those hostnames automatically ([configuration](./configuration.md)).
-With an empty `domain`, the child's browser-facing Services are exposed as
-`LoadBalancer` and you use the auto-computed LB IP. With a domain, the edge is the only public entry.
+In a **standalone install** (no platform ConfigMap in `krateo-system`), set `childKrateo.ingress.domain`
+and `childKrateo.ingress.clusterIssuer` in the CR to get a deterministic HTTPS surface at
+`<instanceName>.<domain>` with a per-tenant certificate: the blueprint renders the
+Gateway/HTTPRoutes/Certificate and pins the frontend `config.json` to those hostnames
+([configuration](./configuration.md)). Those keys need cert-manager and a Gateway API
+controller on the host. On a **platform** (`krateo-system` holds `selfservice-platform` or
+`tenant-onboarding`) the `ingress` keys in the CR are ignored: the platform's own setting applies.
+With no domain in effect, the child's browser-facing Services are exposed by
+`childKrateo.exposure.type` (`LoadBalancer` by default) and you use the address the cloud gives them.
+With a domain, the edge is the only public entry.
 
 ## Self-serve OpenStack
 
