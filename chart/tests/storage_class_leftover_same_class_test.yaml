@@ -1,0 +1,38 @@
+suite: old component volumes on the same class, or unlabelled ones, do not stop a new platform
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+  upgrade: false
+set:
+  instanceName: acme
+  childAdmin.username: alice
+profile:
+  childKrateo.installer.version: 0.3.990
+  childKrateo.storageClass: enc-a
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+    "v1/PersistentVolumeClaim": {gvr: {version: v1, resource: persistentvolumeclaims}, namespaced: true}
+    "storage.k8s.io/v1/StorageClass": {gvr: {group: storage.k8s.io, version: v1, resource: storageclasses}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: {ingress-domain: platform.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: platform-issuer}
+    - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: tenant-acme}}
+    - {apiVersion: storage.k8s.io/v1, kind: StorageClass, metadata: {name: enc-a}, provisioner: example.test/csi}
+    - {apiVersion: storage.k8s.io/v1, kind: StorageClass, metadata: {name: enc-b}, provisioner: example.test/csi}
+    - {apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: ch-old, namespace: tenant-acme, labels: {"vcluster.loft.sh/managed-by": acme}}, spec: {storageClassName: enc-a}}
+    - {apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: other-tenant-claim, namespace: tenant-acme}, spec: {storageClassName: standard}}
+
+tests:
+  - it: renders, the leftovers are on the asked class or are not this platform's
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.controlPlane.statefulSet.persistence.volumeClaim.storageClass, value: enc-a}

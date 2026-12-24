@@ -416,6 +416,8 @@ jobs:
           # chart/ reads the ChildPlatformProfile with lookup and refuses to render without it: the runner fakes the profile in
           # every test (hack/unittest-chart.sh). A plain `helm unittest chart` fails every suite, by design.
           bash hack/unittest-chart.sh
+          # An existing platform renders the same spec whatever the storage class key says (hack/check-storage-class-stable.py).
+          python3 -I hack/check-storage-class-stable.py
           # The vcluster config (what vClusterConfigHash covers) must not depend on runtime state; has its own planted controls.
           bash hack/vcluster-config-determinism.sh
           # The age of a stored time is the same in every time zone of the renderer (hack/check-child-access-timezone.sh).
@@ -444,6 +446,8 @@ jobs:
           helm unittest break-glass
           helm unittest announcements
           helm unittest restore-check
+          helm unittest clean-up-check
+          bash clean-up-check/tests/script.sh
           helm unittest backup-copy
           bash backup-copy/hack/check-cidr-refusal.sh
 
@@ -797,6 +801,40 @@ jobs:
           if tar tzf "$pkg"/restore-check-*.tgz | grep -E '(^|/)(tests|hack|ci)(/|$)'; then
             echo "::error::the packaged restore-check contains tests/, hack/ or ci/"; exit 1
           fi
+      # Authoritative. clean-up-check: strict lint of the default and the enabled render, an empty default render (nothing is rendered
+      # until it is switched on, so a cluster without Kyverno or the Alert kind installs it), and the kinds it renders when on: one
+      # CronJob, one ClusterRole with exactly the rights listed below, two Alerts.
+      - name: clean-up-check helm lint --strict and render
+        run: |
+          set -euo pipefail
+          helm lint --strict clean-up-check
+          helm lint --strict clean-up-check -f clean-up-check/ci/render-values.yaml
+          helm template clean-up-check clean-up-check --namespace krateo-system > "$RUNNER_TEMP/cuc-default.yaml"
+          if [ -s "$RUNNER_TEMP/cuc-default.yaml" ] && grep -q '^kind:' "$RUNNER_TEMP/cuc-default.yaml"; then
+            echo "::error::clean-up-check renders objects with enabled at its default"; exit 1
+          fi
+          helm template clean-up-check clean-up-check --namespace krateo-system -f clean-up-check/ci/render-values.yaml > "$RUNNER_TEMP/cuc.yaml"
+          for kind in CronJob:1 ClusterRole:1 ClusterRoleBinding:1 ServiceAccount:1 ConfigMap:1 Alert:2; do
+            [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/cuc.yaml")" = "${kind##*:}" ] || { echo "::error::clean-up-check renders the wrong number of ${kind%%:*}"; exit 1; }
+          done
+          # The rights, exactly: get and list on the two policy kinds, get on the discovery documents, create on subjectaccessreviews
+          # (it only asks a question). Anything else, or a missing line, fails.
+          rules() { yq 'select(.kind == "ClusterRole") | .rules[] | ((.apiGroups // []) | join(",")) + "|" + ((.resources // .nonResourceURLs) | join(",")) + "|" + (.verbs | join(","))' "$1" | grep -v '^---$'; }
+          cat > "$RUNNER_TEMP/cuc-rules.want" <<'EOF'
+          policies.kyverno.io|deletingpolicies,namespaceddeletingpolicies|get,list
+          authorization.k8s.io|subjectaccessreviews|create
+          |/apis,/apis/policies.kyverno.io,/apis/policies.kyverno.io/*|get
+          EOF
+          sed -i 's/^ *//' "$RUNNER_TEMP/cuc-rules.want"
+          rules "$RUNNER_TEMP/cuc.yaml" > "$RUNNER_TEMP/cuc-rules.got"
+          diff "$RUNNER_TEMP/cuc-rules.want" "$RUNNER_TEMP/cuc-rules.got" || { echo "::error::the clean-up-check ClusterRole is not exactly the rights above"; exit 1; }
+          # Planted control: one extra verb must be caught.
+          sed 's/verbs: \[get, list\]/verbs: [get, list, delete]/' "$RUNNER_TEMP/cuc.yaml" > "$RUNNER_TEMP/cuc-planted.yaml"
+          rules "$RUNNER_TEMP/cuc-planted.yaml" > "$RUNNER_TEMP/cuc-rules.planted"
+          if diff -q "$RUNNER_TEMP/cuc-rules.want" "$RUNNER_TEMP/cuc-rules.planted" > /dev/null; then
+            echo "::error::the rights check did not catch a planted extra verb"; exit 1
+          fi
+
       # Authoritative. backup-copy: strict lint of the rendered jobs, an empty default render, the kinds it renders, no RBAC object at all,
       # no credential value anywhere in the render, and a package that carries neither tests/ nor hack/ nor ci/.
       - name: backup-copy helm lint --strict and render

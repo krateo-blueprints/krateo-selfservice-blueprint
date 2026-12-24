@@ -1,0 +1,19 @@
+{{- if .Values.enabled }}
+{{- include "clean-up-check.guard" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "clean-up-check.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clean-up-check.labels" . | nindent 4 }}
+data:
+  check.sh: |
+    {{- .Files.Get "files/check.sh" | nindent 4 }}
+  evaluate.jq: |
+    {{- .Files.Get "files/evaluate.jq" | nindent 4 }}
+  access.jq: |
+    {{- .Files.Get "files/access.jq" | nindent 4 }}
+  questions.jq: |
+    {{- .Files.Get "files/questions.jq" | nindent 4 }}
+{{- end }}

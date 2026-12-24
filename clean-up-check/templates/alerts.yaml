@@ -1,0 +1,56 @@
+{{- if .Values.alerts.enabled }}
+{{- if not .Values.enabled }}
+{{- fail "clean-up-check: alerts.enabled needs enabled: the Alerts read the lines of the CronJob, and without them the second Alert would fire for ever" }}
+{{- end }}
+{{- include "clean-up-check.guard" . }}
+{{- /*
+Two Alerts over the lines of the check (the platform's log shipper carries them to otel_logs; the service name is the fixed
+annotation of the pod). Both are limited to the namespace of this release, because other pods' logs are read too.
+  overdue: (also not_permitted and unknown) one line per policy that is not ok or suspended (event krateo.cleanup.policy), or a run line with result unknown (a
+           refused or failed read is never read as fine). Interval 1h: the check runs more often than that, so a window always holds
+           the last run (HyperDX evaluates once per full interval, on the clock). maintenancePolicy Ignore: a stopped clean-up is
+           not explained by planned downtime.
+  silent:  no run line with result success or kinds_not_served in the last silentAfterRuns runs. The where holds the count of such
+           lines as a condition of every row, so a window with no such line is false for every row and counts 0 (a plain "below 1"
+           on the lines themselves never fires on missing rows); the form is the one of sre-postgres-backup-check-silent.
+*/}}
+{{- $a := .Values.alerts }}
+{{- $ns := .Release.Namespace }}
+{{- $svc := include "clean-up-check.serviceName" . }}
+{{- $silentSeconds := mul (int $a.silentAfterRuns) (int .Values.everyMinutes) 60 }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: clean-up-policy-overdue
+  namespace: {{ $a.namespace }}
+  labels:
+    {{- include "clean-up-check.labels" . | nindent 4 }}
+spec:
+  displayName: "A clean-up policy has not run on its schedule"
+  description: "clean-up-check found a clean-up policy (Kyverno DeletingPolicy or NamespacedDeletingPolicy) that has not run within {{ .Values.overdueAfterRuns }} runs of its own schedule, that the clean-up controller may not list or delete what it matches (result not_permitted), or that could not be judged (result unknown, never read as fine). Data that the policy should delete may be kept past its time. Kyverno 1.19.2 may stop sweeping after a failed sweep."
+  where: {{ printf "ServiceName = '%s' AND ResourceAttributes['k8s.namespace.name'] = '%s' AND ((JSONExtractString(Body, 'event') = 'krateo.cleanup.policy' AND JSONExtractString(Body, 'result') NOT IN ('ok', 'suspended')) OR (JSONExtractString(Body, 'event') = 'krateo.cleanup.run' AND JSONExtractString(Body, 'result') = 'unknown'))" $svc $ns | quote }}
+  interval: {{ $a.overdue.interval }}
+  threshold: 1
+  thresholdType: above
+  maintenancePolicy: Ignore
+  severity: {{ $a.overdue.severity }}
+  runbook: {{ printf "The lines name the policy, its last run and how long it is overdue: SELECT Timestamp, JSONExtractString(Body, 'kind') AS kind, JSONExtractString(Body, 'namespace') AS ns, JSONExtractString(Body, 'name') AS name, JSONExtractString(Body, 'result') AS result, JSONExtractString(Body, 'last_run') AS last_run, JSONExtractFloat(Body, 'overdue_seconds') AS overdue_seconds, JSONExtractString(Body, 'detail') AS detail FROM otel_logs WHERE ServiceName = '%s' AND ResourceAttributes['k8s.namespace.name'] = '%s' AND JSONExtractString(Body, 'event') IN ('krateo.cleanup.policy', 'krateo.cleanup.run') AND Timestamp > now() - INTERVAL 2 HOUR ORDER BY Timestamp DESC LIMIT 50. What to do: restart the Kyverno clean-up controller, and look for \"Failed to process request\" in its log; or change the spec of the policy. Result not_permitted: the detail names what the controller may not do; give it that right (its service account is cleanupController in the values). Result unknown means the check could not read the policies: read its last Job's log." $svc $ns | quote }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: clean-up-check-silent
+  namespace: {{ $a.namespace }}
+  labels:
+    {{- include "clean-up-check.labels" . | nindent 4 }}
+spec:
+  displayName: "The clean-up check has not finished a run"
+  description: "No run line of clean-up-check with result success or kinds_not_served in the last {{ $a.silentAfterRuns }} runs: the CronJob is suspended, deleted, failing or its lines do not reach the store. Clean-up policies may have stopped and nobody would know."
+  where: {{ printf "(SELECT count() FROM otel_logs WHERE ServiceName = '%s' AND ResourceAttributes['k8s.namespace.name'] = '%s' AND JSONExtractString(Body, 'event') = 'krateo.cleanup.run' AND JSONExtractString(Body, 'result') IN ('success', 'kinds_not_served') AND Timestamp >= now() - INTERVAL %d SECOND) > 0" $svc $ns $silentSeconds | quote }}
+  interval: {{ $a.silent.interval }}
+  threshold: 1
+  thresholdType: below
+  severity: {{ $a.silent.severity }}
+  runbook: {{ printf "Check the CronJob %s in namespace %s and its last Job's pod log: the last line is the run line, with result and detail. If the log pipeline alerts fire too, start there." (include "clean-up-check.fullname" .) $ns | quote }}
+{{- end }}
