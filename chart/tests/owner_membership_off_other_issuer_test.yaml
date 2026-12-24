@@ -106,4 +106,4 @@ tests:
   template: templates/parent-sso.yaml
   asserts:
   - failedTemplate:
-      errorPattern: comes from another issuer than the platform's
+      errorPattern: comes from another issuer than the one set in parent-sso-issuer

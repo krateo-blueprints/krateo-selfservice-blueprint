@@ -806,7 +806,7 @@ No text here carries an id, an issuer or a name.
 {{-     $state = "the account id recorded on the namespace is empty, too long or holds control characters; no new membership" -}}
 {{-     $idProblem = "form" -}}
 {{-   else if ne $stampedIss $platformIss -}}
-{{-     $state = "the account id recorded on the namespace comes from another issuer than the platform's; no new membership" -}}
+{{-     $state = "the account id recorded on the namespace comes from another issuer than the one set in parent-sso-issuer; no new membership" -}}
 {{-     $idProblem = "issuer" -}}
 {{-   else -}}
 {{-     $id = $stampedId -}}
@@ -872,7 +872,7 @@ No text here carries an id, an issuer or a name.
 {{-         if eq $idProblem "form" -}}
 {{-   fail "owner membership: no membership is written (the account id recorded on the namespace is empty, too long or holds control characters)" -}}
 {{- else if eq $idProblem "issuer" -}}
-{{-   fail "owner membership: no membership is written (the account id recorded on the namespace comes from another issuer than the platform's)" -}}
+{{-   fail "owner membership: no membership is written (the account id recorded on the namespace comes from another issuer than the one set in parent-sso-issuer)" -}}
 {{- else -}}
 {{-   fail "owner membership: no account id is recorded on the namespace yet, so no membership is written (the owner signs in once to record it)" -}}
 {{- end -}}
@@ -893,7 +893,7 @@ No text here carries an id, an issuer or a name.
 {{-       if eq $idProblem "form" -}}
 {{-   fail "owner membership: no membership is written (the account id recorded on the namespace is empty, too long or holds control characters)" -}}
 {{- else if eq $idProblem "issuer" -}}
-{{-   fail "owner membership: no membership is written (the account id recorded on the namespace comes from another issuer than the platform's)" -}}
+{{-   fail "owner membership: no membership is written (the account id recorded on the namespace comes from another issuer than the one set in parent-sso-issuer)" -}}
 {{- else -}}
 {{-   fail "owner membership: no account id is recorded on the namespace yet, so no membership is written (the owner signs in once to record it)" -}}
 {{- end -}}
