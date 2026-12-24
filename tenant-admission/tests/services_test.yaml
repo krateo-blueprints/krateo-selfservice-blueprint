@@ -94,6 +94,8 @@ tests:
           path: spec.paramKind
       - notExists:
           path: spec.variables
+      - notExists:
+          path: spec.validations[0].messageExpression
       - matchRegex:
           path: spec.validations[0].expression
           pattern: "ip in oldObject\\.spec\\.externalIPs"
