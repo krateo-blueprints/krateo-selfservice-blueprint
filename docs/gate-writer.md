@@ -16,7 +16,10 @@ denial text the portal matches: `krateo:step-up-required acr=<acr> capability=<c
 ## How it works
 
 - The chart creates `slots` pairs of `ValidatingAdmissionPolicy` and binding, named `krateo-bp-gate-slot-01`, `-02`, ... A free slot matches a
-  resource that cannot exist and refuses nothing. The binding is fixed (`Deny`, no parameters).
+  resource that cannot exist and refuses nothing. The binding is fixed (`Deny`, no parameters). The pairs are Helm hook objects (pre-install and
+  pre-upgrade), not part of the release manifest: a controller that applies the chart again on every pass compares only the release manifest, so it
+  never resets a slot the program has filled, and a hook object is not removed when the chart is uninstalled. On an upgrade only the pairs that do not
+  exist yet are rendered (`lookup`), which is how `slots` is raised.
 - The program reads every record again on every round (default 30 s; nothing is cached) and only the `approved.*` keys of it:
   `approved.gate`, `approved.groups`, `approved.resource`. A pending submission (`chart.*`) changes nothing.
 - It checks the declaration again before writing (the record guard is the first wall, this is the second): the capability name, a level that is a

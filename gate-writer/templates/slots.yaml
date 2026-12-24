@@ -1,18 +1,24 @@
 {{- /*
 The slots: one policy and one binding per slot, fixed names, empty (matching a resource that cannot exist, so a free slot refuses nothing). The program
-fills and empties them with `update`; it has no right to create or delete. KEPT on uninstall: removing the chart must not lift a gate that is in force.
-Helm's three-way merge leaves a field alone that did not change between two renders of the chart, so an upgrade does not empty a filled slot.
+fills and empties them with `update`; it has no right to create or delete.
+The slots are HOOK objects (pre-install and pre-upgrade), so they are not part of the release manifest: a chart controller that applies the chart again
+on every pass (core-provider's composition controller does, once a minute) compares only the release manifest and so never resets a slot the program has
+filled. A hook object is also never removed when the chart is uninstalled, so a gate in force stays. On an upgrade only the slots that do not exist yet
+are rendered (lookup), which is how `slots` is raised; an object that exists is never created again. Where lookup returns nothing (helm template, unit
+tests) every slot is rendered.
 */ -}}
 {{- if .Values.enabled }}
 {{- range $i := until (int .Values.slots) }}
 {{- $n := include "gate-writer.slot" (add1 $i) }}
+{{- if not (lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicy" "" $n) }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
   name: {{ $n }}
   annotations:
-    helm.sh/resource-policy: keep
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
   labels:
     {{- include "gate-writer.labels" $ | nindent 4 }}
 spec:
@@ -25,17 +31,21 @@ spec:
         resources: ["nothing"]
   validations:
     - expression: "true"
+{{- end }}
+{{- if not (lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicyBinding" "" $n) }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: {{ $n }}
   annotations:
-    helm.sh/resource-policy: keep
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
   labels:
     {{- include "gate-writer.labels" $ | nindent 4 }}
 spec:
   policyName: {{ $n }}
   validationActions: [Deny]
+{{- end }}
 {{- end }}
 {{- end }}
