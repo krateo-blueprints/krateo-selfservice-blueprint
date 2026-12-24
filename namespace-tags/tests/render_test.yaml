@@ -40,7 +40,7 @@ tests:
     template: templates/guard.yaml
     documentIndex: 0
     asserts:
-      - equal: {path: 'spec.validations[0].expression', value: "request.operation == 'UPDATE' && request.subResource == ''"}
+      - equal: {path: 'spec.validations[0].expression', value: "request.operation == 'UPDATE' && (!has(request.subResource) || request.subResource == '')"}
   - it: the account holds patch on namespaces and nothing on the admission rules but one binding by name
     template: templates/rbac.yaml
     documentIndex: 1
