@@ -32,4 +32,4 @@ tests:
   - it: refused with a sentence
     template: templates/vcluster.yaml
     asserts:
-      - failedTemplate: {errorPattern: 'no StorageClass of that name'}
+      - failedTemplate: {errorPattern: 'names a StorageClass that the cluster does not have'}
