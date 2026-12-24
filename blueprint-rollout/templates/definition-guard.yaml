@@ -1,0 +1,114 @@
+{{- /*
+Definition delete guard (docs/blueprint-rollout.md, "The definition delete guard"). Rendered only when definitionGuard.enabled is true.
+
+One Kyverno ValidatingPolicy on DELETE of a CompositionDefinition (core.krateo.io) that refuses the delete while applications (compositions) of
+it exist. Without it Kubernetes accepts the delete and core-provider, seeing it afterwards, uninstalls every application of the kind and removes
+its CRD: only admission can refuse.
+
+What the policy reads, all live, none of it from a person's request:
+  - the definition's own status: kind, apiVersion and resource (the plural) of the CRD core-provider generated for it;
+  - the applications: a list of that kind (all namespaces) selected by the labels core-provider puts on every application,
+    krateo.io/composition-definition-name and krateo.io/composition-definition-namespace. An application that is already being deleted still counts
+    until it is gone;
+  - the other definitions: a delete is allowed when another definition that is not being deleted, is not remote (spec.deploy.targetRef) and
+    has the same group and kind (status.managed, or status.kind with the group of status.apiVersion) exists. That is core-provider's own condition
+    for taking over the applications of a definition that disappears (adopterFor in its compositiondefinitions controller: the oldest live local
+    definition of the kind adopts the applications and moves them to a version it serves). A definition that has not reconciled yet has no status and
+    does not count.
+
+Allowed without a count: an account in definitionGuard.exemptUsers (the check sits in the webhook's own match conditions, so the API server does not
+even call Kyverno for it), and a definition that never generated a kind (no status.kind and no krateo.io/external-create-succeeded annotation:
+nothing was ever created from it), and a definition annotated krateo.io/deletion-policy: orphan (measured on core-provider 2.13.187: its
+applications and its CRD stay). A definition that has the annotation but lost its status.kind is refused: the applications cannot be looked up.
+
+Fail closed: failurePolicy Fail and Deny. If the list cannot be read the delete is refused.
+The applications are listed with the ClusterRole of templates/definition-guard-rbac.yaml (list only).
+*/}}
+{{- if .Values.definitionGuard.enabled }}
+{{- $g := .Values.definitionGuard }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-definition-delete-guard
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Definition delete guard
+    policies.kyverno.io/description: >-
+      A blueprint's definition can't be deleted while applications of it exist, unless another live definition of the same kind takes them over.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  webhookConfiguration:
+    timeoutSeconds: {{ $g.timeoutSeconds }}
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [core.krateo.io]
+        apiVersions: ["*"]
+        operations: [DELETE]
+        resources: [compositiondefinitions]
+  matchConditions:
+    - name: not-exempt
+      expression: >-
+        !(request.userInfo.username in {{ $g.exemptUsers | toJson }})
+  variables:
+    - name: st
+      expression: >-
+        has(oldObject.status) ? dyn(oldObject.status) : dyn({})
+    - name: kind
+      expression: >-
+        "kind" in variables.st ? string(variables.st["kind"]) : ""
+    - name: api
+      expression: >-
+        "apiVersion" in variables.st ? string(variables.st["apiVersion"]) : ""
+    - name: plural
+      expression: >-
+        "resource" in variables.st ? string(variables.st["resource"]) : ""
+    - name: group
+      expression: >-
+        variables.api.contains("/") ? variables.api.split("/")[0] : ""
+    - name: identified
+      expression: >-
+        variables.kind != "" && variables.group != "" && variables.plural != ""
+    - name: everBuilt
+      expression: >-
+        has(oldObject.metadata.annotations) && "krateo.io/external-create-succeeded" in oldObject.metadata.annotations
+    - name: orphan
+      expression: >-
+        has(oldObject.metadata.annotations) && "krateo.io/deletion-policy" in oldObject.metadata.annotations
+        && oldObject.metadata.annotations["krateo.io/deletion-policy"] == "orphan"
+    - name: apps
+      expression: >-
+        variables.identified
+        ? dyn(resource.List(variables.api, variables.plural, "", {
+            "krateo.io/composition-definition-name": oldObject.metadata.name,
+            "krateo.io/composition-definition-namespace": oldObject.metadata.namespace}).items)
+        : dyn([])
+    - name: successor
+      expression: >-
+        dyn(resource.List("core.krateo.io/v1alpha1", "compositiondefinitions", "", {}).items).exists(d,
+          d.metadata.uid != oldObject.metadata.uid
+          && !has(d.metadata.deletionTimestamp)
+          && !(has(d.spec.deploy) && has(d.spec.deploy.targetRef) && has(d.spec.deploy.targetRef.name) && d.spec.deploy.targetRef.name != "")
+          && has(d.status)
+          && ((has(d.status.managed) && has(d.status.managed.group) && has(d.status.managed.kind)
+               && d.status.managed.group == variables.group && d.status.managed.kind == variables.kind)
+              || (has(d.status.kind) && has(d.status.apiVersion)
+                  && d.status.kind == variables.kind && d.status.apiVersion.startsWith(variables.group + "/"))))
+  validations:
+    - expression: >-
+        variables.orphan
+        || (!variables.identified && !variables.everBuilt)
+        || (variables.identified && (size(variables.apps) == 0 || variables.successor))
+      messageExpression: >-
+        variables.identified
+        ? "A blueprint's definition can't be deleted while " + string(size(variables.apps)) + " applications of it exist. Delete the applications first, or keep another definition of the same kind. [rule 71]"
+        : "The applications of this blueprint's definition could not be checked, so it can't be deleted. [rule 71]"
