@@ -108,6 +108,9 @@ sets:
         # (instanceSidecarConfiguration.env): the plugin's documented workaround for S3-compatible stores (Google Cloud Storage)
         # that reject boto3's default checksums. Same switch as the Keycloak blueprint's recovery-only store.
         checksumsWhenRequired: false
+        # The sidecar's S3 client (boto3) tries a request this many times in standard retry mode, with growing, random pauses (about a minute in all
+        # at 10), so a store that refuses for a few seconds, or a pause of 15 seconds in a wave of restarts, does not fail the restore. Its default is 5.
+        maxAttempts: 10
     # The serverName of the source cluster in the backup (the path under destinationPath that holds its base backups and WAL).
     serverName: ""
     # The SOURCE Cluster: the one thing the test reads from it (a `get` of the Cluster, in this namespace only) is its status.image, the
@@ -143,6 +146,11 @@ sets:
       - {name: realms, sql: "select count(*) from realm", min: 1}
       - {name: users, sql: "select count(*) from user_entity", min: 1}
       - {name: clients, sql: "select count(*) from client", min: 1}
+      # Numbers only, never names or contents. They show that what a person signs in with is in the copy as rows: groups, people with a
+      # password, people with a code app (otp). A realm may have no groups or no code app, so only the password count has a minimum.
+      - {name: groups, sql: "select count(*) from keycloak_group", min: 0}
+      - {name: withpw, sql: "select count(distinct user_id) from credential where type = 'password'", min: 1}
+      - {name: otp, sql: "select count(distinct user_id) from credential where type = 'otp'", min: 0}
     # OPTIONAL, off by default: also run the same counts on the live database and compare. A read-only connection Secret (keys host,
     # port, dbname, user, password: the names of a CloudNativePG application Secret) must exist in the RELEASE namespace; use a role
     # that can only SELECT. The scratch copy reaches the live database over the network, so a NetworkPolicy must allow it.
@@ -224,13 +232,51 @@ scratchStore:
   name: reader-store
   remoteNamespace: ""
 
-# Network isolation of the ClickHouse sets' throwaway pods (scratch namespace): no ingress, egress only to DNS and to the store's port(s). With
-# allowPrivate false the store must be on a public address (private ranges are excluded); set it true for a store inside the cluster network.
-# The cluster's CNI must enforce NetworkPolicy. The keycloak set's pods are not selected (they are not labelled as ClickHouse pods).
+# Network isolation of the throwaway pods (scratch namespace). Needs a CNI that enforces NetworkPolicy.
+# - ClickHouse sets (audit, billing): no ingress, egress only to DNS and to the store's port(s). With allowPrivate false the store must be on
+#   a public address (private ranges are excluded); set it true for a store inside the cluster network.
+# - The keycloak set (the copy's CloudNativePG pods, label cnpg.io/cluster; a second rule, below): the copy holds password hashes, the seeds
+#   of code apps and the realm's signing keys, so its database port is closed to everything except the operator and the copy itself.
 networkPolicy:
   enabled: true
   storePorts: [443]
   allowPrivate: false
+  keycloak:
+    # The rule is rendered whenever the keycloak set is on and networkPolicy.enabled is true. It is part of the scratch namespace, so it
+    # exists before any copy and is selected by label (cnpg.io/cluster), so it covers every pod of every copy, the recovery job's too.
+    enabled: true
+    # The database operator that manages the copy. Ingress to the copy's pods is allowed from these pods only (and from the copy's own
+    # pods). No names are wired into the chart: set what your operator install uses (the defaults are the upstream CloudNativePG chart's).
+    operator:
+      namespace: cnpg-system
+      podLabels: {app.kubernetes.io/name: cloudnative-pg}
+      # The ports the operator opens on an instance pod: 8000 is the instance manager's status endpoint, 5432 PostgreSQL.
+      ports: [8000, 5432]
+    # How the copy's pods (the instance manager, the recovery job) may open the Kubernetes API; the same three words as the platform's other charts:
+    #   apiServerEgress: port     the API server's own TCP port(s) to ANY destination, no address (default). Measured on Cilium 1.20 with kube-proxy and
+    #                             with its replacement: the pod reaches the API server through its Service address and its node address. PLAINLY: it opens
+    #                             that port on every other host (every pod and the internet), and nothing else (no other port, not the kubelet's 10250).
+    #                             Works on every CNI. apiServerPorts must be set, must not list 443 (443 to any destination is too wide), apiServerCIDRs
+    #                             must be empty.
+    #   apiServerEgress: address  those ports to the /32 addresses in apiServerCIDRs (required). Cilium does not match an address that belongs to a node
+    #                             (measured in kind, where the API server is a node: blocked with /32 addresses, whole ranges and policyCIDRMatchMode=nodes,
+    #                             also after an API server restart); on a managed cluster, where the API server is not a node, this has not been measured.
+    #   apiServerEgress: cilium   a CiliumNetworkPolicy with toEntities kube-apiserver on apiServerPorts, next to the standard rule; it opens nothing else.
+    #                             The render fails with a clear sentence when the cluster does not serve cilium.io/v2 CiliumNetworkPolicy. Measured only where
+    #                             the API server is a node (kind); on a managed cluster it has not been measured.
+    # The API server's port, read-only: kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].ports[0].port}'
+    # (its addresses, only for the address form: {range .items[*].endpoints[*]}{.addresses[*]}{"\n"}{end} of the same command).
+    apiServerEgress: port
+    apiServerPorts: [6443]
+    apiServerCIDRs: []
+    # Extra egress peers for the object store, as NetworkPolicy peers (namespaceSelector / podSelector), for a store INSIDE the cluster:
+    # a CNI matches pods by identity, so an ipBlock never selects a pod. Not needed for a store outside the cluster.
+    # The optional live comparison (sets.keycloak.live.enabled) makes the copy's pod open the live database: its peers, as NetworkPolicy peers
+    # (namespaceSelector / podSelector, or an ipBlock), and its ports. Required when the live comparison is on and this rule is on; the chart cannot
+    # read the host from the connection Secret.
+    livePeers: []
+    livePorts: [5432]
+    storePeers: []
 
 # TEST ONLY. A positive number replaces ttlHours, in seconds, so a live test can watch the sweeper. Never set in a real install.
 testing:

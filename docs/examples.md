@@ -10,7 +10,7 @@ timestamp: 2026-08-11T00:00:00Z
 # Examples
 
 - [examples/tenant-krateo](../examples/tenant-krateo/README.md) — a minimal,
-  namespace-scoped `SelfServiceKrateo` CR that provisions one child Krateo with a
+  namespace-scoped `SelfserviceKrateo` CR that provisions one child Krateo with a
   tenant admin and the pre-registered OpenStack catalog. It shows the one-child-per-
   namespace rule in practice and the optional per-tenant ingress/SSO block you add for a
   browser-reachable child on a cloud host.

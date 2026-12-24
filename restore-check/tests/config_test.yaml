@@ -44,13 +44,18 @@ tests:
       - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "retentionPolicy|backupRetentionPolicy|compression|encryption|google|azure|inheritFromIAMRole"}
       - notMatchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "plugins|\"backup\"|barmanObjectName\":\"keycloak-db-objectstore|isWALArchiver|archive"}
       - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"imageName\":\"RC_IMAGE\""}
-  - it: the checksum switch is off by default and renders the two sidecar variables when on
+  - it: the sidecar retries its S3 requests 10 times in standard mode by default, and the checksum switch is off
     asserts:
-      - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "instanceSidecarConfiguration"}
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"instanceSidecarConfiguration\":\\{\"env\":\\[\\{\"name\":\"AWS_MAX_ATTEMPTS\",\"value\":\"10\"\\},\\{\"name\":\"AWS_RETRY_MODE\",\"value\":\"standard\"\\}\\]"}
+      - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "CHECKSUM"}
+  - it: sidecar.maxAttempts is carried
+    set: {sets: {keycloak: {objectStore: {sidecar: {maxAttempts: 15}}}}}
+    asserts:
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"AWS_MAX_ATTEMPTS\",\"value\":\"15\""}
   - it: sidecar.checksumsWhenRequired sets the two boto3 variables on the sidecar
     set: {sets: {keycloak: {objectStore: {sidecar: {checksumsWhenRequired: true}}}}}
     asserts:
-      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"instanceSidecarConfiguration\":\\{\"env\":\\[\\{\"name\":\"AWS_REQUEST_CHECKSUM_CALCULATION\",\"value\":\"when_required\"\\},\\{\"name\":\"AWS_RESPONSE_CHECKSUM_VALIDATION\",\"value\":\"when_required\"\\}\\]\\}"}
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"AWS_RETRY_MODE\",\"value\":\"standard\"\\},\\{\"name\":\"AWS_REQUEST_CHECKSUM_CALCULATION\",\"value\":\"when_required\"\\},\\{\"name\":\"AWS_RESPONSE_CHECKSUM_VALIDATION\",\"value\":\"when_required\"\\}\\]\\}"}
       - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "retentionPolicy"}
   - it: the owner, the storage class and the storage size are carried
     set: {sets: {keycloak: {owner: kc_owner, postgres: {storage: {size: 40Gi, storageClassName: fast}}}}}
@@ -82,7 +87,8 @@ tests:
       - notMatchRegex: {path: "data[\"restore-check.sh\"]", pattern: "get secret|secrets"}
   - it: the configuration and the templates hold no credential
     asserts:
-      - notMatchRegex: {path: "data[\"config.json\"]", pattern: "(?i)password|secret|token|accesskey"}
+      # the count of people with a password reads the table's own type value, 'password' followed by a quote; a key or a value named password does not
+      - notMatchRegex: {path: "data[\"config.json\"]", pattern: "(?i)password[^']|secret|token|accesskey"}
       - notMatchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "(?i)password|secret|token"}
   - it: the RPO targets are per set; keycloak 26 h, and no default for the ClickHouse sets (they must name it)
     asserts:

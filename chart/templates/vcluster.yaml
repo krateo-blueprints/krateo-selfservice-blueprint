@@ -53,6 +53,8 @@ GONE under vcluster's syncer.
 {{-   $adminPw = include "selfservice-krateo.childAdminPassword" . | fromJson -}}
 {{- end -}}
 {{- $ck := .Values.childKrateo -}}
+{{/* The class of the child's volumes (selfservice-krateo.storageClass, _helpers.tpl): what the platform already runs on, or for a new platform the key childKrateo.storageClass. */}}
+{{- $sc := include "selfservice-krateo.storageClass" . | fromJson -}}
 {{- $childNs := $ck.namespace -}}
 {{/* Per-tenant ingress: when childKrateo.ingress.domain is set, PIN the child frontend config.json
      backend URLs to per-tenant HTTPS hostnames via the installer's
@@ -213,6 +215,15 @@ GONE under vcluster's syncer.
 {{-     end -}}
 {{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml ($parentSSO.claimGroups | toJson) -}}
 {{-   end -}}
+{{/* mcpServerSubjects.clickhouse-mcp-server.groups: the database tool admits only the administrators' groups
+     (selfservice-krateo.customerAdminGroups, the list the platform status page and the service desk read too). The agentgateway-policies
+     that declares and enforces the key is 0.4.1 or later; every installer from 0.3.757 on pins it, and the chart's own installer
+     floor ($minInstallerTrialInfo below) lies above that, so no further floor is needed here. */}}
+{{/* One fixed entry beyond the administrators' groups: krateo:alert-provider, the login the automatic incident analysis runs under (not a
+     person's group; without it the analysis gets no logs). It is added here and not in the helper, so the platform status page's
+     readers stay the administrators' groups only. */}}
+{{-   $dbGroups := append (include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray) "krateo:alert-provider" -}}
+{{-   $modelRouteYaml = printf "%s\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: %s" $modelRouteYaml ($dbGroups | toJson) -}}
 {{-   with $ck.ingress.domain -}}
 {{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - https://%s.%s" $modelRouteYaml (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
 {{-   end -}}
@@ -258,8 +269,7 @@ GONE under vcluster's syncer.
 {{-   end -}}
 {{-   $sdGroups := $sd.requesterGroups | default list -}}
 {{-   if not $sdGroups -}}
-{{-     $sdGroups = splitList "," (include "selfservice-krateo.adminGroups" $) -}}
-{{-     if $parentSSO -}}{{- $sdGroups = concat $sdGroups $parentSSO.claimGroups -}}{{- end -}}
+{{-     $sdGroups = include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray -}}
 {{-   end -}}
 {{-   $sdSecret := $sdp.tokenSecret | default dict -}}
 {{-   $sdBase := $sdp.baseUrl | default "" -}}
@@ -574,11 +584,23 @@ GONE under vcluster's syncer.
             "instances" 1
             "owner" "keycloak"
             "storage" (dict "size" ($kcSrc.storageSize | default "2Gi")))) -}}
+{{-   if $sc.applied -}}{{- $_ := set (get (get (get $kcNode "db") "cloudnativepg") "storage") "storageClass" $sc.applied -}}{{- end -}}
 {{-   $serviceDeskFeature = printf "%s\n  keycloak: true" $serviceDeskFeature -}}
 {{-   $serviceDeskOwned = printf "%s\n  - keycloak" $serviceDeskOwned -}}
 {{-   $serviceDeskValues = printf "%s\n%s" $serviceDeskValues (dict "keycloak" $kcNode | toYaml | indent 2) -}}
 {{- end -}}
 {{/* HyperDX's usage statistics are switched off on every customer platform: a STRING, as the installer's schema types hyperdx.config as a map of strings. Not a setting; written beside defaultAlerts in componentValues.krateo-observability, so the node merges. */}}
+{{/* The volumes that keep data take the class too, under krateo-observability.clickstack (the installer's schema, from 0.3.982):
+     ClickHouse and its keeper (dataVolumeClaimSpec.storageClassName; the chart's own size stays) and MongoDB behind the dashboard
+     (volumeClaimTemplates). MongoDB's list REPLACES the operator's own two entries, so both are written whole, with the operator's
+     own defaults for access mode and size (data-volume 10G, logs-volume 2G: BuildDefaultStorageRequirements and logsPvc in the
+     community operator's controllers/construct/mongodbstatefulset.go), so that the key changes a class and no size. The krateo-observability
+     chart sets no size for them. Nothing is written without an applied class. */}}
+{{- $obsStorage := "" -}}
+{{- if $sc.applied -}}
+{{-   $q := $sc.applied | quote -}}
+{{-   $obsStorage = printf "\n      clickhouse:\n        cluster:\n          spec:\n            dataVolumeClaimSpec:\n              storageClassName: %s\n        keeper:\n          spec:\n            dataVolumeClaimSpec:\n              storageClassName: %s\n      mongodb:\n        spec:\n          statefulSet:\n            spec:\n              volumeClaimTemplates:\n                - metadata:\n                    name: data-volume\n                  spec:\n                    accessModes: [ReadWriteOnce]\n                    storageClassName: %s\n                    resources:\n                      requests:\n                        storage: 10G\n                - metadata:\n                    name: logs-volume\n                  spec:\n                    accessModes: [ReadWriteOnce]\n                    storageClassName: %s\n                    resources:\n                      requests:\n                        storage: 2G" $q $q $q $q -}}
+{{- end -}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -681,7 +703,7 @@ componentValues:
     clickstack:
       hyperdx:
         config:
-          USAGE_STATS_ENABLED: "false"
+          USAGE_STATS_ENABLED: "false"%s
   # One controller per GitHub kind: all of them take 33 of a tenant's 100 pods, refusing
   # others in start order (frontend, on one child). Publishing needs exactly these two, and
   # the installer refuses to render a list without them.
@@ -716,10 +738,11 @@ componentValues:
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
   $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $cdcOverrides $coreAuditValues
   $telemetryGatewayValues
+  $obsStorage
   $tagPropsKind $tagPropsConfig
   $snowplowCPU $otelValues
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
-{{/* Assistants need the agent gateway: it is what checks the caller's identity. The installer values just built are read back (helper
+{{/* Assistants need the agent gateway (helper assistantsNeedGateway). The installer values just built are read back (helper
      assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
 {{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}
 {{/* incident-provider closedReason.writers (the account the alert pipeline writes closed-reason annotations as). Without it, from
@@ -728,6 +751,12 @@ componentValues:
 {{- $minInstallerClosedReason := "0.3.980" -}}
 {{- if not (semverCompare (printf "<%s" $minInstallerClosedReason) $ck.installer.version) -}}
 {{-   $installerValues = replace "      createNamespace: false" "      createNamespace: false\n    closedReason:\n      writers:\n        - system:serviceaccount:krateo-system:krateo-alert-provider" $installerValues -}}
+{{- else -}}
+{{/*  Below it the key is taken OUT: the installer applies componentValues as a merge patch, so a key that is left out keeps its old
+      value, and a customer whose installer went 0.3.980 -> older (a roll back) would keep closedReason for good, which the older installer's
+      closed schema then refuses. The installer's own componentValuesUnset writes an explicit null (0.3.973 and later knows it); a path whose parent is
+      absent is a no-op there, so a customer that never had the key is not touched in any way that matters. */}}
+{{-   $installerValues = include "selfservice-krateo.addUnsetPath" (list $installerValues "incident-provider.closedReason") -}}
 {{- end -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
      non-empty ingress.domain: with no external domain there are no browser-facing
@@ -1276,8 +1305,7 @@ adminTokenSecret:
      `admins` group, plus the instance's parent-SSO group when parent SSO is on (the same two groups the service desk
      uses). Same chart repository and tag as this chart. Off renders no entry. */}}
 {{- if (($ck.platformStatus | default dict).enabled | default false) -}}
-{{-   $psGroups := splitList "," (include "selfservice-krateo.adminGroups" $) -}}
-{{-   if $parentSSO -}}{{- $psGroups = concat $psGroups $parentSSO.claimGroups -}}{{- end -}}
+{{-   $psGroups := include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray -}}
 {{-   $helm = append $helm (dict
         "chart" (dict "name" "child-platform-status" "repo" "oci://ghcr.io/krateo-blueprints/charts" "version" .Chart.Version)
         "release" (dict "name" "platform-status" "namespace" $childNs)
@@ -1294,6 +1322,15 @@ adminTokenSecret:
 {{/* The child's datastore: selfservice-krateo.etcd (_helpers.tpl), shared with etcd-snapshots.yaml. */}}
 {{- $etcd := eq (include "selfservice-krateo.etcd" .) "true" -}}
 {{- $spec = mergeOverwrite $spec (dict "controlPlane" (dict "backingStore" (dict "etcd" (dict "deploy" (dict "enabled" $etcd))))) -}}
+{{/* The control store's volume claim: its class is what the platform already has (existing) or the key (new), see selfservice-krateo.storageClass. */}}
+{{- if $sc.applied -}}
+{{-   $claim := dict "storageClass" $sc.applied -}}
+{{-   if $etcd -}}
+{{-     $spec = mergeOverwrite $spec (dict "controlPlane" (dict "backingStore" (dict "etcd" (dict "deploy" (dict "statefulSet" (dict "persistence" (dict "volumeClaim" $claim))))))) -}}
+{{-   else -}}
+{{-     $spec = mergeOverwrite $spec (dict "controlPlane" (dict "statefulSet" (dict "persistence" (dict "volumeClaim" $claim)))) -}}
+{{-   end -}}
+{{- end -}}
 {{/* Registry pull credential: sync the host Secret $pullHostSecret (the vcluster's own namespace,
      key prefix "/") into the child as krateo-system/$pullSecret. fromHost syncs one-way and
      read-only; the mapping names one object, so nothing else in the host namespace is exposed.
@@ -1532,6 +1569,10 @@ metadata:
     # The platform parts this child is meant to run, for the status (docs/child-cause.md): childPlatform counts a part that has no pod
     # as not ready, and health names it. They follow the features: all three belong to features.portal; "-" means none expected.
     selfservice.krateo.io/expected-parts: {{ if $ck.features.portal }}"frontend,authn,snowplow"{{ else }}"-"{{ end }}
+    {{- /* Only with a class asked or applied, so a platform without one renders as it always did. */}}
+    {{- if or $sc.asked $sc.applied }}
+    selfservice.krateo.io/storage-class: {{ dict "asked" $sc.asked "applied" $sc.applied "reason" $sc.reason | toJson | quote }}
+    {{- end }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
     # Pin the loft/vcluster Helm RELEASE name to the deterministic composition name (no random
@@ -1630,6 +1671,15 @@ stringData:
 {{- /* The trial facts the child's portal shows (countdown card), as DATA: synced into the child by the static fromHost mapping above, never
        part of the vcluster config. Only on a trial; a tenant that is not on one has no object and the child has no card. */}}
 {{- if $trialExpires }}
+{{- /* tearDown: whether an expired trial is really torn down, from the trial-reaper's own ConfigMap trial-reaper-state (a COLLECTION read,
+       filtered by name here, like the other lookups: see the note at the placement floor). Unknown (no such ConfigMap, a CI render) is
+       "false": the card then says the trial ends, never that its data is deleted. */}}
+{{- $tearDown := "false" -}}
+{{- range (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "").items | default list -}}
+{{-   if and (eq .metadata.name "trial-reaper-state") (eq ((.data | default dict).tearDown | default "") "true") -}}
+{{-     $tearDown = "true" -}}
+{{-   end -}}
+{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -1641,6 +1691,7 @@ metadata:
 data:
   expiresAt: {{ $trialExpires | quote }}
   plan: {{ $plan | quote }}
+  tearDown: {{ $tearDown | quote }}
 {{- end }}
 {{- if $tagPropsKeys }}
 ---
@@ -1681,7 +1732,25 @@ stringData:
     {{- /* USD credit suspension: {"suspended":"<reason>"[,"suspended_until":...]} while the trial-reaper's
            llm-credit-state says this tenant is suspended, nothing otherwise (see the helper). */}}
     {{- /* Every hash of one tenant carries the SAME metadata (tenant, owner, plan, suspension): the gateway meters both keys in one bucket. */}}
-    {{ dict "keyHash" $h.hash "metadata" (merge (dict "tenant" $.Values.instanceName "plan" $plan) (include "selfservice-krateo.creditSuspension" $ | fromJson) (include "selfservice-krateo.keyOwner" $ | fromJson)) | toJson }}
+    {{ dict "keyHash" $h.hash "metadata" (merge (dict "tenant" $.Values.instanceName "plan" $plan) (include "selfservice-krateo.creditSuspension" $ | fromJson) (include "selfservice-krateo.keyOwner" $ | fromJson) (include "selfservice-krateo.llmPermissions" $ | fromJson)) | toJson }}
+{{- end }}
+{{- $permNs := include "selfservice-krateo.llmPermissionsNamespace" . -}}
+{{- if $permNs }}
+---
+{{- /* The same permissions as the key's metadata above (one helper), for the gateway's reader: one ConfigMap per customer in the namespace the platform names.
+       Matched by tenantUid; owner is information. The name carries the customer's namespace, so it is unique whatever the instance names are. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-%s-llm-permissions" .Release.Namespace (include "selfservice-krateo.clusterName" .) }}
+  namespace: {{ $permNs }}
+  labels:
+    krateo.io/llm-permissions: "true"
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+data:
+  {{- range $k, $v := (merge (dict) (include "selfservice-krateo.keyOwner" $ | fromJson) (include "selfservice-krateo.llmPermissions" $ | fromJson)) }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
 {{- end }}
 {{- if $agents._clientKeyManaged }}
 ---

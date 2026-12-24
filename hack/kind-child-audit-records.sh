@@ -55,9 +55,9 @@ yq '.["core-provider"]' "$work/installer-values.yaml" > "$work/cp-child.yaml"
 
 step "2. what the pinned installer ships for core-provider"
 ver="$(profile_value childKrateo.installer.version)"
-tok="$(curl -fsS "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
-dg="$(curl -fsS -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.manifest.v1+json" "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$ver" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["layers"][0]["digest"])')"
-mkdir "$work/inst"; curl -fsSL -H "Authorization: Bearer $tok" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$dg" | tar xz -C "$work/inst"
+tok="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
+dg="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.manifest.v1+json" "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$ver" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["layers"][0]["digest"])')"
+mkdir "$work/inst"; curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -H "Authorization: Bearer $tok" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$dg" -o "$work/inst.tgz" && tar xzf "$work/inst.tgz" -C "$work/inst" || { echo "could not download and unpack the installer chart" >&2; exit 1; }
 CPV="$(yq '.dependencies[] | select(.name == "core-provider") | .version' "$work/inst/installer/Chart.yaml")"
 CRV="$(yq '.dependencies[] | select(.name == "core-provider-crds") | .version' "$work/inst/installer/Chart.yaml")"
 echo "installer $ver ships core-provider $CPV and core-provider-crds $CRV"

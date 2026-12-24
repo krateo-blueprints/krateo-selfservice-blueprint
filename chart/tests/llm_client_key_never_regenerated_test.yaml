@@ -32,16 +32,16 @@ kubernetesProvider:
         agents-enabled: "true"
     - apiVersion: v1
       kind: Namespace
-      metadata: {name: tenant-acme, creationTimestamp: "2026-11-01T00:00:00Z"}
+      metadata: {name: tenant-acme, uid: uid-tenant-acme, creationTimestamp: "2026-11-01T00:00:00Z"}
     - apiVersion: apps/v1
       kind: StatefulSet
       metadata: {name: unrelated, namespace: elsewhere}
     - apiVersion: v1
       kind: Namespace
-      metadata: {name: tenant-present, creationTimestamp: "2026-11-01T00:00:00Z"}
+      metadata: {name: tenant-present, uid: uid-tenant-present, creationTimestamp: "2026-11-01T00:00:00Z"}
     - apiVersion: v1
       kind: Namespace
-      metadata: {name: tenant-issued, creationTimestamp: "2026-11-01T00:00:00Z"}
+      metadata: {name: tenant-issued, uid: uid-tenant-issued, creationTimestamp: "2026-11-01T00:00:00Z"}
     - apiVersion: v1
       kind: Secret
       metadata: {name: issued-llm-client-key, namespace: krateo-system}

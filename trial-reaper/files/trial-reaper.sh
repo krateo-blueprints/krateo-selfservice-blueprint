@@ -50,8 +50,17 @@
 set -uo pipefail
 K=(kubectl); [ -n "${KUBECONFIG:-}" ] && K+=(--kubeconfig "$KUBECONFIG")
 INTERVAL="${RECONCILE_INTERVAL:-300}"
-case "${DRY_RUN:-1}" in 1|true|True|TRUE|yes) DRY=1 ;; *) DRY=0 ;; esac
-export DRY TENANT_NS_PREFIX="${TENANT_NS_PREFIX:-tenant-}" TENANT_LABEL="${TENANT_LABEL:-krateo.io/tenant=true}"
+# Two independent switches. DRY_TEARDOWN: 1 = an expired trial is only reported, 0 = it is torn down. DRY_CREDITS: 1 = the over-limit
+# customers are only reported (llm-credit-state is not written, so nobody is blocked), 0 = the state is written and the gateway answers 402.
+# DRY_RUN is the older single switch and it stays the master: DRY_RUN true (and unset, the default) puts BOTH in practice mode whatever the two
+# say, which is what lets `kubectl exec ... env DRY_RUN=1 ...` preview safely on a live reaper. With DRY_RUN false each switch decides for
+# itself, and an unset one is live, so an environment written before the switches existed keeps its meaning. The chart sets DRY_RUN true only when
+# both are in practice mode.
+dry_flag(){ case "$1" in 1|true|True|TRUE|yes) echo 1 ;; *) echo 0 ;; esac; }
+if [ "$(dry_flag "${DRY_RUN:-1}")" = 1 ]; then DRY=1; DRY_CREDITS=1
+else DRY=$(dry_flag "${DRY_TEARDOWN:-0}"); DRY_CREDITS=$(dry_flag "${DRY_CREDITS:-0}"); fi
+MASTER_DRY=$(dry_flag "${DRY_RUN:-1}")   # the whole reaper in practice mode (DRY_RUN): the credit pass then only releases, it does not notify or write the figures
+export MASTER_DRY DRY DRY_CREDITS TENANT_NS_PREFIX="${TENANT_NS_PREFIX:-tenant-}" TENANT_LABEL="${TENANT_LABEL:-krateo.io/tenant=true}"
 export CREDIT_NS="${CREDIT_NS:-krateo-system}"
 export ADMIN_GROUPS="${ADMIN_GROUPS-admins}"
 export NON_PERSON_STRATEGIES="${NON_PERSON_STRATEGIES:-serviceaccount,self}"
@@ -59,7 +68,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 TD="$HERE/trial-teardown.sh"
 CP="$HERE/llm-credit.py"
 case "${CREDITS_ENABLED:-0}" in 1|true|True|TRUE|yes) CREDITS=1 ;; *) CREDITS=0 ;; esac
-export CREDITS DRY
+export CREDITS DRY DRY_CREDITS
 TMP="${TMPDIR:-/tmp}"
 
 # PREVIEW (TRIAL_PREVIEW_HOURS and/or TRIAL_PREVIEW_PLAN, only with DRY_RUN on): ONE read-only pass for a length or plan that is not in
@@ -182,7 +191,10 @@ for i in load("ssk").get("items",[]):
     cluster=(spec.get("instanceName") or m["name"]).lower()[:40].rstrip("-")
     children.setdefault(m["namespace"],[]).append("%s:%s" % (m["name"],cluster))
 def emit(ns,why):
-    kids=children.get(ns,[]); torn.add(ns)
+    kids=children.get(ns,[])
+    # Only a tenant that really goes is left out of the credit pass. While tearing down is off the expired trial is still a live customer: its
+    # spend is read and its state kept, so it is neither forgotten nor left unblocked.
+    if not dry: torn.add(ns)
     print("[reap] ns/%s: %s, %d child(ren) -> %s" % (ns,why,len(kids),"DRY_RUN (would tear down)" if dry else "TEARDOWN"),file=sys.stderr)
     if not dry: print("TEARDOWN %s %s" % (ns," ".join(kids) or "-"))
 correct_ledger()
@@ -241,7 +253,7 @@ PY
   fi
 }
 
-echo "[reap] start: interval=${INTERVAL}s dry_run=${DRY} tenant=${TENANT_LABEL}|${TENANT_NS_PREFIX}* config=${CREDIT_NS}" >&2
+echo "[reap] start: interval=${INTERVAL}s dry_teardown=${DRY} dry_credits=${DRY_CREDITS} tenant=${TENANT_LABEL}|${TENANT_NS_PREFIX}* config=${CREDIT_NS}" >&2
 if [ "${ONESHOT:-0}" = "1" ]; then reconcile; else
   # reaper_spend_read_errors_total{code} on :${METRICS_PORT:-9102}/metrics
   if [ "$CREDITS" = 1 ]; then python3 "$CP" metrics & fi

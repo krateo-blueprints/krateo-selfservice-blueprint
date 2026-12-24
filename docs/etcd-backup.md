@@ -1,7 +1,7 @@
 ---
 type: Runbook
 title: Backup and restore of an etcd child
-description: Nightly snapshots of the disk an etcd child's control plane keeps its data on, and how to restore one.
+description: Daily CSI volume snapshots of the disk an etcd child's control plane keeps its data on (any cluster with snapshot-capable CSI storage), and how to restore one.
 tags: [etcd, backup, restore, snapshot]
 timestamp: 2026-11-24T00:00:00Z
 ---
@@ -9,8 +9,23 @@ timestamp: 2026-11-24T00:00:00Z
 # Backup and restore of an etcd child
 
 A child whose `datastore` is `etcd` keeps its whole control plane (every Kubernetes object in it) on one
-disk, `data-<child>-etcd-0`. When the platform asks for it, a job takes a snapshot of that disk once a day.
-The disks of the child's own apps (its databases, for example) are not part of it.
+disk, `data-<child>-etcd-0`. When the platform asks for it, a job takes a Kubernetes `VolumeSnapshot` of that disk
+once a day. The disks of the child's own apps (its databases, for example) are not part of it.
+
+This works on any cluster whose storage can do CSI volume snapshots; nothing in it is specific to one cloud.
+The only provider-specific parts are the CSI driver's name and the storage class names, shown once below as an
+example.
+
+## What the cluster needs
+
+- The snapshot CRDs (`snapshot.storage.k8s.io/v1`) and a snapshot controller (the Kubernetes
+  external-snapshotter). Many distributions ship them; if `kubectl get crd volumesnapshotclasses.snapshot.storage.k8s.io`
+  finds nothing, install them first.
+- A CSI driver that supports snapshots, and a default `StorageClass` that uses it. The etcd disk is created from
+  the cluster's **default** StorageClass, and that class's provisioner must be the same driver as the snapshot
+  class's. The chart refuses to render when they differ, or when the cluster has no default class (an in-tree
+  volume class cannot be snapshotted by a CSI driver).
+- A `VolumeSnapshotClass` with `deletionPolicy: Delete` (next section).
 
 ## Turning it on
 
@@ -22,31 +37,35 @@ data:
   etcd-snapshot-class: etcd-delete
 ```
 
-and the class, once per cluster:
+and the class, once per cluster. `<driver>` is the CSI driver of your default StorageClass
+(`kubectl get storageclass`, the one marked `(default)`, column PROVISIONER):
 
 ```yaml
 apiVersion: snapshot.storage.k8s.io/v1
 kind: VolumeSnapshotClass
 metadata:
   name: etcd-delete
-driver: pd.csi.storage.gke.io
+driver: <driver>
 deletionPolicy: Delete
 ```
 
-`deletionPolicy` must be `Delete`. With `Retain`, deleting a snapshot in the cluster leaves the snapshot in
-the cloud account, so old ones would pile up and a deleted child's data would stay. The chart refuses to render
-with a class that keeps its snapshots, and with one that doesn't exist.
+`deletionPolicy` must be `Delete`. With `Retain`, deleting a snapshot in the cluster leaves the snapshot in the
+storage backend, so old ones would pile up and a deleted child's data would stay. The chart refuses to render
+with a class that keeps its snapshots, with one that doesn't exist, and with one whose driver is not the
+default StorageClass's provisioner.
 
-The etcd disk must come from a storage class of the same CSI driver (on GKE, `standard-rwo`; the older
-`standard` class is not one). On any other disk every job fails with "cannot find CSI PersistentVolumeSource".
+*Example, one provider only (Google Kubernetes Engine):* `<driver>` is `pd.csi.storage.gke.io`, and the default
+class must be one of that driver (for example `standard-rwo`; the older in-tree `standard` class is not one).
+On another provider use its own driver and default class; the rest of this page is the same.
 
 A child on SQLite gets no job.
 
 ## What it does
 
 - Runs **every hour**, at a minute derived from the namespace (so a platform's children don't all snapshot at
-  once), or on `etcdSnapshots.schedule` (cron, UTC). It takes a snapshot only when the newest *ready* one of the
-  child is older than `etcdSnapshots.maxAgeHours` (24); otherwise it logs `last good snapshot <age> old,
+  once), or on `etcdSnapshots.schedule` (cron, UTC). (The `etcdSnapshots.*` keys are settings of the platform
+  profile, the `ChildPlatformProfile` named `default`, not of a tenant's CR.) It takes a snapshot only when the
+  newest *ready* one of the child is older than `etcdSnapshots.maxAgeHours` (24); otherwise it logs `last good snapshot <age> old,
   skipping` and ends. So on a cluster that has no nodes at night, the first hour it is up after a gap takes the
   backup, and the other hours of the day cost one short job.
 - The newest 7 ready snapshots are kept (`etcdSnapshots.keep`). A run that fails removes no good snapshot, and a
@@ -63,8 +82,8 @@ A child on SQLite gets no job.
   `etcdSnapshots.alertAfterHours` (26, at most 60) hours in a row. It relies on the platform's log shipper
   carrying the job's log to `otel_logs`, and it also fires when the cluster is down for longer than that (a long
   weekend): raise `alertAfterHours` if the platform is meant to be off that long.
-- Each snapshot is owned by the child's etcd StatefulSet: **deleting the child deletes its snapshots**. Turning
-  the setting off removes only the job.
+- Each snapshot is owned by the child's etcd StatefulSet: **deleting the child deletes its snapshots** (and,
+  with `deletionPolicy: Delete`, the snapshot in the storage backend). Turning the setting off removes only the job.
 
 ## Seeing them
 
@@ -77,10 +96,15 @@ A failed job stays in `kubectl get jobs -n <tenant namespace>` (the last three).
 ## Restoring
 
 The child is down while it is restored. Everything written after the snapshot is lost, and its controllers then
-bring the child's workloads back in line with the restored objects. Choose `<snapshot>`, then:
+bring the child's workloads back in line with the restored objects. Choose `<snapshot>` and check that it is
+ready (`kubectl get volumesnapshot <snapshot> -n <tenant namespace> -o jsonpath='{.status.readyToUse}'` prints
+`true`). Read the two values the new disk must match before the old one goes: its storage class and at least the
+snapshot's restore size. Then:
 
 ```sh
 NS=<tenant namespace>; CHILD=<child>
+kubectl get pvc data-$CHILD-etcd-0 -n $NS -o jsonpath='{.spec.storageClassName}'; echo   # the storage class the disk had
+kubectl get volumesnapshot <snapshot> -n $NS -o jsonpath='{.status.restoreSize}'; echo   # the size to ask for, at least
 kubectl patch cronjob $CHILD-etcd-snapshots -n $NS -p '{"spec":{"suspend":true}}'
 kubectl scale deploy/$CHILD sts/$CHILD-etcd -n $NS --replicas=0
 kubectl wait --for=delete pod/$CHILD-etcd-0 -n $NS --timeout=2m
@@ -92,23 +116,24 @@ metadata:
   name: data-$CHILD-etcd-0
 spec:
   accessModes: [ReadWriteOnce]
-  storageClassName: <the storage class the disk had>
+  storageClassName: <the storage class printed above>
   dataSource: {apiGroup: snapshot.storage.k8s.io, kind: VolumeSnapshot, name: <snapshot>}
-  resources: {requests: {storage: 8Gi}}
+  resources: {requests: {storage: <the restore size printed above, or more>}}
 EOF
 kubectl scale deploy/$CHILD sts/$CHILD-etcd -n $NS --replicas=1
 kubectl patch cronjob $CHILD-etcd-snapshots -n $NS -p '{"spec":{"suspend":false}}'
 ```
 
-Deleting the disk is the point of no return: the snapshot is then the only copy, so check that it is ready first.
+Deleting the disk is the point of no return: the snapshot is then the only copy.
 The `Vcluster` composition's controller may put the replica counts back while the child is stopped, which
 would start etcd on an empty disk. Pause it for the restore: annotate the `Vcluster` with
 `krateo.io/paused: "true"`, and remove the annotation at the end.
 
 ## Tested
 
-On a disposable GKE cluster (2026-11-24), a child of 72 pods: a ConfigMap changed after the snapshot had its old
+Once, on a disposable cluster on one provider (Google Kubernetes Engine, 2026-11-24), a child of 72 pods: a ConfigMap changed after the snapshot had its old
 value back after the restore, the child answered 74 s after it was started, and five minutes later all its
 definitions were at their versions and its compositions Ready as before. Pruning with `keep` 2 left two snapshots
-and removed the older ones from the cloud account too. Deleting the child left no disk, no snapshot and no snapshot
-in the cloud account. **Not tested:** the restore while the `Vcluster` composition's controller is running.
+and removed the older ones from the storage backend too. Deleting the child left no disk, no snapshot and no snapshot
+in the storage backend. **Not tested:** other CSI drivers (the steps above use only standard Kubernetes snapshot
+objects, but no other provider was run), and the restore while the `Vcluster` composition's controller is running.

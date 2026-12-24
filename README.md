@@ -2,7 +2,7 @@
 
 ## What is this
 
-A Krateo blueprint (`SelfServiceKrateo`, `core.krateo.io/v1alpha1`) that provisions an
+A Krateo blueprint (kind `SelfserviceKrateo`, group `composition.krateo.io`, registered with a `core.krateo.io/v1alpha1` `CompositionDefinition`) that provisions an
 **isolated child Krateo** inside a [loft/vcluster](https://github.com/loft-sh/vcluster)
 virtual cluster, seeds a **per-tenant admin user** into that child, and pre-registers the
 **OpenStack catalog blueprint** so the tenant admin can self-serve an OpenStack install
@@ -46,6 +46,12 @@ spec:
 
 ### 2. Register this blueprint
 
+The namespace must exist (`kubectl create namespace selfservice-krateo-system`), and `version`
+must be a published chart version (the file `chart/compositiondefinition.yaml` carries the
+placeholder `CHART_VERSION`). The CRD is then served as kind `SelfserviceKrateo`, plural
+`selfservicekrateoes`, at `composition.krateo.io/v<chart version with dots replaced by dashes>`
+([docs/usage.md](docs/usage.md)).
+
 ```yaml
 apiVersion: core.krateo.io/v1alpha1
 kind: CompositionDefinition
@@ -55,7 +61,7 @@ metadata:
 spec:
   chart:
     url: oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo
-    version: "0.2.6"
+    version: "<published chart version, e.g. 1.2.3>"
 ```
 
 The **host** cluster must be k8s ≥ 1.36 (the installer's `MutatingAdmissionPolicy`); the
@@ -71,7 +77,7 @@ The portal form fields (declared in `chart/values.schema.json`):
 | `childAdmin.username` | yes, unless parent SSO is on | Login username, retained for records (portal login is always `admin`). |
 | `childAdmin.password` | no: deprecated, refused on a new composition | Not an input: the password is generated in the tenant's namespace and synced into the child ([child-admin-password](docs/child-admin-password.md)). With parent SSO on the child admin signs in through the parent Keycloak instead ([configuration](docs/configuration.md#tenants-with-parent-sso)). |
 | `childAdmin.displayName` | no | Display name (defaults to username). |
-| `datastore` | on create | `etcd` (recommended) or `sqlite`; can't be changed later. |
+| `datastore` | on create (default `etcd`) | `etcd` is the only value accepted on create; `sqlite` stays valid only on an instance that already has it. Can't be changed later. |
 | `openstackScope` | no (`identity`) | Default OpenStack scope offered to the child admin. |
 
 The static substrate/child surface (vcluster resources, the child installer lineage, the
@@ -89,8 +95,8 @@ catalog blueprints, per-tenant ingress, SSO federation, and its prereq operators
   `childKrateo.ingress.*` and the agents broker URL, client key, key Secret name, broker
   namespace, plan and registry-pull Secret come from the platform's `selfservice-platform`
   ConfigMap, else the chart default; only a standalone install takes them from the CR.
-- `childKrateo.ingress.domain` turns on the per-tenant Gateway API HTTPS edge and SSO
-  federation.
+- `childKrateo.ingress.domain` turns on the per-tenant Gateway API HTTPS edge; SSO
+  federation additionally needs `childKrateo.ssoFederation.enabled`.
 
 ## Rotating tenant AI keys
 
@@ -110,10 +116,10 @@ Details, ownership, upgrade sequence and recovery: [docs/llm-key-rotation.md](do
 ## Examples
 
 - [examples/tenant-krateo](examples/tenant-krateo/README.md) — a namespace-scoped
-  `SelfServiceKrateo` CR provisioning one child Krateo with a tenant admin and the
+  `SelfserviceKrateo` CR provisioning one child Krateo with a tenant admin and the
   pre-registered OpenStack catalog, plus a variant with per-tenant ingress + SSO.
 
-**One child per namespace.** Never create a `SelfServiceKrateo` in `krateo-system`: a
+**One child per namespace.** Never create a `SelfserviceKrateo` in `krateo-system`: a
 composition renders into its CR's namespace, so a shared namespace makes the child's
 synced pods join the parent's Service Endpoints and break the parent's reconcile
 ([docs/usage.md](docs/usage.md)).
@@ -126,7 +132,7 @@ synced pods join the parent's Service Endpoints and break the parent's reconcile
 - [docs/configuration.md](docs/configuration.md) — the whole config surface.
 - [docs/etcd-backup.md](docs/etcd-backup.md) — snapshots and restore of an etcd child.
 - [docs/backup-copy.md](docs/backup-copy.md) — the write-once S3 to S3 backup copier.
-- [docs/api.md](docs/api.md) — the `SelfServiceKrateo` CRD, the `CompositionDefinition`,
+- [docs/api.md](docs/api.md) — the `SelfserviceKrateo` CRD, the `CompositionDefinition`,
   and the emitted `Vcluster` CR.
 - [docs/examples.md](docs/examples.md) — the runnable examples.
 - [docs/release.md](docs/release.md) — how a tag ships the chart.

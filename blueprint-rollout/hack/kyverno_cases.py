@@ -47,6 +47,7 @@ USERS = {
     "admin-b": {"username": "admin-b", "groups": ["admins", "krateo:loa:2", "system:authenticated"]},
     "admin-b-nolevel": {"username": "admin-b", "groups": ["admins", "system:authenticated"]},
     "admin-b-agent-gold": {"username": "admin-b", "groups": ["admins", "krateo:loa:2", "krateo:principal:delegated", "system:authenticated"]},
+    "definition-writer": {"username": "system:serviceaccount:krateo-definition-writer:definition-writer", "groups": ["admins", "krateo:loa:2", "system:serviceaccounts", "system:authenticated"]},
     "admin-b-agent": {"username": "admin-b", "groups": ["admins", "krateo:principal:delegated", "system:authenticated"]},
     "approver-agent": {"username": "ops-admin", "groups": ["admins", "krateo:principal:delegated", "system:authenticated"]},
     "other-sa": {"username": "system:serviceaccount:other:kyverno-background-controller",
@@ -54,16 +55,16 @@ USERS = {
 }
 # The exact messages: a contract with the portal. Copied, not derived from the policy.
 MSG = {
-    "cap": "blueprint-rollout: this write changes {n} blueprints; at most {cap} may change in one write. Split it.",
-    "unknown": "blueprint-rollout: {name}: unknown stage; use platform, selected or all.",
-    "lower": "blueprint-rollout: {name}: lowering the stage from {old} to {new} is not allowed. Withdrawing a blueprint is not supported yet.",
-    "remove": "blueprint-rollout: {name}: removing the stage is not allowed. Withdrawing a blueprint is not supported yet.",
-    "raise": "blueprint-rollout: {name}: the stage can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).",
-    "empty": "blueprint-rollout: {name}: stage selected needs at least one tenant.",
-    "missing": "blueprint-rollout: {name}: {count} of the listed tenants do not exist.",
-    "dropped": "blueprint-rollout: {name}: removing tenants from a rollout is not allowed ({count} removed). Withdrawing a blueprint is not supported yet.",
-    "platform-only-values": "blueprint-rollout: {name}: tested-values-typed and tested-values-chart are written by the platform only.",
-    "platform-only": "blueprint-rollout: {name}: last-test, tested-digest and tested-contract are written by the platform only.",
+    "cap": "blueprint-rollout: this write changes more blueprints than one write may change (maxChangedBlueprints). Split it into several writes.",
+    "unknown": "blueprint-rollout: a stage is not one of platform, selected or all; use one of those.",
+    "lower": "blueprint-rollout: lowering the stage of a blueprint is not allowed (platform, then selected, then all; never back). Withdrawing a blueprint is not supported yet.",
+    "remove": "blueprint-rollout: removing the stage of a blueprint is not allowed. Withdrawing a blueprint is not supported yet.",
+    "raise": "blueprint-rollout: the stage of a blueprint can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).",
+    "empty": "blueprint-rollout: stage selected needs at least one tenant.",
+    "missing": "blueprint-rollout: a tenant added to a blueprint does not exist. Check the tenant names, or create the tenant first.",
+    "dropped": "blueprint-rollout: removing tenants from a rollout is not allowed. Withdrawing a blueprint is not supported yet.",
+    "platform-only-values": "blueprint-rollout: tested-values-typed and tested-values-chart are written by the platform only.",
+    "platform-only": "blueprint-rollout: last-test, tested-digest and tested-contract are written by the platform only.",
     "approvers": "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.",
 }
 # The record guard's messages, likewise copied.
@@ -121,6 +122,16 @@ RMSG = {
     "app-gate-shape": "blueprint-rollout: {name}: approved.gate, approved.groups and approved.resource must have the shapes of chart.gate, chart.groups and chart.resource.",
     "app-gate-alone": "blueprint-rollout: {name}: approved.gate, approved.groups and approved.resource change only together with an approval.",
     "app-gate": "blueprint-rollout: {name}: approved.gate, approved.groups and approved.resource must be those of the version approved (absent means none).",
+    "ins-create": "blueprint-rollout: {name}: a record starts with no install decision; install.* are written later, on a record that exists.",
+    "ins-never": "blueprint-rollout: {name}: this account never writes install.*; installing and removing a blueprint is a person's decision.",
+    "ins-approver": "blueprint-rollout: {name}: only rollout approvers, acting in their own name and not through a delegated credential, can change install.*.",
+    "ins-set": "blueprint-rollout: {name}: install.state, install.by, install.at, install.presentBy and install.presentAt are written together; install.* are removed only all together.",
+    "ins-shape": "blueprint-rollout: {name}: install.state is present or removed; install.upgradePolicy is Manual or Automatic; install.targets is a sorted JSON array of at most 64 names with no spaces; install.at and install.presentAt are UTC times.",
+    "ins-stamp": "blueprint-rollout: {name}: install.by must be the username of the person writing, and install.at a new time.",
+    "ins-alone": "blueprint-rollout: {name}: install.by, install.at, install.presentBy and install.presentAt change only together with install.state, install.upgradePolicy or install.targets.",
+    "ins-present": "blueprint-rollout: {name}: install.presentBy and install.presentAt are written only when the blueprint becomes present, by the person who makes it present; a repeated present leaves them as they were.",
+    "ins-other": "blueprint-rollout: {name}: removing a blueprint, removing a target and moving every customer on each new approval (Automatic) need an approver other than the one who made it present, and Automatic only on a blueprint that is already present and never on the write that makes it present.",
+    "ins-approval": "blueprint-rollout: {name}: only an approved version can be made present.",
     "app-test": "blueprint-rollout: {name}: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).",
 }
 defaults = spec["defaults"]

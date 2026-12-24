@@ -36,8 +36,10 @@ deleted, held by the snapshot controller's finalizer. So a mismatch, or no defau
 {{- end -}}
 {{- $default := "" -}}
 {{- $provisioner := "" -}}
+{{- /* The disk takes the class the platform runs on (selfservice-krateo.storageClass) when it names one, else the cluster's default. */ -}}
+{{- $named := (include "selfservice-krateo.storageClass" . | fromJson).applied -}}
 {{- range (lookup "storage.k8s.io/v1" "StorageClass" "" "").items | default list -}}
-{{-   if eq (index (.metadata.annotations | default dict) "storageclass.kubernetes.io/is-default-class" | default "") "true" -}}
+{{-   if ternary (eq .metadata.name $named) (eq (index (.metadata.annotations | default dict) "storageclass.kubernetes.io/is-default-class" | default "") "true") (ne $named "") -}}
 {{-     $default = .metadata.name -}}{{- $provisioner = .provisioner -}}
 {{-   end -}}
 {{- end -}}
@@ -183,7 +185,8 @@ spec:
 {{- $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
 {{- if not (and (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Release.Namespace) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $cluster)) -}}
 {{-   fail "the etcd snapshot Alert needs DNS labels for the namespace of this release and for the child's name" -}}
-{{- end }}
+{{- end -}}
+{{- include "selfservice-krateo.instanceNameGuard" (list . "observability.krateo.io/v1alpha1" "Alert" $brokerNs (printf "%s-snapshot" $sts)) }}
 ---
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert

@@ -1,0 +1,2 @@
+### Added
+- **With agents on, the database tool of the child's agent gateway admits only the administrators' groups.** The child installer gets `componentValues.agentgateway-policies.mcpServerSubjects.clickhouse-mcp-server.groups`: the entries of the platform's `admin-groups` plus, with parent SSO on, the instance's claim groups and the fixed entry `krateo:alert-provider`, the login of the automatic incident analysis (the administrators' list is one helper, shared with the platform status page and the service desk). An empty list stops the render.

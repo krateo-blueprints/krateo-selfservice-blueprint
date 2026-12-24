@@ -93,20 +93,18 @@ alone, so an upgrade keeps the stages that approvers and the platform wrote.
 ## What a requester sees
 
 A refusal carries exactly one message. They are a contract with the portal, which shows them
-unchanged. `<name>`, `<old>`, `<new>` and `<count>` are substituted; `<count>` is how many tenants are
-offending. A message names the field and the reason, not the value that was entered: no stage
-value that was refused and no tenant name appears in it.
+unchanged. A message never repeats a name or a value that was typed: it says what is not allowed and what to do.
 
 ```text
-blueprint-rollout: <name>: unknown stage; use platform, selected or all.
-blueprint-rollout: <name>: lowering the stage from <old> to <new> is not allowed. Withdrawing a blueprint is not supported yet.
-blueprint-rollout: <name>: removing the stage is not allowed. Withdrawing a blueprint is not supported yet.
-blueprint-rollout: <name>: the stage can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).
-blueprint-rollout: <name>: stage selected needs at least one tenant.
-blueprint-rollout: <name>: <count> of the listed tenants do not exist.
-blueprint-rollout: <name>: removing tenants from a rollout is not allowed (<count> removed). Withdrawing a blueprint is not supported yet.
-blueprint-rollout: <name>: last-test, tested-digest and tested-contract are written by the platform only.
-blueprint-rollout: <name>: tested-values-typed and tested-values-chart are written by the platform only.
+blueprint-rollout: a stage is not one of platform, selected or all; use one of those.
+blueprint-rollout: lowering the stage of a blueprint is not allowed (platform, then selected, then all; never back). Withdrawing a blueprint is not supported yet.
+blueprint-rollout: removing the stage of a blueprint is not allowed. Withdrawing a blueprint is not supported yet.
+blueprint-rollout: the stage of a blueprint can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).
+blueprint-rollout: stage selected needs at least one tenant.
+blueprint-rollout: a tenant added to a blueprint does not exist. Check the tenant names, or create the tenant first.
+blueprint-rollout: removing tenants from a rollout is not allowed. Withdrawing a blueprint is not supported yet.
+blueprint-rollout: last-test, tested-digest and tested-contract are written by the platform only.
+blueprint-rollout: tested-values-typed and tested-values-chart are written by the platform only.
 blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.
 ```
 
@@ -182,6 +180,7 @@ All values are strings.
 | `approved.gate`, `approved.groups`, `approved.resource` | the approver, with `approved.*`, equal to `chart.gate`, `chart.groups` and `chart.resource` of the version approved (absent means none, and absent on both sides is equal). The platform generates its refusals from these, never from `chart.*` | UPDATE, at approval | only by a new approval (rules 37, 38). A new version registered WITHOUT a gate removes `chart.gate`, `chart.groups` and `chart.resource` (one unit with `chart.version`); `approved.*` stays as approved until the next approval, which carries the absent values. A policy the platform generated from an earlier approval stays until its explicit retirement |
 | `approved.submittedBy` | the approver, with `approved.*` (optional: absent, or blank, for a record approved before it existed) | UPDATE only, together with an approval | yes: `chart.by` at that moment, the person who submitted the version approved (rules 42 and 43) |
 | `rejected.by`, `rejected.at`, `rejected.version`, `rejected.digest`, `rejected.reason` | a rollout approver other than the submitter, all five together, with the step-up level | UPDATE only | yes: the version and pin of the record, never an approved digest, reason plain text of 10 to 500 characters (no secrets in it: it is shown to the submitter word for word and is in the audit trail); removed only by a new submission (rules 44 to 49) |
+| `install.state`, `install.by`, `install.at`, `install.presentBy`, `install.presentAt`, and optionally `install.upgradePolicy`, `install.targets` | a rollout approver, in their own name, with the step-up level; never a program | UPDATE only, never on CREATE | yes: rules 52 to 61 (below) |
 | `contract.version` | the portal at Register (record create), optionally; an approver may change it later with a record PATCH | CREATE, or any later UPDATE | yes: set to `v2`, or remove the key. It is the blueprint's opt-in to the blueprint contract check (see `docs/blueprint-contract.md`): absent means not opted in. Rule 26 |
 
 The rules, in the order a violation is reported (the first wins):
@@ -237,6 +236,21 @@ The rules, in the order a violation is reported (the first wins):
     After a rejection is removed by a new submission, "submitted by" is the person who removed it (rule 8: `chart.by` is the requester of that write). Rejections are protected only as long as nobody may delete in the record namespace: the approver Role has no `delete`, and a person who may delete a record or a key outside this chart's roles can undo a rejection.
 50. `chart.groups` and `approved.groups` name no reserved group, with the group named in the refusal. Reserved, by exact name: the platform's own API groups (`core.krateo.io`, `templates.krateo.io`, `widgets.templates.krateo.io`, `builders.templates.krateo.io`, `breakglass.krateo.io`, `showback.krateo.io`, `observability.krateo.io`, `selfservice.krateo.io`, `identity.krateo.io`, `audit.krateo.io`, `accessreview.krateo.io`, `marketplace.krateo.io`, `authn.krateo.io`, `oidc.authn.krateo.io`, `serviceaccount.authn.krateo.io`, `basic.authn.krateo.io`, `oauth.authn.krateo.io`, `ldap.authn.krateo.io`, `ogen.krateo.io`, but not its subgroups such as `keycloak.ogen.krateo.io`) and the Kubernetes components' (`apps`, `batch`, `policy`, `autoscaling`, `k8s.io`, `kubernetes.io`, `cilium.io`, `kyverno.io`, `cert-manager.io`, `wgpolicyk8s.io`); and by suffix everything under `.authn.krateo.io`, `.templates.krateo.io`, `.k8s.io`, `.kubernetes.io`, `.cilium.io`, `.kyverno.io` and `.cert-manager.io`. A provider blueprint's own group (`github.krateo.io`, `git.krateo.io`, `keycloak.ogen.krateo.io`) is not reserved. **Third-party operators are not built in**, because exactly such operators are offered as blueprints on platforms that do not run them yet: where the platform itself runs one, add its group to `extraReservedGroups` (examples: `external-secrets.io`, `generators.external-secrets.io`, `postgresql.cnpg.io`, `barmancloud.cnpg.io`, `k8s.keycloak.org`, `agentgateway.dev`, `mongodb.com` with its subgroups, `clickhouse.com`, `kagent.dev`, `kube.cloud.ovh.com`). `extraReservedGroups` adds groups; nothing removes one from the built-in list.
 51. **A version that was approved keeps its digest.** While `chart.version` equals `approved.version`, the pin (`chart.digest`, or `chart.archiveDigest` for an https chart) must be `approved.digest`. Re-submitting the same version with another build is refused; the build needs a new `chart.version`. core-provider enforces the digest the entry carries (a pinned definition shows `Ready` false with `ChartDigestMismatch`, `ChartVersionMismatch` or `ChartUnreadable` and keeps running what it has), and it never changes only the digest at the same version, because hooks and forms do not follow that cleanly.
+
+**The install decision** (install-rules 1, the annotation `blueprints.krateo.io/install-rules: "1"` on the guard: a program that acts on `install.*` reads it first and does nothing if it is missing or lower). `install.state` is `present` or `removed`. `install.by` and `install.at` are who wrote any `install.*` key last, and when. `install.presentBy` and `install.presentAt` are who made the blueprint present, and when. `install.upgradePolicy` is `Manual` (the default) or `Automatic`; `install.targets` is a sorted JSON array of at most 64 names (DNS labels, no spaces); **no `install.targets` means every customer the blueprint is approved for**, so going from none to a list narrows it (a removal, rule 60) and going from a list to none widens it.
+
+52. A record starts with no install decision: `install.*` are not on CREATE.
+53. An account named in `installRefusedUsers` (by default the definition writer's, `system:serviceaccount:krateo-definition-writer:definition-writer`) never changes `install.*`, whatever groups it carries. Nothing is exempt: a program that installs reads the record and never writes it.
+54. Only a rollout approver, in their own name (not a delegated credential), changes `install.*`.
+55. `install.state`, `install.by`, `install.at`, `install.presentBy` and `install.presentAt` are written together; `install.*` are removed only all together.
+56. The values have the shapes above.
+57. `install.by` is the writer and `install.at` a new time, on every write that changes an `install.*` key.
+58. `install.by`, `install.at`, `install.presentBy` and `install.presentAt` change only together with `install.state`, `install.upgradePolicy` or `install.targets`.
+59. `install.presentBy` and `install.presentAt` are written only when the state becomes `present` (the writer is `install.presentBy`, with a new time); a repeated `present` leaves them as they were.
+60. Removing a blueprint (`removed`, or removing all `install.*` keys), removing a target, and `Automatic` (every customer moves on each new approval) need an approver other than `install.presentBy`; `Automatic` only on a blueprint that is already present, so never on the write that makes it present, whatever stood there before (a write that makes a blueprint present clears it or sets `Manual`). Removing a target includes going from no `install.targets` to a list.
+61. Only a blueprint with an approval (`approved.digest`) can be made `present`.
+
+Every change of an `install.*` key also asks the second factor, as a decision does: without the level group the write is refused with HTTP 403 and `krateo:step-up-required acr=<acr> capability=blueprint.install.decide; Installing or removing a blueprint` (the same policy object as rule 41, its own validation). `install.state` is the record's decision, not the composition's: whoever removes a CompositionDefinition directly is gated by the installer's gated actions, not by this rule.
 
 Who writes a new version into an existing record: today nobody. The portal's register form only creates a record (its own comment calls the new-version update "FUTURE FLOW, not built"), and "update to the latest version" patches the CompositionDefinition, not the record. When the new-version write is built it must write or remove `chart.gate`, `chart.groups` and `chart.resource` in the same write as `chart.version` and `chart.digest`. The guard cannot refuse a stale gate by itself: a new digest with an unchanged `chart.gate` is also what a new version of the same gate looks like. What stops a stale gate is the approval: the approver sees the gate that will be enforced, and `approved.*` must equal it.
 
@@ -317,8 +331,8 @@ Measured on kind with Kyverno v1.19.2 and 50 tenants (each figure one write, wal
 
 So the number of blueprints changed by one write is what costs, and it is bounded here, with room: a
 write that changes more than `maxChangedBlueprints` (default 200; one blueprint counts once however many
-of its keys change) is refused with `this write changes N blueprints; at most 200 may change in one write.
-Split it.` The platform's own writers change one blueprint per write (a test run stamps its blueprint's
+of its keys change) is refused with `this write changes more blueprints than one write may change (maxChangedBlueprints).
+Split it into several writes.` The platform's own writers change one blueprint per write (a test run stamps its blueprint's
 `last-test` and `tested-digest`). The largest permitted record (`chart.usage` 200 entries, `chart.groups`
 100 names) is approved in 0.14 s. CI runs this (`blueprint-rollout-scale-kind`): 500 blueprints, 50
 tenants, a write at the limit admitted, one above it refused by this message and never by the cost limit.
@@ -415,6 +429,7 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | `valuesGuard.enabled` | `false` | render rule 18b (a pass counts only for the typed test values it was tested with) and the rollout keys only the platform writes; set it together with `blueprint-sandbox`'s `valuesGuard.enabled` (`hack/check-values-guard-switch.sh` runs in CI) |
 | `approverGroups` | `["admins"]` | groups allowed to change a stage or tenants, and to approve a blueprint version |
 | `delegatedGroup` | `krateo:principal:delegated` | a caller carrying it is never an approver (stage, tenants, approval) |
+| `installRefusedUsers` | the definition writer's service account | accounts that never write `install.*` (rule 53) |
 | `decisionStepUp.group`, `decisionStepUp.acr` | `krateo:loa:2`, `gold` | the level group a decision needs, and the acr the refusal asks the portal for (rule 41) |
 | `extraReservedGroups` | `[]` | API groups added to the reserved list of rule 50 |
 | `reservedNames` | `[]` | blueprint names a record may not take (see the record guard); supplied by the platform installer |

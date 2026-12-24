@@ -34,7 +34,7 @@ HOLD=capacity-proof.krateo.io/hold
 NS_A=tenant-cap-a
 NS_B=tenant-cap-b
 NS_C=tenant-cap-c
-CAPACITY_MSG="the platform is at capacity: 2 of 2 Krateo instances are running. Ask a platform admin for room, or delete one of yours."
+CAPACITY_MSG="the platform has reached the number of Krateo instances it allows, so no new one can be created now. Ask a platform admin to raise the limit (key max-children of krateo-system/selfservice-platform, see docs/tenant-capacity.md), or delete one of yours."
 INVALID_MSG="the platform configuration is invalid: ${CM_NS}/${CM_NAME} key ${CM_KEY} is not a positive integer"
 
 KUBECONFIG_PATH=""

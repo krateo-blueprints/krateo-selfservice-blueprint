@@ -619,6 +619,22 @@ break fails the render. Group strings, not object names: no object of this chart
 {{- join "," $out -}}
 {{- end -}}
 
+{{/* The customer's administrators, as the child's tokens name them: the entries of adminGroups plus, with parent SSO on, the instance's
+     claim groups (parentSSO.claimGroups, the group of ALL the customer's members). The one place that says who administers a
+     customer platform: the platform status page's readers, the service desk's requesters and the agent gateway's database tool
+     read it, and nothing else spells this list. It is right while every member is an administrator. A customer that has members who
+     are not administrators (readers) changes exactly this place: the claim groups must then name the administrators only. Emitted as a
+     JSON list (read it with fromJsonArray). An empty result fails the render, so a consumer never receives an empty list. */}}
+{{- define "selfservice-krateo.customerAdminGroups" -}}
+{{- $groups := splitList "," (include "selfservice-krateo.adminGroups" $) -}}
+{{- $sso := include "selfservice-krateo.parentSSO" $ | fromYaml -}}
+{{- if $sso -}}{{- $groups = concat $groups ($sso.claimGroups | default list) -}}{{- end -}}
+{{- if not $groups -}}
+{{-   fail "the list of administrator groups is empty" -}}
+{{- end -}}
+{{- $groups | toJson -}}
+{{- end -}}
+
 {{/*
 Parent SSO (gate 1): a child's portal signs its users in through the PARENT platform's Keycloak,
 as a public OIDC client with PKCE, so the child stores no credential of the parent's.
@@ -761,6 +777,160 @@ groupsFullPath: {{ include "selfservice-krateo.groupsFullPath" . | quote }}
 {{- end -}}
 
 {{/*
+Which GroupMembership objects of the owner this render writes, and why. Takes (list <root> <parentSSO settings> <platform ConfigMap data>)
+and emits JSON: {stage, state, accountId, old, new}. old and new are null, or {name, fields} with the spec fields to write.
+
+The owner's membership is bound to the account's id. Platform key parent-sso-membership-by-id, three stages:
+  off     (default) <objectName>-member: spec.username = the namespace's krateo.io/tenant-username when it holds a usable name, else the
+          owner, plus spec.expectedUserId (the id is required for a new object). An existing object is kept as it is.
+  add     the new object <objectName>-member-id (spec.accountId, no username) next to the old one, which stays while it exists.
+  switch  only the new object. The old one is left out ONLY when the new one is read as Member (status.phase Member, status.member true,
+          status.userId the stamped id); an old one that exists while the new one is not read as Member stops the render.
+The id and its issuer are the namespace's annotations krateo.io/tenant-account-id and krateo.io/tenant-account-issuer, written only
+by tenant-onboarding (an admission rule keeps everybody else out). The id counts only when the issuer is exactly the platform's own.
+
+Never a silent change: an object that exists keeps its fields (expectedUserId and accountId cannot be added to or changed on a live
+object); the stamped id that differs from the id of an existing object stops the render; a read that fails or answers nothing
+while the release already exists stops the render and never leaves an object out. An object is left out on a POSITIVE read only:
+the mark identity.krateo.io/access=none on the namespace (the same mark tenant-onboarding reads), or the new object read as Member.
+No text here carries an id, an issuer or a name.
+*/}}
+{{- define "selfservice-krateo.ownerMembership" -}}
+{{- $root := index . 0 -}}
+{{- $sso := index . 1 -}}
+{{- $p := index . 2 -}}
+{{- $ns := $root.Release.Namespace -}}
+{{- $stage := include "selfservice-krateo.platformKey" (list $root $p "parent-sso-membership-by-id") | default "off" | toString -}}
+{{- if not (has $stage (list "off" "add" "switch")) -}}
+{{-   fail "krateo-system/selfservice-platform parent-sso-membership-by-id must be \"off\", \"add\" or \"switch\"" -}}
+{{- end -}}
+{{- /* the namespace: on an upgrade it exists, so an answer of nothing is a failed read */ -}}
+{{- $nsObj := lookup "v1" "Namespace" "" $ns -}}
+{{- if and $root.Release.IsUpgrade (not $nsObj) -}}
+{{-   fail "owner membership: the tenant namespace could not be read on an upgrade; the render stops and changes no membership" -}}
+{{- end -}}
+{{- $ann := dig "metadata" "annotations" dict $nsObj -}}
+{{- $noAccess := eq (dig "metadata" "labels" "identity.krateo.io/access" "" $nsObj) "none" -}}
+{{- $stampedId := index $ann "krateo.io/tenant-account-id" | default "" | toString -}}
+{{- $stampedIss := index $ann "krateo.io/tenant-account-issuer" | default "" | toString -}}
+{{- $platformIss := include "selfservice-krateo.platformKey" (list $root $p "parent-sso-issuer") | default "" | toString -}}
+{{- $id := "" -}}
+{{- $state := "" -}}
+{{- $idProblem := "" -}}
+{{- if and $stampedId $stampedIss -}}
+{{-   if not (regexMatch "^[^\\x00-\\x1f\\x7f]{1,255}$" $stampedId) -}}
+{{-     $state = "the account id recorded on the namespace is empty, too long or holds control characters; no new membership" -}}
+{{-     $idProblem = "form" -}}
+{{-   else if ne $stampedIss $platformIss -}}
+{{-     $state = "the account id recorded on the namespace comes from another issuer than the one set in parent-sso-issuer; no new membership" -}}
+{{-     $idProblem = "issuer" -}}
+{{-   else -}}
+{{-     $id = $stampedId -}}
+{{-   end -}}
+{{- end -}}
+{{- /* the membership CRD: found, and which spec fields its served version declares */ -}}
+{{- $crd := dict "found" false "fields" (list) -}}
+{{- range $c := (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "").items | default list -}}
+{{-   if eq $c.metadata.name "groupmemberships.identity.krateo.io" -}}
+{{-     $_ := set $crd "found" true -}}
+{{-     range $v := (dig "spec" "versions" list $c) -}}
+{{-       if and $v.served (eq $v.name "v1alpha1") -}}
+{{-         $_ := set $crd "fields" (keys (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict $v)) -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $oldName := printf "%s-member" $sso.objectName -}}
+{{- $newName := printf "%s-member-id" $sso.objectName -}}
+{{- $oldLive := dict -}}
+{{- $newLive := dict -}}
+{{- if $crd.found -}}
+{{-   $oldLive = lookup "identity.krateo.io/v1alpha1" "GroupMembership" $ns $oldName -}}
+{{-   $newLive = lookup "identity.krateo.io/v1alpha1" "GroupMembership" $ns $newName -}}
+{{- end -}}
+{{- /* taken once: an id that differs from the one an existing object was made for stops the render */ -}}
+{{- if and (not $noAccess) $id $oldLive (dig "spec" "expectedUserId" "" $oldLive) (ne (dig "spec" "expectedUserId" "" $oldLive) $id) -}}
+{{-   fail "owner membership: the account id recorded on the namespace differs from the one the existing membership is bound to; the render stops (a change of owner is a separate procedure)" -}}
+{{- end -}}
+{{- if and (not $noAccess) $id $newLive (ne (dig "spec" "accountId" "" $newLive) $id) -}}
+{{-   fail "owner membership: the account id recorded on the namespace differs from the one the existing membership is bound to; the render stops (a change of owner is a separate procedure)" -}}
+{{- end -}}
+{{- $old := dict -}}
+{{- $new := dict -}}
+{{- $newMember := false -}}
+{{- if $newLive -}}
+{{-   $newMember = and (eq (dig "status" "phase" "" $newLive) "Member") (eq (toString (dig "status" "member" "" $newLive)) "true") (eq (dig "status" "userId" "" $newLive) $id) (ne $id "") -}}
+{{- end -}}
+{{- if $noAccess -}}
+{{-   $state = "the owner has no access; no membership is written" -}}
+{{- else -}}
+{{- /* the old object: an existing one is kept exactly as it is */ -}}
+{{-   if $oldLive -}}
+{{-     $o := dict "name" $oldName "username" (dig "spec" "username" "" $oldLive) -}}
+{{-     if dig "spec" "expectedUserId" "" $oldLive -}}{{- $_ := set $o "expectedUserId" (dig "spec" "expectedUserId" "" $oldLive) -}}{{- end -}}
+{{- /* the label of ours is written only where the object already carries exactly that value (an object an earlier release made); an object made without it, whose label the controller sets, keeps what the controller set */ -}}
+{{-     if ne (dig "metadata" "labels" "identity.krateo.io/user" "" $oldLive) $sso.owner -}}{{- $_ := set $o "noLabel" true -}}{{- end -}}
+{{-     $old = $o -}}
+{{-   end -}}
+{{-   if eq $stage "switch" -}}
+{{-     if and $old (not $newMember) -}}
+{{-       fail "owner membership: the old membership exists and the new one is not read as Member; the render stops and removes nothing" -}}
+{{-     end -}}
+{{-     if $newMember -}}{{- $old = dict -}}{{- end -}}
+{{-   end -}}
+{{- /* the new object */ -}}
+{{-   if or (eq $stage "add") (eq $stage "switch") -}}
+{{-     if not $id -}}
+{{-       if $newLive -}}
+{{- /* no usable id: an existing new object is kept as it is, never left out on a missing read */ -}}
+{{-         $new = dict "name" $newName "accountId" (dig "spec" "accountId" "" $newLive) "noLabel" true -}}
+{{-       else if not $old -}}
+{{-         if eq $idProblem "form" -}}
+{{-   fail "owner membership: no membership is written (the account id recorded on the namespace is empty, too long or holds control characters)" -}}
+{{- else if eq $idProblem "issuer" -}}
+{{-   fail "owner membership: no membership is written (the account id recorded on the namespace comes from another issuer than the one set in parent-sso-issuer)" -}}
+{{- else -}}
+{{-   fail "owner membership: no account id is recorded on the namespace yet, so no membership is written (the owner signs in once to record it)" -}}
+{{- end -}}
+{{-       end -}}
+{{-     else -}}
+{{-       if not (has "accountId" $crd.fields) -}}
+{{-         fail "owner membership: the membership kind served here does not declare spec.accountId (or the kind could not be read); the render stops" -}}
+{{-       end -}}
+{{-       $new = dict "name" $newName "accountId" $id "noLabel" true -}}
+{{-       if and (eq $stage "switch") $newLive (not $newMember) (not $oldLive) -}}{{- $_ := set $new "note" "the old membership is gone and the new one is not read as Member yet; the old one is not restored" -}}{{- end -}}
+{{-     end -}}
+{{-   else if $newLive -}}
+{{- /* stage off with a new object already there: kept as it is, never replaced by an old one */ -}}
+{{-     $new = dict "name" $newName "accountId" (dig "spec" "accountId" "" $newLive) "noLabel" true -}}
+{{-   else if and (not $old) (not $oldLive) -}}
+{{- /* stage off, no existing object */ -}}
+{{-     if not $id -}}
+{{-       if eq $idProblem "form" -}}
+{{-   fail "owner membership: no membership is written (the account id recorded on the namespace is empty, too long or holds control characters)" -}}
+{{- else if eq $idProblem "issuer" -}}
+{{-   fail "owner membership: no membership is written (the account id recorded on the namespace comes from another issuer than the one set in parent-sso-issuer)" -}}
+{{- else -}}
+{{-   fail "owner membership: no account id is recorded on the namespace yet, so no membership is written (the owner signs in once to record it)" -}}
+{{- end -}}
+{{-     end -}}
+{{-     if not (has "expectedUserId" $crd.fields) -}}
+{{-       fail "owner membership: the membership kind served here does not declare spec.expectedUserId (or the kind could not be read); the render stops" -}}
+{{-     end -}}
+{{- /* the recorded name, when the namespace carries it; the id next to it is the guard */ -}}
+{{-     $uname := index $ann "krateo.io/tenant-username" | default "" | toString -}}
+{{-     if not (regexMatch "^[^\\x00-\\x1f\\x7f]{1,255}$" $uname) -}}{{- $uname = $sso.owner -}}{{- end -}}
+{{-     $old = dict "name" $oldName "username" $uname "expectedUserId" $id -}}
+{{-     $_ := set $old "noLabel" true -}}
+{{-   end -}}
+{{- end -}}
+{{- if and (eq $stage "switch") $newLive (not $newMember) (not $oldLive) -}}
+{{-   $state = "the old membership is gone and the new one is not read as Member yet; the old one is not restored" -}}
+{{- end -}}
+{{- dict "stage" $stage "state" $state "accountId" $id "old" (ternary $old nil (gt (len $old) 0)) "new" (ternary $new nil (gt (len $new) 0)) | toJson -}}
+{{- end -}}
+
+{{/*
 OpenStack sign-in through the platform's own Keycloak, for ONE dedicated tenant (childKrateo.openstackSso, platform key
 openstack-sso-tenants). Emits the resolved settings as YAML (fromYaml it), or nothing when this tenant does not use it.
   tenant: childKrateo.openstackSso.enabled, false by default. Off => nothing here, the render is exactly as without the feature.
@@ -846,6 +1016,101 @@ render with no cluster.
 {{-   fail "datastore must be sqlite: this child runs on sqlite, and the store is chosen when a child is created and can't be changed. Set datastore to sqlite, or remove it." -}}
 {{- end -}}
 {{- if or $hasEtcd (and (not $hasSqlite) (eq (.Values.datastore | default "sqlite") "etcd")) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+The StorageClass of the child's volumes: JSON {state, asked, applied, reason}. `asked` is the platform key
+childKrateo.storageClass ("" = none: the cluster's default class takes every volume, as before). `applied` is the class
+this render writes into the control store's volume claim and into the platform parts that keep data (ClickHouse and its
+keeper). `state` is one of: new, existing, claim-only, no-cluster.
+
+What the namespace holds decides, never the key (a StatefulSet's volumeClaimTemplates cannot change, so a render that
+moved the class of a platform that exists would be refused by the API and the upgrade would fail):
+  - the control store's StatefulSet exists (<child> for SQLite, <child>-etcd for etcd) -> `existing`: applied is the
+    class its `data` claim template names, "" when it names none. The key, changed to another class or removed, changes
+    nothing. A platform created with class A therefore renders A while it exists, and a platform created without a
+    class renders none;
+  - no StatefulSet but its claim (data-<child>-0, data-<child>-etcd-0) is there (the StatefulSet was deleted by hand for a
+    repair) -> `claim-only`: applied is "". The claim carries a class even when none was named (the default is written
+    into it), so what was named can't be read from it, and naming one could differ from the volume's;
+  - neither -> `new`: applied is the key. Only then is the class checked: it must exist in the cluster (a volume claim that names a class the cluster
+    does not have sits Pending without a word, in the control store and in a claim made inside the child alike;
+    measured on kind with vcluster 0.37.9), and childKrateo.installer.version must be at least the one that accepts the class keys. A render
+    with no cluster can check only the format.
+`no-cluster` is told from `new` by the answer, not by its content: a collection lookup that reached a cluster returns an
+object with `items` (empty when nothing is there), a render with no cluster returns an empty object. A cluster that
+refuses the read fails the render, as for every lookup here; an empty answer is never taken for "new" on a real cluster.
+COLLECTION reads, for the reason given at selfservice-krateo.etcd.
+*/}}
+{{- define "selfservice-krateo.storageClass" -}}
+{{- $ck := .Values.childKrateo -}}
+{{- $asked := $ck.storageClass | default "" -}}
+{{- $cluster := include "selfservice-krateo.clusterName" . -}}
+{{- $sts := lookup "apps/v1" "StatefulSet" .Release.Namespace "" | default dict -}}
+{{- $answered := hasKey $sts "items" -}}
+{{- $exists := false -}}
+{{- $claimClass := "" -}}
+{{- range $sts.items | default list -}}
+{{-   if or (eq .metadata.name $cluster) (eq .metadata.name (printf "%s-etcd" $cluster)) -}}
+{{-     $exists = true -}}
+{{-     range ((.spec | default dict).volumeClaimTemplates | default list) -}}
+{{-       if eq .metadata.name "data" -}}{{- $claimClass = ((.spec | default dict).storageClassName | default "") -}}{{- end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $claimOnly := false -}}
+{{- if and $answered (not $exists) -}}
+{{-   range (lookup "v1" "PersistentVolumeClaim" .Release.Namespace "").items | default list -}}
+{{-     if or (eq .metadata.name (printf "data-%s-0" $cluster)) (eq .metadata.name (printf "data-%s-etcd-0" $cluster)) -}}{{- $claimOnly = true -}}{{- end -}}
+{{-   end -}}
+{{- end -}}
+{{- $state := ternary (ternary "existing" (ternary "claim-only" "new" $claimOnly) $exists) "no-cluster" $answered -}}
+{{- $applied := "" -}}
+{{- $reason := "" -}}
+{{- if eq $state "existing" -}}
+{{-   $applied = $claimClass -}}
+{{-   if and $asked (ne $asked $claimClass) -}}
+{{-     $reason = ternary (printf "the platform exists and its control store was created with class %s; a platform keeps the class it was created with, the key applies to new platforms only" $claimClass) "the platform exists and its control store was created without a class; a platform keeps the class it was created with, the key applies to new platforms only" (ne $claimClass "") -}}
+{{-   end -}}
+{{- else if eq $state "claim-only" -}}
+{{-   if $asked -}}{{- $reason = "the volume claim of the control store exists without its StatefulSet (deleted for a repair?); the class it was created with cannot be read from the claim, so none is applied" -}}{{- end -}}
+{{- else if $asked -}}
+{{-   if not (regexMatch "^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$" $asked) -}}
+{{-     fail "childKrateo.storageClass is not a valid StorageClass name (lower-case letters, digits, '-' and '.', at most 253 characters)" -}}
+{{-   end -}}
+{{-   if $answered -}}
+{{-     $found := false -}}
+{{-     range (lookup "storage.k8s.io/v1" "StorageClass" "" "").items | default list -}}
+{{-       if eq .metadata.name $asked -}}{{- $found = true -}}{{- end -}}
+{{-     end -}}
+{{-     if not $found -}}
+{{-       fail "childKrateo.storageClass names a StorageClass that the cluster does not have. A new platform's volumes would not be created (or would take another class unnoticed). Name an existing class, or remove the key to use the cluster's default." -}}
+{{-     end -}}
+{{-   end -}}
+{{-   if $answered -}}
+{{/*   Leftovers: claims of this platform's COMPONENTS (vcluster labels what it syncs to the host with its managed-by label) that are
+       still there on another class, from a platform that was deleted and is being created again under the same name. A new platform
+       would take them over, with the old data in them, and its volumes would be on two classes. The control store's own claims are
+       not looked at here (they make the state claim-only above). Refused, naming them; the sentence says what to do. */}}
+{{-     $left := list -}}
+{{-     range (lookup "v1" "PersistentVolumeClaim" $.Release.Namespace "").items | default list -}}
+{{-       if and (eq (index ((.metadata.labels) | default dict) "vcluster.loft.sh/managed-by" | default "") $cluster) (ne ((.spec | default dict).storageClassName | default "") $asked) -}}
+{{-         $left = append $left .metadata.name -}}
+{{-       end -}}
+{{-     end -}}
+{{-     if $left -}}
+{{-       fail "childKrateo.storageClass is set, but volume claims of an earlier platform of this name are still in the release namespace on another class (list them with kubectl get pvc -n <namespace> -l vcluster.loft.sh/managed-by=<platform name>). A new platform would take them over, old data included. Back them up or remove them first, then render again." -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $floor := "0.3.982-0" -}}
+{{-   if semverCompare (printf "<%s" $floor) $ck.installer.version -}}
+{{-     fail (printf "childKrateo.storageClass needs childKrateo.installer.version >= %s (the first child installer whose schema accepts the storage class of every volume it creates). Raise the installer, or remove the key." $floor) -}}
+{{-   end -}}
+{{-   $applied = $asked -}}
+{{/*   One volume is not covered: the agents' own database (the bundled PostgreSQL of the agent runtime) has no class key in the child installer's schema. With agents on it takes the cluster's default class, and the status says so (no silent gap). */}}
+{{-   if (($ck.agents | default dict).enabled | default false) -}}{{- $reason = "the database of the agents still takes the default class of the cluster: the child installer has no storage class key for it" -}}{{- end -}}
+{{- end -}}
+{{- dict "state" $state "asked" $asked "applied" $applied "reason" $reason | toJson -}}
 {{- end -}}
 
 {{/*
@@ -1007,6 +1272,30 @@ A duration like 720h, 90m, 30s or 1h30m (or 0) as whole seconds. Anything else f
 {{- end -}}
 
 {{/*
+The instance name guard: a platform name that another customer already uses is refused at render. Called with
+(list $ apiVersion kind namespace name), it reads the live object (a lookup; only its metadata is read, never its data) and fails when the
+object carries Helm's marks meta.helm.sh/release-name or meta.helm.sh/release-namespace and either names another release. Nothing of the other
+release goes into the message. Not refused: no live object (a first install, a CI render with no cluster), an object of this release, and an
+object with neither mark (it is adopted, as before). A kind the cluster doesn't serve (no Alert CRD) has no object to find, so it isn't looked up.
+*/}}
+{{- define "selfservice-krateo.instanceNameGuard" -}}
+{{- $root := index . 0 -}}
+{{- $av := index . 1 -}}
+{{- $o := dict -}}
+{{- if or (not (contains "/" $av)) ($root.Capabilities.APIVersions.Has (printf "%s/%s" $av (index . 2))) -}}
+{{-   $o = lookup $av (index . 2) (index . 3) (index . 4) -}}
+{{- end -}}
+{{- if $o -}}
+{{-   $a := (($o.metadata | default dict).annotations) | default dict -}}
+{{-   $rn := index $a "meta.helm.sh/release-name" | default "" -}}
+{{-   $rns := index $a "meta.helm.sh/release-namespace" | default "" -}}
+{{-   if or (and $rn (ne $rn $root.Release.Name)) (and $rns (ne $rns $root.Release.Namespace)) -}}
+{{-     fail "instanceName is already used by another platform: choose another instanceName" -}}
+{{-   end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 LLM client key rotation, per tenant, automatic (docs/llm-key-rotation.md). External Secrets makes the NEXT key (a Password generator and an
 ExternalSecret, refreshInterval from childKrateo.agents._rotationRefresh) into the staging Secret <cluster>-llm-client-next; the host Secret
 <cluster>-llm-client, the one the child is synced from, stays the chart's own, so the child never holds a key the gateway has not accepted yet.
@@ -1035,6 +1324,8 @@ Sets on .Values.childKrateo.agents: clientKey (what the host Secret holds), _rot
 {{- $brokerNs := $agents.parentBrokerNamespace -}}
 {{- $inst := .Values.instanceName -}}
 {{- $names := dict "a" (printf "%s-llm-client-key" $c) "b" (printf "%s-llm-client-key-b" $c) -}}
+{{- /* The instance name guard (selfservice-krateo.instanceNameGuard) comes first. */ -}}
+{{- range $slot, $n := $names -}}{{- include "selfservice-krateo.instanceNameGuard" (list $ "v1" "Secret" $brokerNs $n) -}}{{- end -}}
 {{- $refreshS := int (include "selfservice-krateo.durationSeconds" (list "llm-key-refresh-interval" $agents._rotationRefresh)) -}}
 {{- $graceS := int (include "selfservice-krateo.durationSeconds" (list "llm-key-grace-window" $agents._rotationGrace)) -}}
 {{- if and (ne $refreshS 0) (lt $refreshS 60) -}}
@@ -1137,6 +1428,55 @@ is refused, naming the key. Returns the line "keystoneImage: <ref>\n" for the re
 {{- end -}}
 
 {{/*
+The permissions a customer's LLM client key carries for outside models and outside speech, and the identity they are matched on, as ONE JSON object
+that both the key's metadata (the hash Secret, templates/vcluster.yaml) and the ConfigMap <namespace>-<cluster>-llm-permissions are built from, so the two
+always say the same. Fields appear only when they hold something:
+  tenantUid       the UID of the customer's namespace on this platform (lookup of the Namespace). An upgrade that cannot read the namespace stops the render
+                  (the lookups are not answering; an empty UID is never written). A render without a cluster (install, helm template) leaves the field out.
+  externalModels  "allowed" when the customer is listed in the platform key llm-external-models-tenants, else absent
+  externalSpeech  "allowed" when the customer is listed in the platform key llm-external-speech-tenants, else absent
+The switches are platform keys of krateo-system/selfservice-platform (comma-separated <owner>.<instance>, parsed like agents-tenants), never a field of the
+customer's own object. Not listed, or the key absent: not allowed.
+*/}}
+{{- define "selfservice-krateo.llmPermissions" -}}
+{{- $p := dict -}}
+{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $out := dict -}}
+{{- $uid := "" -}}
+{{- with (lookup "v1" "Namespace" "" .Release.Namespace) -}}
+{{-   $uid = .metadata.uid | default "" -}}
+{{- end -}}
+{{- if $uid -}}
+{{-   $_ := set $out "tenantUid" $uid -}}
+{{- else if .Release.IsUpgrade -}}
+{{-   fail (printf "refusing to render the LLM client key's permissions: this is an upgrade and the namespace %s cannot be read, so its UID is unknown and lookups are not answering. The next resync renders again." .Release.Namespace) -}}
+{{- end -}}
+{{- $name := include "selfservice-krateo.tenantName" . -}}
+{{- if has $name ((include "selfservice-krateo.tenantList" (list . $p "llm-external-models-tenants") | fromJson).tenants) -}}
+{{-   $_ := set $out "externalModels" "allowed" -}}
+{{- end -}}
+{{- if has $name ((include "selfservice-krateo.tenantList" (list . $p "llm-external-speech-tenants") | fromJson).tenants) -}}
+{{-   $_ := set $out "externalSpeech" "allowed" -}}
+{{- end -}}
+{{- $out | toJson -}}
+{{- end -}}
+
+{{/* The namespace the per-customer permissions ConfigMaps go to: the platform key llm-permissions-namespace, one DNS label; empty (key absent) = none rendered. */}}
+{{- define "selfservice-krateo.llmPermissionsNamespace" -}}
+{{- $p := dict -}}
+{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $v := include "selfservice-krateo.platformKey" (list . $p "llm-permissions-namespace") | trim -}}
+{{- if and $v (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $v)) -}}
+{{-   fail "selfservice-platform key llm-permissions-namespace must be one namespace name: lower-case letters, digits and -" -}}
+{{- end -}}
+{{- $v -}}
+{{- end -}}
+
+{{/*
 assistantsNeedGateway: takes the finished child installer values (a YAML string) and stops the render when they do not parse as YAML, when features.coreAgents
 is on with features.agentGateway off, or when the kagent controller's auth mode is present and is not trusted-proxy. The auth mode is checked whatever the
 assistants' switch says: no other mode is right on a customer platform. Nothing is printed back from the values.
@@ -1152,5 +1492,27 @@ assistants' switch says: no other mode is right on a customer platform. Nothing 
 {{- $mode := dig "componentValues" "kagent" "kagentapp" "controller" "auth" "mode" "" $iv -}}
 {{- if and $mode (ne $mode "trusted-proxy") -}}
 {{-   fail "componentValues.kagent.kagentapp.controller.auth.mode must be trusted-proxy when the assistants' gateway is used" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+selfservice-krateo.addUnsetPath: takes (list <child installer values as a YAML string> <path>) and returns the string with <path> in the
+installer's top-level componentValuesUnset list, so the installer writes an explicit null for it on the customer's Installer object (it is
+applied as a merge patch, where an omitted key is kept: a key this chart stopped writing would stay on the customer for ever). <path> is
+dotted and relative to componentValues, as the installer reads it (0.3.973 and later; templates/_helpers.tpl inst.componentValuesPatch).
+An existing block list is extended, never replaced, and a path that is already in it is not written twice. A list written in flow form
+is refused: nothing in this chart writes one, and guessing would drop an entry.
+*/}}
+{{- define "selfservice-krateo.addUnsetPath" -}}
+{{- $v := index . 0 -}}
+{{- $path := index . 1 -}}
+{{- if and (contains "\ncomponentValuesUnset:" (printf "\n%s" $v)) (contains (printf "\n  - %s\n" $path) (printf "%s\n" $v)) -}}
+{{-   $v -}}
+{{- else if contains "\ncomponentValuesUnset:\n" (printf "\n%s" $v) -}}
+{{-   replace "\ncomponentValuesUnset:\n" (printf "\ncomponentValuesUnset:\n  - %s\n" $path) (printf "\n%s" $v) | trimPrefix "\n" -}}
+{{- else if contains "\ncomponentValuesUnset:" (printf "\n%s" $v) -}}
+{{-   fail "componentValuesUnset in the child installer values is not a block list: this chart cannot extend it safely" -}}
+{{- else -}}
+{{-   printf "%s\ncomponentValuesUnset:\n  - %s\n" ($v | trimSuffix "\n") $path -}}
 {{- end -}}
 {{- end -}}

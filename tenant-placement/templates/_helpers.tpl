@@ -3,7 +3,7 @@
 {{- define "tenant-placement.org" -}}
 {{- $w := ((.Values.tenancy | default dict).word | default "tenant") -}}
 {{- if not (has $w (list "tenant" "organization")) -}}
-{{- fail (printf "tenancy.word must be \"tenant\" or \"organization\", got %q" $w) -}}
+{{- fail "tenancy.word must be \"tenant\" or \"organization\"" -}}
 {{- end -}}
 {{- if eq $w "organization" }}true{{ end -}}
 {{- end -}}

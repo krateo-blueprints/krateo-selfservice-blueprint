@@ -33,6 +33,7 @@ spec:
         - {name: ApprovedBy, type: string, jsonPath: .status.approvedBy}
         - {name: Expires, type: string, jsonPath: .status.expiresAt}
         - {name: ReadsSecrets, type: boolean, jsonPath: .status.scopeReadsSecrets}
+        - {name: Recorded, type: string, jsonPath: .status.audit.recorded, priority: 1, description: "The steps whose audit records the collector accepted (kubectl get -o wide)"}
       schema:
         openAPIV3Schema:
           type: object
@@ -101,4 +102,26 @@ spec:
                   description: The grant's scope declares readsSecrets, that is it can read Secrets directly or indirectly.
                 deniedBy:
                   type: string
+                audit:
+                  type: object
+                  description: >-
+                    Written by the break-glass controller only (the grant policy refuses anybody else), and only while its audit records are
+                    on. recorded lists the steps whose audit records the collector accepted; a step not listed is sent again, with the same request id, phase and action.
+                    times holds the time of a step the grant does not time itself: the end the controller wrote (expired), or the
+                    pass that first saw a decision (approved before activation, denied, revoked).
+                  properties:
+                    recorded:
+                      type: array
+                      maxItems: 5
+                      x-kubernetes-list-type: set
+                      items:
+                        type: string
+                        enum: [requested, approved, denied, revoked, expired]
+                    times:
+                      type: object
+                      properties:
+                        approved: {type: string, maxLength: 64}
+                        denied: {type: string, maxLength: 64}
+                        revoked: {type: string, maxLength: 64}
+                        expired: {type: string, maxLength: 64}
 {{- include "break-glass.validate" . -}}
