@@ -1,0 +1,22 @@
+suite: tenant-onboarding per-tenant network rule
+templates:
+  - templates/network-policy.yaml
+tests:
+  - it: renders nothing at the defaults
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders the policy and a role without a delete verb when switched on
+    set:
+      tenantNetworkIsolation.enabled: true
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: GeneratingPolicy}
+        documentIndex: 0
+      - equal: {path: spec.evaluation.synchronize.enabled, value: false}
+        documentIndex: 0
+      - equal: {path: 'spec.matchConstraints.objectSelector.matchExpressions[2].operator', value: NotIn}
+        documentIndex: 0
+      - contains: {path: 'spec.matchConstraints.objectSelector.matchExpressions[2].values', content: krateo-incident-records}
+        documentIndex: 0
+      - equal: {path: 'rules[0].verbs', value: [get, list, watch, create, update, patch]}
+        documentIndex: 1

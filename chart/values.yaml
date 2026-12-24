@@ -369,5 +369,46 @@ tenantIsolation:
     podLabels:
       app.kubernetes.io/name: agentgateway
     port: 9978
+  # Tenancy (the platform key child-tenancy-tenants is the ONE switch: it turns on the tenants' identity and these rules together; there is no
+  # separate setting here). The tenants of a customer platform share this host namespace with the platform. With the key on AND full isolation
+  # (podCIDRs set): tenant pods (pods the syncer made in a namespace of the customer platform that is not in the platform's own namespaces) are taken
+  # out of the every-pod rule and get an allow list: DNS of their platform, telemetry to the collector, ingress from the gateways, the internet
+  # minus privateCIDRs. Their own namespace comes from one NetworkPolicy per tenant namespace that the main cluster generates (tenant-onboarding).
+  # sync.toHost.networkPolicies of the customer platform must stay OFF: the render refuses it with the key on, because rules only add and one
+  # written inside the customer platform would add rules the chart does not control. Change this block together with tenantIsolationDefaults in _helpers.tpl.
+  tenantPolicy:
+    # The label that marks a tenant's namespace. For display and the status only: the rules select by the platform's own namespaces, never by it.
+    tenantNamespaceLabel:
+      key: krateo.io/tenant
+      value: "true"
+    # The customer platform's own namespaces (the value of vcluster.loft.sh/namespace). Everything else is a TENANT: closed except its own
+    # namespace, DNS and the allow list. Fails closed: a namespace forgotten here is cut off. Added at render, never listed here: the namespaces of
+    # incident-provider (helper selfservice-krateo.incidentNamespaces, one place with the namespace the platform creates for the checks) and the
+    # service desk's namespace. The same list is in tenant-onboarding (tenantNetworkIsolation.platformNamespaces); a unit test compares them.
+    platformNamespaces:
+      - krateo-system
+      - kube-system
+      - kyverno
+      - cert-manager
+    telemetryCollector:
+      namespace: krateo-system
+      podLabels:
+        app.kubernetes.io/name: opentelemetry-collector
+        component: standalone-collector
+      ports: [4317, 4318]
+    privateCIDRs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 169.254.0.0/16
+      - 100.64.0.0/10
+    # Ranges inside privateCIDRs that tenants may still reach, each {cidr, ports}. Empty: none. The place for an exception a given customer needs
+    # (for example one address in 169.254.0.0/16); nothing is opened until it is listed, and only on the listed TCP ports.
+    allowedCIDRs: []
+    # Optional: the model gateway, only where assistants are on.
+    modelGateway:
+      enabled: false
+      names: [krateo-agent-gateway]
+      port: 443
 
 

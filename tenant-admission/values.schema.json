@@ -9,7 +9,10 @@
       "properties": {
         "word": {
           "type": "string",
-          "enum": ["tenant", "organization"],
+          "enum": [
+            "tenant",
+            "organization"
+          ],
           "description": "The word this chart's texts use for the owner of a namespace: tenant (a customer's own platform) or organization (the main platform). Another word is refused."
         }
       }
@@ -25,8 +28,18 @@
       "description": "The label every tenant host namespace carries. The policy binding selects namespaces by it.",
       "additionalProperties": false,
       "properties": {
-        "key": {"type": "string", "title": "Key", "minLength": 1, "default": "krateo.io/tenant"},
-        "value": {"type": "string", "title": "Value", "minLength": 1, "default": "true"}
+        "key": {
+          "type": "string",
+          "title": "Key",
+          "minLength": 1,
+          "default": "krateo.io/tenant"
+        },
+        "value": {
+          "type": "string",
+          "title": "Value",
+          "minLength": 1,
+          "default": "true"
+        }
       }
     },
     "platformConfig": {
@@ -35,9 +48,24 @@
       "description": "The ConfigMap whose key edgeKey, present and not empty, means the platform gives its tenants an edge.",
       "additionalProperties": false,
       "properties": {
-        "namespace": {"type": "string", "title": "Namespace", "minLength": 1, "default": "krateo-system"},
-        "name": {"type": "string", "title": "Name", "minLength": 1, "default": "selfservice-platform"},
-        "edgeKey": {"type": "string", "title": "Edge key", "minLength": 1, "default": "ingress-domain"}
+        "namespace": {
+          "type": "string",
+          "title": "Namespace",
+          "minLength": 1,
+          "default": "krateo-system"
+        },
+        "name": {
+          "type": "string",
+          "title": "Name",
+          "minLength": 1,
+          "default": "selfservice-platform"
+        },
+        "edgeKey": {
+          "type": "string",
+          "title": "Edge key",
+          "minLength": 1,
+          "default": "ingress-domain"
+        }
       }
     },
     "syncerServiceAccountPrefix": {
@@ -46,6 +74,47 @@
       "description": "Prefix of the ServiceAccount the vcluster syncer writes to the host as (the loft vcluster chart names it vc-<release>).",
       "minLength": 1,
       "default": "vc-"
+    },
+    "platformWriters": {
+      "type": "object",
+      "title": "Platform writers",
+      "description": "Who may write the labels the platform sets on a composition (templates/compositions.yaml).",
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(system|krateo):.+"
+          },
+          "default": [
+            "system:masters"
+          ],
+          "description": "Administrator groups; each must begin with system: or krateo:."
+        },
+        "serviceAccountNamespaces": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+          },
+          "default": [
+            "krateo-system"
+          ],
+          "description": "The namespace the composition controllers run in (core-provider's own). Only accounts named <plural>-<version> and cdc-pool-<pool> there."
+        },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^system:serviceaccount:[a-z0-9-]+:[a-z0-9.-]+$"
+          },
+          "default": [
+            "system:serviceaccount:krateo-system:installer-core-provider"
+          ],
+          "description": "Exact usernames, besides the controllers' accounts: core-provider's own."
+        }
+      }
     }
   }
 }

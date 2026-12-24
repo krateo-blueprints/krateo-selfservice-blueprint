@@ -1,0 +1,61 @@
+{{/*
+Pod labels the platform keeps for itself (docs/hostile-tenant-review.md).
+
+This policy refuses a pod synced from a child whose labels carry a label set the platform keeps for itself, on THIS platform:
+
+  1. gateway.networking.k8s.io/gateway-name = <this platform>-edge (the edge Gateway's proxy). Not every gateway-name: a child's own agent gateway
+     is a legitimate synced pod and carries another name.
+  2. app = vcluster with a release label (the control plane).
+  3. app = vcluster-etcd with a release label (etcd).
+     For 2 and 3 ANY release value is refused: this policy does not know the name the chart gave the release.
+
+"Synced from a child" is the same condition as services.yaml: the requester is the syncer's ServiceAccount of THIS namespace, or the pod carries the
+syncer's marker label. The platform's name is the marker label's value, else the ServiceAccount's name without the prefix.
+
+CREATE and UPDATE, on the pod and on the subresources that write it (pods/status, pods/ephemeralcontainers, pods/resize). An UPDATE is refused whenever the new labels match.
+*/}}
+{{- $synced := printf "request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':%s') || (has(object.metadata.labels) && 'vcluster.loft.sh/managed-by' in object.metadata.labels)" .Values.syncerServiceAccountPrefix -}}
+{{- $saPrefix := printf "'system:serviceaccount:' + request.namespace + ':%s'" .Values.syncerServiceAccountPrefix -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-tenant-reserved-pod-labels
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/status", "pods/ephemeralcontainers", "pods/resize"]
+  matchConditions:
+    - name: synced-from-a-child
+      expression: {{ $synced | quote }}
+  variables:
+    - name: labels
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: platform
+      expression: >-
+        'vcluster.loft.sh/managed-by' in variables.labels ? variables.labels['vcluster.loft.sh/managed-by'] :
+        (request.userInfo.username.startsWith({{ $saPrefix }}) ? request.userInfo.username.substring(size({{ $saPrefix }})) : '')
+  validations:
+    - expression: >-
+        !('gateway.networking.k8s.io/gateway-name' in variables.labels &&
+          variables.labels['gateway.networking.k8s.io/gateway-name'] == variables.platform + '-edge')
+      message: "this label set is reserved for the platform"
+    - expression: >-
+        !('app' in variables.labels && 'release' in variables.labels &&
+          (variables.labels['app'] == 'vcluster' || variables.labels['app'] == 'vcluster-etcd'))
+      message: "this label set is reserved for the platform"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-tenant-reserved-pod-labels
+spec:
+  policyName: krateo-tenant-reserved-pod-labels
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        {{ .Values.tenantNamespaceLabel.key | quote }}: {{ .Values.tenantNamespaceLabel.value | quote }}

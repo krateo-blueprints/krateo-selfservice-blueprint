@@ -153,3 +153,37 @@ workflow, which stamps the `CHART_VERSION` placeholders from the tag, pushes eve
 `oci://ghcr.io/krateo-blueprints/charts/<name>:X.Y.Z`, and publishes `selfservice-krateo`,
 `selfservice-status`, `child-parent-sso` and `child-platform-status` to the Marketplace index with the same bytes. Full
 procedure: [docs/release.md](docs/release.md).
+
+## Several tenants inside one customer platform (platform key `child-tenancy-tenants`)
+
+Off by default. For a platform listed in `child-tenancy-tenants` (`<owner>.<instance>`), the customer's own platform holds two Keycloak groups:
+`child:<owner>.<instance>:member` and `child:<owner>.<instance>:tenant`. **`member` is the administrators' group of the customer's platform;
+ordinary people belong in `tenant`.** Everyone in `tenant` signs in, gets a namespace `tenant-<username>`
+of their own with a role, a limit range and a quota, and has no right outside it. See `docs/configuration.md` and `hack/kind-child-tenancy.sh`.
+
+What the key also does to the customer's platform: its authn names each person's session Secret after the exact username (`exactUsernames`, which tenant onboarding
+needs to recognise a person), the `tenant` group reads the portal shell, the compositions page and the dashboard (the pages that filter per person) and nothing
+administrative, and the control plane restarts once. Switching the key off later does not turn exact names off.
+
+### Switching it on: runbook
+
+0. **On the main cluster first, before the key.** (a) Install the `tenant-admission` version that carries the label rules (it also refuses the labels the platform
+   keeps for itself, on every platform that installs it). (b) Set `tenant-onboarding` `tenantNetworkIsolation.enabled: true`: it generates, for each tenant
+   namespace, the one rule that lets a tenant reach its own namespace. Without it a tenant is cut off from its own namespace, and `status.tenantIsolation`
+   reports `missingRule`. (c) The key needs full tenant isolation: `tenantIsolation.enabled` and `tenantIsolation.podCIDRs`. Without it the render stops with
+   "child-tenancy-tenants needs full tenant isolation (tenantIsolation.enabled and podCIDRs)".
+1. List who is in `child:<owner>.<instance>:member` in Keycloak. Everybody in it keeps the administrators' role: confirm each, and move anybody who
+   should be an ordinary person into `tenant`, **before** the key is set.
+2. Members of `tenant` are managed only by the platform's administrators (in Keycloak); the customer's own administrators cannot add people to either group.
+3. Do not strip credentials (authn `expiredCredentials.strip`) while exact names are off; switch exact names on first. This chart never sets it.
+4. Set the key. Nobody has to sign in again and nothing is deleted: authn restarts once, adds the marks to the existing session Secrets, tenant onboarding then creates one
+   namespace for each person in `tenant` who has a session. The owner keeps the administrator right throughout (`member` stays the administrators' group). The control plane
+   restarts once.
+5. What tenants may create: the platform key `child-tenancy-compositions` (comma-separated plurals of the `composition.krateo.io` group, never `*`, empty by default
+   = nothing). Every blueprint added there is checked first for rights beyond the namespace.
+
+### Switching it off: the reverse order
+
+1. Remove the key from `child-tenancy-tenants`. The network rules and the tenants' group go away together.
+2. Then set `tenantNetworkIsolation.enabled: false` in `tenant-onboarding` (the generated own-namespace rules stay until their namespaces go; nothing selects them any more).
+3. Last, if no other platform needs it, the `tenant-admission` version: the label rules act on every platform that installs it, with or without the key.

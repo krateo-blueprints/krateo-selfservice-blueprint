@@ -418,6 +418,27 @@ edgeControlPlane:
   podLabels:
     app.kubernetes.io/name: agentgateway
   port: 9978
+tenantPolicy:
+  tenantNamespaceLabel:
+    key: krateo.io/tenant
+    value: "true"
+  platformNamespaces:
+    - krateo-system
+    - kube-system
+    - kyverno
+    - cert-manager
+  telemetryCollector:
+    namespace: krateo-system
+    podLabels:
+      app.kubernetes.io/name: opentelemetry-collector
+      component: standalone-collector
+    ports: [4317, 4318]
+  privateCIDRs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+  allowedCIDRs: []
+  modelGateway:
+    enabled: false
+    names: [krateo-agent-gateway]
+    port: 443
 {{- end -}}
 
 {{/*
@@ -760,6 +781,40 @@ clientId: {{ printf "child-%s" $tn | quote }}
 objectName: {{ printf "child-%s" $tn | quote }}
 redirectURI: {{ printf "%s/auth?kind=oidc" $portal | quote }}
 webOrigin: {{ $portal | quote }}
+{{- /* Tenancy inside the customer's own platform (platform key child-tenancy-tenants, <owner>.<instance>, absent or not listed = off, and then NOTHING
+       below is emitted). On: everyone else who signs in is a TENANT with a namespace of their own, in a second group child:<owner>.<instance>:tenant;
+       the existing member group stays the administrators' group (today's behaviour for the owner), so switching on locks nobody out. */}}
+{{- $tenancy := (include "selfservice-krateo.tenantList" (list $ $p "child-tenancy-tenants") | fromJson) -}}
+{{- if has $tn $tenancy.tenants }}
+tenancy: "true"
+tenantGroup: {{ printf "child:%s:tenant" $tn | quote }}
+{{- $tclaim := printf "child:%s:tenant" $tn -}}
+{{- if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}{{- $tclaim = printf "/%s" $tclaim -}}{{- end }}
+{{- if eq (include "selfservice-krateo.groupsDualForm" .) "true" }}
+tenantClaimGroups: {{ list (trimPrefix "/" $tclaim) (printf "/%s" (trimPrefix "/" $tclaim)) | toJson }}
+{{- else }}
+tenantClaimGroups: {{ list $tclaim | toJson }}
+{{- end }}
+{{- /* What ordinary tenants may create, update, patch and delete in their own namespace: an EXPLICIT list of plurals of the composition.krateo.io group (platform key
+       child-tenancy-compositions, comma-separated, empty by default). Never a wildcard. Empty: nothing is rendered and the chart's own preset applies, which names a kind
+       that does not exist in a child, so a tenant creates nothing. Every blueprint added here is checked first for rights beyond the namespace (docs/configuration.md). */}}
+{{- $comps := list -}}
+{{- range $e := splitList "," (include "selfservice-krateo.platformKey" (list $ $p "child-tenancy-compositions") | trim) -}}
+{{-   $e = trim $e -}}
+{{-   if $e -}}
+{{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $e) -}}
+{{-       fail (printf "krateo-system/selfservice-platform child-tenancy-compositions: entry %q must be the plural of a kind of the composition.krateo.io group (a-z, 0-9, -); a wildcard is refused" $e) -}}
+{{-     end -}}
+{{-     if has $e (list "selfservicekrateoes" "selfservicekrateos" "selfservicekrateo") -}}
+{{-       fail (printf "krateo-system/selfservice-platform child-tenancy-compositions: entry %q is refused: the platform's own kind is not allowed in this list. The list is empty by default; an empty list allows no kinds." $e) -}}
+{{-     end -}}
+{{-     $comps = append $comps $e -}}
+{{-   end -}}
+{{- end }}
+{{- if $comps }}
+tenantCompositions: {{ $comps | uniq | toJson }}
+{{- end }}
+{{- end }}
 postLogoutRedirectURI: {{ printf "%s/login" $portal | quote }}
 issuer: {{ $issuer | quote }}
 realm: {{ index $get "realm" | quote }}

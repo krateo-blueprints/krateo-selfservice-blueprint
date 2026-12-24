@@ -215,6 +215,34 @@
         }
       }
     },
+    "tenantMark": {
+      "type": "object",
+      "description": "The label that marks a tenant namespace, and the guard that keeps tenants from setting, changing or removing it.",
+      "additionalProperties": false,
+      "properties": {
+        "label": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$", "maxLength": 317},
+        "value": {"type": "string", "maxLength": 63},
+        "guard": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "writerUsers": {"type": "array", "items": {"type": "string"}},
+            "writerGroups": {"type": "array", "items": {"type": "string"}}
+          }
+        }
+      }
+    },
+    "tenantNetworkIsolation": {
+      "type": "object",
+      "description": "Per-tenant network rule of a customer platform, generated on the main cluster (OFF by default).",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "platformNamespaces": {"type": "array", "items": {"type": "string"}},
+        "namePrefix": {"type": "string"}
+      }
+    },
     "kyvernoRbac": {
       "type": "object",
       "additionalProperties": false,

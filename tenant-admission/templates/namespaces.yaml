@@ -1,0 +1,29 @@
+{{/*
+Namespace names the platform keeps free (docs/hostile-tenant-review.md).
+
+No namespace may be created with a name that contains "-x-" or starts with "x-". Existing namespaces are not touched (CREATE only). Nothing is exempt: no
+requester, no group.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-namespace-names
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["namespaces"]
+  validations:
+    - expression: "!object.metadata.name.contains('-x-') && !object.metadata.name.startsWith('x-')"
+      message: "This namespace name isn't available on this platform. Choose another one."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-namespace-names
+spec:
+  policyName: krateo-namespace-names
+  validationActions: ["Deny"]

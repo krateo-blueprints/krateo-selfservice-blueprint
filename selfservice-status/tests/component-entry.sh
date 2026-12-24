@@ -31,14 +31,14 @@ stages=$(yq '.spec.api[].name' "$work/rendered.yaml" | sort | tr '\n' ' ')
 ra_name=$(yq '.metadata.name' "$work/rendered.yaml"); ra_ns=$(yq '.metadata.namespace' "$work/rendered.yaml")
 [ -n "$stages" ] || { echo "FAIL: the RESTAction rendered no stage"; exit 1; }
 
-want_paths="assistant assistantReason childAccess childPlatform expiresAt health plan runningImages runningImagesByComposition url"
+want_paths="assistant assistantReason childAccess childPlatform expiresAt health plan runningImages runningImagesByComposition tenantIsolation url"
 jq_for() { # forPath -> the file that holds its expression
   case "$1" in
     url) echo url-expression.jq;; plan) echo plan-expression.jq;; expiresAt) echo expires-at-expression.jq;;
     assistant) echo assistant-expression.jq;; assistantReason) echo assistant-reason-expression.jq;;
     health) echo health-expression.jq;; runningImages) echo fleet-images-expression.jq;;
     runningImagesByComposition) echo fleet-bycomposition-expression.jq;; childPlatform) echo fleet-platform-expression.jq;;
-    childAccess) echo child-access-expression.jq;; *) echo "";;
+    childAccess) echo child-access-expression.jq;; tenantIsolation) echo tenant-isolation-expression.jq;; *) echo "";;
   esac
 }
 # Same text, ignoring white space: runs of white space are one space, none next to a bracket; the outer ${ } is dropped.
@@ -73,9 +73,9 @@ verify() { # <entry file> <tests dir> <docs dir> <release.yaml>; counts failures
 
   # (a) ten entries, each equal to its .jq file
   n=$(yq '.statusDataTemplate | length' "$e")
-  [ "$n" = 10 ] && ok "a: ten statusDataTemplate entries" || bad "a: $n statusDataTemplate entries, want 10"
+  [ "$n" = 11 ] && ok "a: eleven statusDataTemplate entries" || bad "a: $n statusDataTemplate entries, want 11"
   got=$(yq '.statusDataTemplate[].forPath' "$e" | sort | tr '\n' ' ')
-  [ "$got" = "$(echo $want_paths | tr ' ' '\n' | sort | tr '\n' ' ')" ] && ok "a: the forPaths are the expected ten" || bad "a: forPaths are '$got', want '$want_paths'"
+  [ "$got" = "$(echo $want_paths | tr ' ' '\n' | sort | tr '\n' ' ')" ] && ok "a: the forPaths are the expected eleven" || bad "a: forPaths are '$got', want '$want_paths'"
   for p in $want_paths; do
     f=$(jq_for "$p")
     if [ ! -f "$td/$f" ]; then bad "a: $f (for $p) does not exist"; continue; fi

@@ -19,3 +19,19 @@ platformConfig:
 # The syncer of a child writes to the host as the ServiceAccount <prefix><child name> of the tenant's namespace (the loft vcluster chart
 # names it vc-<release>). A Service written by that identity is "synced from a child" whatever labels it carries.
 syncerServiceAccountPrefix: vc-
+
+# Who may write the labels the platform sets on a composition (templates/compositions.yaml). Narrow on purpose: nobody else in krateo-system is
+# the platform for this purpose (the portal backend, snowplow, the gateway and the assistants run there too).
+#   groups                      administrator groups. Each name must begin with system: or krateo: (authn refuses those two prefixes from an
+#                               identity source; any other name could be delivered by one).
+#   serviceAccountNamespaces    the namespace the composition controllers run in: core-provider's own (its CDC_NAMESPACE, the namespace core-provider is
+#                               installed in), whatever namespace the definition is in. There, ONLY the accounts named <plural>-<version> (a dedicated
+#                               controller) and cdc-pool-<pool> (a pool) are the platform; any other account of that namespace is not.
+#   accounts                    exact usernames besides those (system:serviceaccount:<namespace>:<name>): core-provider's own account. It is named <installer release>-core-provider: core-provider is a subchart of the installer's release (default release name `installer`, childKrateo.releaseName on a customer platform), and its chart's fullname helper joins the two. Read live on the main platform: installer-core-provider. A different release name needs its own entry here.
+platformWriters:
+  groups:
+    - system:masters
+  serviceAccountNamespaces:
+    - krateo-system
+  accounts:
+    - system:serviceaccount:krateo-system:installer-core-provider

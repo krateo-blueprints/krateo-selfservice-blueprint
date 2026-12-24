@@ -299,6 +299,13 @@ GONE under vcluster's syncer.
 {{-   if not $sdGroups -}}
 {{-     $sdGroups = include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray -}}
 {{-   end -}}
+{{-   if and $parentSSO $parentSSO.tenancy -}}
+{{-     range $sdGroups -}}
+{{-       if has . ($parentSSO.tenantClaimGroups | default list) -}}
+{{-         fail (printf "childKrateo.serviceDesk.requesterGroups lists %s, the tenant group of this platform (platform key child-tenancy-tenants). List administrators' groups only." .) -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
 {{-   $sdSecret := $sdp.tokenSecret | default dict -}}
 {{-   $sdBase := $sdp.baseUrl | default "" -}}
 {{-   if not $sdBase -}}
@@ -414,7 +421,7 @@ GONE under vcluster's syncer.
 {{-   $otelValues = printf "\n    env:\n%s" (join "\n" $snowEnv) -}}
 {{- end -}}
 {{- if $otlp -}}
-{{-   $otelValues = printf "%s\n  authn:\n    otel:\n      endpoint: %s\n  krateo-sse-proxy:\n    otel:\n      endpoint: %s" $otelValues $q $q -}}
+{{-   $otelValues = printf "%s\n  authn:\n    otel:\n      endpoint: %s%s\n  krateo-sse-proxy:\n    otel:\n      endpoint: %s" $otelValues $q (ternary "\n    exactUsernames:\n      enabled: true" "" (eq ($parentSSO.tenancy | default "") "true")) $q -}}
 {{- end -}}
 {{- if $rdcEnv -}}
 {{-   $otelValues = printf "%s\n  oasgen-provider:\n    rdc:%s\n      env:\n%s" $otelValues (ternary "\n      otel:\n        nodeLocalEndpoint: false" "" (ne $otlp "")) (join "\n" $rdcEnv) -}}
@@ -618,6 +625,36 @@ GONE under vcluster's syncer.
 {{-   $serviceDeskValues = printf "%s\n%s" $serviceDeskValues (dict "keycloak" $kcNode | toYaml | indent 2) -}}
 {{- end -}}
 {{/* HyperDX's usage statistics are switched off on every customer platform: a STRING, as the installer's schema types hyperdx.config as a map of strings. Not a setting; written beside defaultAlerts in componentValues.krateo-observability, so the node merges. */}}
+{{/* Tenancy inside this customer's platform (platform key child-tenancy-tenants; see selfservice-krateo.parentSSO). On: the child installer gets
+     features.tenantOnboarding (values-owned, so an existing child's Installer CR gets it on upgrade) and tenant-onboarding's tenantGroups = the
+     claim form(s) of the second group child:<owner>.<instance>:tenant, so everyone in it, and nobody else, gets tenant-<username> with its Role,
+     RoleBinding, LimitRange and ResourceQuota inside the child. The administrators' group (the existing member group) is not in tenantGroups, so it
+     gets no namespace and keeps cluster-admin; the tenant group is not an adminGroup. Off (the default): nothing is added. */}}
+{{- $tenancyValues := "" -}}
+{{- if and $parentSSO $parentSSO.tenancy -}}
+{{- /* The key is ONE switch for the tenants' identity AND the network rules between them (networkpolicy.yaml renders nothing at all with tenantIsolation.enabled false), so
+         the key alone would switch on the identity and leave the tenants without rules: refused here, where the identity is written. */ -}}
+{{-   if not (and .Values.tenantIsolation.enabled (not (empty .Values.tenantIsolation.podCIDRs))) -}}
+{{-     fail "child-tenancy-tenants needs full tenant isolation (tenantIsolation.enabled and podCIDRs)" -}}
+{{-   end -}}
+{{-   $serviceDeskFeature = printf "%s\n  tenantOnboarding: true" $serviceDeskFeature -}}
+{{-   $serviceDeskOwned = printf "%s\n  - tenantOnboarding" $serviceDeskOwned -}}
+{{-   $tenancyValues = printf "\n  tenant-onboarding:\n    tenantGroups: %s%s" ($parentSSO.tenantClaimGroups | toJson) (ternary (printf "\n    tenantRole:\n      compositionResources: %s" ($parentSSO.tenantCompositions | toJson)) "" (not (empty $parentSSO.tenantCompositions))) -}}
+{{- /* What a tenant reads in its own portal: the shell (floor under every page), the compositions page and the dashboard, which filter per person. Arrays replace wholesale in a
+       merge patch, so the pages keep the groups their chart presets (admins and devs in compositions-page and dashboard-page 1.8.313, the version installer 0.3.978 pins; read from the published charts) and add the tenant group. Other pages are for administrators' groups and are not listed. */ -}}
+{{-   $tenancyValues = printf "%s\n  portal:\n    readerGroups: %s\n  compositions-page:\n    readerGroups: %s\n  dashboard-page:\n    readerGroups: %s" $tenancyValues ($parentSSO.tenantClaimGroups | toJson) (concat (list "admins" "devs") $parentSSO.tenantClaimGroups | toJson) (concat (list "admins" "devs") $parentSSO.tenantClaimGroups | toJson) -}}
+{{- /* Several tenants need the child's authn to name each person's session Secret after the exact username and to write the marks that tenant-onboarding looks for (authn
+       chart exactUsernames, default false); without it nobody in the tenant group would get a namespace. It goes into the authn block above when that block exists
+       (a second authn: key would silently replace it), else here. It is never written false: switching the key off does not turn exact names off, because a
+       person's Secret stripped or renamed while they are off would be refused after they come back on. expiredCredentials.strip is not set by this chart and must stay off
+       until exact names are on and authn has restarted once. The child installer must declare both keys: 0.3.784 does. */ -}}
+{{-   if semverCompare "<0.3.800-0" $ck.installer.version -}}
+{{-     fail (printf "child-tenancy-tenants needs childKrateo.installer.version >= 0.3.800 (exactUsernames and tenant-onboarding.tenantGroups are declared there); it is %s." $ck.installer.version) -}}
+{{-   end -}}
+{{-   if not $otlp -}}
+{{-     $tenancyValues = printf "%s\n  authn:\n    exactUsernames:\n      enabled: true" $tenancyValues -}}
+{{-   end -}}
+{{- end -}}
 {{/* The volumes that keep data take the class too, under krateo-observability.clickstack (the installer's schema, from 0.3.982):
      ClickHouse and its keeper (dataVolumeClaimSpec.storageClassName; the chart's own size stays) and MongoDB behind the dashboard
      (volumeClaimTemplates). MongoDB's list REPLACES the operator's own two entries, so both are written whole, with the operator's
@@ -769,7 +806,7 @@ componentValues:
   $obsStorage
   $tagPropsKind $tagPropsConfig
   $snowplowCPU $otelValues
-  $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
+  $frontendConfig (printf "%s%s" $serviceDeskValues $tenancyValues) $modelRouteYaml $registryAuthYaml -}}
 {{/* Assistants need the agent gateway (helper assistantsNeedGateway). The installer values just built are read back (helper
      assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
 {{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}
@@ -1077,7 +1114,7 @@ metadata:
      because a child created from 0.2.68 has it as a Helm-owned object of the component's release, and
      Helm would delete the namespace when the component stops rendering it; Helm reads the annotation
      from the live object, which this manifest updates before any helm[] entry runs. */}}
-{{- $checksNs := "krateo-incident-checks" -}}
+{{- $checksNs := (include "selfservice-krateo.incidentNamespaces" $ | fromYaml).checks -}}
 {{- $manifests = printf "%s---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n  annotations:\n    helm.sh/resource-policy: keep\n" $manifests $checksNs -}}
 {{- $kcTools := (($agents.kagentSettle | default dict).image | default "docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887") -}}
 {{/* installer-cause (docs/child-cause.md): the child's own small reporter of why its platform has not come up, always on. It uses the
@@ -1306,7 +1343,7 @@ adminTokenSecret:
      apply (acrValues [gold], maxAge 5m, sendMaxAge, ttl 15m). Only "off" is passed, so the values on
      the default path are unchanged. */}}
 {{- if $parentSSO -}}
-{{-   $ssoValues := dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" $parentSSO.claimGroups "adminGroups" $parentSSO.claimGroups -}}
+{{-   $ssoValues := dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" (concat $parentSSO.claimGroups ($parentSSO.tenantClaimGroups | default list)) "adminGroups" $parentSSO.claimGroups -}}
 {{-   if eq $parentSSO.stepUp "false" -}}
 {{-     $_ := set $ssoValues "stepUp" (dict "enabled" false) -}}
 {{-   end -}}

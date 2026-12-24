@@ -1,0 +1,43 @@
+# The rendered policy and binding. The CEL itself is proved against a real apiserver by hack/pod-labels-proof.sh (helm-unittest cannot run CEL).
+suite: tenant reserved pod labels
+templates:
+  - templates/pods.yaml
+tests:
+  - it: renders one policy and one binding, fail-closed, on pods, create and update
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: ValidatingAdmissionPolicy}
+        documentIndex: 0
+      - isKind: {of: ValidatingAdmissionPolicyBinding}
+        documentIndex: 1
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 0
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: ["v1"]
+              operations: ["CREATE", "UPDATE"]
+              resources: ["pods", "pods/status", "pods/ephemeralcontainers", "pods/resize"]
+        documentIndex: 0
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 1
+  - it: refuses with the neutral text, on both rules
+    documentIndex: 0
+    asserts:
+      - equal: {path: 'spec.validations[0].message', value: "this label set is reserved for the platform"}
+      - equal: {path: 'spec.validations[1].message', value: "this label set is reserved for the platform"}
+  - it: names the edge gateway of this platform, not every gateway name
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'spec.validations[0].expression', pattern: "== variables.platform \\+ '-edge'"}
+      - matchRegex: {path: 'spec.validations[1].expression', pattern: "vcluster-etcd"}
+  - it: uses the same synced-from-a-child condition as the Services
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: "startsWith\\('system:serviceaccount:' \\+ request.namespace \\+ ':vc-'\\)"}
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: "vcluster.loft.sh/managed-by"}
+  - it: applies to tenant host namespaces only
+    documentIndex: 1
+    asserts:
+      - equal: {path: 'spec.matchResources.namespaceSelector.matchLabels["krateo.io/tenant"]', value: "true"}

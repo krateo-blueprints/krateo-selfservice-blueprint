@@ -1,0 +1,41 @@
+# Network rules between the tenants of a customer platform
+
+The people of a customer platform run their workloads as pods in the customer's ONE host namespace, next to the platform's own pods. With the platform
+key `child-tenancy-tenants` on (the one switch: it also turns on the tenants' identity) and full isolation (`tenantIsolation.podCIDRs` set), these rules
+let each tenant reach its own namespace, the platform's DNS, the telemetry collector and the internet, and nothing else inside the platform. Off: nothing changes, the rendered objects are the ones of today.
+
+## Who is a tenant
+
+The syncer writes `vcluster.loft.sh/namespace` (the pod's namespace inside the customer platform) on every pod it creates. A tenant is every pod whose
+namespace is NOT one of the platform's own: label present and `NotIn` the list. That fails closed: a platform namespace missing from the list is cut off
+from the platform, visibly, rather than left open. The list is `tenantIsolation.tenantPolicy.platformNamespaces`, the two namespaces of incident-provider
+(helper `incidentNamespaces`, one place with the namespace the platform creates for the checks) and the service desk's namespace when it is on.
+
+The tenant mark (`tenantNamespaceLabel`) is for display and the status only. No rule selects by it (`hack/check-mark-not-in-network-rules.sh`).
+
+## What is rendered
+
+| Object | Selects | Allows |
+|---|---|---|
+| `<name>-tenant-isolation` and `-unlabelled` | the platform's own pods, and pods without the namespace label | what the single every-pod rule allowed before |
+| `<name>-tenant-isolation-tenants` | the tenants' pods | ingress from the gateways; egress to the platform's DNS, the telemetry collector, `allowedCIDRs`, and the internet minus the private ranges |
+| `<name>-tenant-model-gateway` (optional) | the tenants' pods | egress to the model gateway only |
+| `<name>-<tenant namespace>` on the main cluster (tenant-onboarding, `tenantNetworkIsolation`) | the pods of one tenant namespace | traffic inside that one namespace |
+
+The platform never starts a connection to a tenant: no rule admits a platform pod towards a tenant pod.
+
+## Refused
+
+`vcluster.sync.toHost.networkPolicies.enabled` together with the switch: the render stops.
+
+## Checks
+
+- `status.tenantIsolation {ok, unknown[], closed[], message}`, its own field, not part of "ready": namespaces that are neither on the list nor carry the tenant label.
+- `hack/check-platform-namespaces.sh <host-namespace>` names them on a running platform.
+- `hack/check-platform-namespaces-drift.sh` fails when the two lists (this chart and tenant-onboarding) differ.
+
+## Order of switching
+
+The main cluster's half comes first: `tenant-onboarding` `tenantNetworkIsolation.enabled` (the rule of each tenant's own namespace) and the `tenant-admission` version with
+the label rules. Then the key `child-tenancy-tenants`, which needs `tenantIsolation.enabled` and `podCIDRs` (the render stops otherwise). The way back is the reverse order
+(see the README).
