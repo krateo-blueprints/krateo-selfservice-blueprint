@@ -110,7 +110,7 @@
       "description": "Adds a Kyverno policy that refuses to delete a CompositionDefinition while applications (compositions) of its kind exist and no other live definition of that kind would take them over, and the read-only ClusterRole it needs. Off by default (docs/blueprint-rollout.md, The definition delete guard).",
       "additionalProperties": false,
       "properties": {
-        "enabled": {"type": "boolean", "title": "Enable the guard", "default": false},
+        "enabled": {"type": "boolean", "title": "Enable the guard", "description": "Switch this on only with a portal version that deletes a blueprint's applications before its definition; an older one shows the refusal.", "default": false},
         "exemptUsers": {
           "type": "array",
           "title": "Accounts that may always delete a definition",

@@ -45,21 +45,21 @@ echo "versions: kyverno chart $kyverno_chart, core-provider $cpv, node $node_ima
 # ---------- tiny blueprints, served over http from the host (the kind network's IPv4 gateway)
 gw="$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1)"
 [ -n "$gw" ] || die "no IPv4 gateway on the kind network"
-mkchart() { # <name>: a chart that renders one ConfigMap; its generated Kind is the CamelCase of the name
-  local d="$work/src/$1"; mkdir -p "$d/templates"
-  printf 'apiVersion: v2\nname: %s\ndescription: tiny test blueprint\ntype: application\nversion: 0.1.0\nappVersion: "0.1.0"\n' "$1" > "$d/Chart.yaml"
+mkchart() { # <name> [version]: a chart that renders one ConfigMap; its generated Kind is the CamelCase of the name
+  local v="${2:-0.1.0}" d="$work/src/$1-${2:-0.1.0}"; mkdir -p "$d/templates"
+  printf 'apiVersion: v2\nname: %s\ndescription: tiny test blueprint\ntype: application\nversion: %s\nappVersion: "%s"\n' "$1" "$v" "$v" > "$d/Chart.yaml"
   printf 'message: hello\n' > "$d/values.yaml"
   printf '{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"message":{"type":"string","default":"hello"}}}\n' > "$d/values.schema.json"
   printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}-data\ndata:\n  message: {{ .Values.message | quote }}\n' > "$d/templates/cm.yaml"
   helm package "$d" -d "$srv" >/dev/null
 }
-( cd "$srv" && exec python3 -m http.server 8099 --bind 0.0.0.0 >"$work/http.log" 2>&1 ) & httppid=$!
+( cd "$srv" && exec python3 -m http.server 8099 --bind 0.0.0.0 </dev/null >"$work/http.log" 2>&1 ) & httppid=$!
 poll 20 curl -fsI "http://$gw:8099/" || die "the chart server does not answer"
 
-# mkdef <ns> <name> <chart>: a definition of the chart's kind, waited until core-provider has generated its kind and the definition is Ready
+# mkdef <ns> <name> <chart> [version]: a definition of the chart's kind, waited until core-provider has generated its kind and the definition is Ready
 mkdef() {
   K get namespace "$1" >/dev/null 2>&1 || K create namespace "$1" >/dev/null
-  printf 'apiVersion: core.krateo.io/v1alpha1\nkind: CompositionDefinition\nmetadata: {name: %s, namespace: %s}\nspec:\n  chart: {url: "http://%s:8099/%s-0.1.0.tgz", version: 0.1.0}\n' "$2" "$1" "$gw" "$3" | K apply -f - >/dev/null || return 1
+  printf 'apiVersion: core.krateo.io/v1alpha1\nkind: CompositionDefinition\nmetadata: {name: %s, namespace: %s}\nspec:\n  chart: {url: "http://%s:8099/%s-%s.tgz", version: %s}\n' "$2" "$1" "$gw" "$3" "${4:-0.1.0}" "${4:-0.1.0}" | K apply -f - >/dev/null || return 1
   poll 240 sh -c "[ -n \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n $1 get compositiondefinitions.core.krateo.io $2 -o jsonpath='{.status.resource}')\" ]" || return 1
   poll 240 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n $1 get compositiondefinitions.core.krateo.io $2 -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}')\" = True ]"
 }
@@ -156,12 +156,27 @@ out="$(K -n r4 delete compositiondefinitions.core.krateo.io d5 --dry-run=server 
 out="$(K -n r4 delete compositiondefinitions.core.krateo.io d5 --wait=false 2>&1)"; rc=$?
 [ "$rc" = 0 ] && ok "a definition without applications can be deleted (paired with the refusal)" || bad "no applications: $out"
 # a second definition of the same kind takes the applications over
-mkdef r5 d6 bp-one || die "definition d6 (second of the kind)"
+mkchart bp-one 0.2.0
+mkdef r5 d6 bp-one 0.2.0 || die "definition d6 (second of the kind, another chart version)"
+uids() { K get "$R1.composition.krateo.io" -A -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort | tr '\n' ' '; }
+cmuids() { K -n apps-d1 get configmap -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.uid}{"\n"}{end}' | grep -v '^kube-root-ca' | sort | tr '\n' ' '; }
+vers() { K get "$R1.composition.krateo.io" -A -o jsonpath='{range .items[*]}{.metadata.labels.krateo\.io/composition-version}{" "}{end}'; }
+u_before="$(uids)"; c_before="$(cmuids)"; v_before="$(vers)"
+echo "before: application uids [$u_before] versions [$v_before] release objects [$c_before]; d6 serves: $(dget r5 d6 '{.status.managed.versionInfo[*].version}')"
 # the applications of d1 are the ones the definition d6 must adopt; d1 still has its refusal until d6 is Ready, then it may go
 out="$(K -n r1 delete compositiondefinitions.core.krateo.io d1 --wait=false 2>&1)"; rc=$?
 [ "$rc" = 0 ] && ok "another live definition of the kind lets the delete through (paired with the refusal above)" || bad "second definition: $out"
 adopted() { [ "$(K get $R1.composition.krateo.io -A -l krateo.io/composition-definition-name=d6,krateo.io/composition-definition-namespace=r5 --no-headers 2>/dev/null | wc -l | tr -d ' ')" = 2 ]; }
 poll 240 adopted && ok "the second definition adopted the 2 applications" || bad "the applications were not adopted: $(K get $R1.composition.krateo.io -A --show-labels 2>&1 | head -5)"
+sleep 30
+u_after="$(uids)"; c_after="$(cmuids)"; v_after="$(vers)"
+echo "after:  application uids [$u_after] versions [$v_after] release objects [$c_after]; d6 serves: $(dget r5 d6 '{.status.managed.versionInfo[*].version}')" | tee "$work/out/adoption.txt"
+echo "before: application uids [$u_before] versions [$v_before] release objects [$c_before]" >> "$work/out/adoption.txt"
+[ -n "$u_before" ] && [ "$u_before" = "$u_after" ] && ok "adoption: the applications are the same objects (same UIDs, nothing re-created)" || bad "adoption: the application UIDs changed"
+[ -n "$c_before" ] && [ "$c_before" = "$c_after" ] && ok "adoption: the applications' own objects are untouched (same UIDs)" || bad "adoption: the release objects changed"
+served="$(dget r5 d6 '{.status.managed.versionInfo[?(@.served==true)].version}')"
+for v in $v_after; do [[ " $served " == *" $v "* ]] && continue; bad "adoption: an application is on version $v, which the second definition does not serve ($served)"; done
+echo "NOTE adoption versions: before [$v_before] after [$v_after] served by the second definition [$served]"
 # the list cannot be read
 mkchart bp-blind; mkdef r6 d7 bp-blind || die "definition d7"; mkapps r6 d7 1
 K delete clusterrole krateo-definition-delete-guard >/dev/null
@@ -170,6 +185,42 @@ poll 120 blind && { ok "an unreadable list refuses the delete"; echo "message sh
 guard_on
 back() { out="$(K -n r6 delete compositiondefinitions.core.krateo.io d7 --dry-run=server 2>&1)"; [[ "$out" == *"while 1 applications of it exist"* ]]; }
 poll 180 back && ok "the count is back, with our own sentence, once the role is back" || bad "the role did not come back: $out"
+
+# ---------- 1b. the uninstall order a portal follows: applications first, then the definition
+mkchart bp-uw; mkdef uw1 duw bp-uw || die "definition duw"; mkapps uw1 duw 3; RU="$(dget uw1 duw '{.status.resource}')"
+poll 120 sh -c "[ -n \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n apps-duw get $RU.composition.krateo.io a0 -o jsonpath='{.metadata.finalizers[0]}')\" ]" || die "a0 never got its finalizer"
+K -n apps-duw patch "$RU.composition.krateo.io" a0 --type json -p '[{"op":"add","path":"/metadata/finalizers/-","value":"test.example/hold"}]' >/dev/null || die "could not hold a0"
+K delete "$RU.composition.krateo.io" -A --all --wait=false >/dev/null
+poll 300 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster get $RU.composition.krateo.io -A --no-headers 2>/dev/null | wc -l | tr -d ' ')\" = 1 ]" || bad "uninstall order: the two free applications did not go away"
+[ -n "$(K -n apps-duw get "$RU.composition.krateo.io" a0 -o jsonpath='{.metadata.deletionTimestamp}')" ] && ok "uninstall order: one application is still being deleted" || bad "uninstall order: a0 is not being deleted"
+out="$(K -v=6 -n uw1 delete compositiondefinitions.core.krateo.io duw --wait=false 2>&1)"; rc=$?
+echo "$out" | grep 'verb="DELETE"' | sed 's/.*verb="DELETE"/verb="DELETE"/' > "$work/out/http-code.txt"
+echo "$out" | grep -v '^I[0-9]' >> "$work/out/http-code.txt"
+cat "$work/out/http-code.txt"
+expect_refused "uninstall order (1): the definition while an application is still being deleted" "while 1 applications of it exist" "$out"
+# the free applications' own objects are removed by their uninstall, so wait for the held one only: release it
+poll 120 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n apps-duw get $RU.composition.krateo.io a0 -o jsonpath='{.metadata.finalizers}')\" = '[\"test.example/hold\"]' ]" || echo "NOTE a0 still carries core-provider's finalizer: $(K -n apps-duw get "$RU.composition.krateo.io" a0 -o jsonpath='{.metadata.finalizers}')"
+K -n apps-duw patch "$RU.composition.krateo.io" a0 --type merge -p '{"metadata":{"finalizers":null}}' >/dev/null
+poll 120 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster get $RU.composition.krateo.io -A --no-headers 2>/dev/null | wc -l | tr -d ' ')\" = 0 ]" || bad "uninstall order: the held application did not go once released"
+mkapps uw1 duw 1
+out="$(K -n uw1 delete compositiondefinitions.core.krateo.io duw --wait=false 2>&1)"; rc=$?
+expect_refused "uninstall order (3): a new application created between the two steps" "while 1 applications of it exist" "$out"
+K -n apps-duw delete "$RU.composition.krateo.io" a0 --wait=false >/dev/null 2>&1
+poll 240 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster get $RU.composition.krateo.io -A --no-headers 2>/dev/null | wc -l | tr -d ' ')\" = 0 ]" || bad "uninstall order: the new application did not go"
+out="$(K -n uw1 delete compositiondefinitions.core.krateo.io duw --wait=false 2>&1)"; rc=$?
+[ "$rc" = 0 ] && ok "uninstall order (2): with every application gone the definition's delete goes through" || bad "uninstall order (2): $out"
+poll 400 gone uw1 duw && ok "the definition is gone" || bad "uninstall order: the definition is still there"
+poll 300 sh -c "! kubectl --kubeconfig $kc --context kind-$cluster get crd $RU.composition.krateo.io" && ok "uninstall order: the generated CRD is gone too" || bad "uninstall order: the CRD is still there"
+left="$(K -n apps-duw get configmap --no-headers 2>/dev/null | grep -v kube-root-ca | wc -l | tr -d ' ')"
+[ "$left" = 0 ] && ok "uninstall order: nothing of the applications is left (no release object)" || bad "uninstall order: $left object(s) left in the applications' namespace"
+# two definitions of one kind deleted at the same moment: each may count the other as its successor
+mkchart bp-sim; mkdef s1 dsa bp-sim || die "definition dsa"; mkdef s2 dsb bp-sim || die "definition dsb"; mkapps s1 dsa 2; RSIM="$(dget s1 dsa '{.status.resource}')"
+( K -n s1 delete compositiondefinitions.core.krateo.io dsa --wait=false > "$work/sim-a.txt" 2>&1; echo $? >> "$work/sim-a.txt" ) </dev/null & pa=$!
+( K -n s2 delete compositiondefinitions.core.krateo.io dsb --wait=false > "$work/sim-b.txt" 2>&1; echo $? >> "$work/sim-b.txt" ) </dev/null & pb=$!
+wait "$pa" "$pb"; sleep 2
+ra="$(tail -n 1 "$work/sim-a.txt")"; rb="$(tail -n 1 "$work/sim-b.txt")"
+echo "simultaneous delete of two definitions of one kind: a rc=$ra ($(head -n 1 "$work/sim-a.txt" | cut -c1-120)); b rc=$rb ($(head -n 1 "$work/sim-b.txt" | cut -c1-120))" | tee "$work/out/simultaneous.txt"
+if [ "$ra" = 0 ] && [ "$rb" = 0 ]; then echo "OPEN LIMIT: both deletes were accepted at the same moment (each counted the other as its successor)"; echo "OPEN LIMIT: both accepted" >> "$work/out/simultaneous.txt"; ok "simultaneous deletes: measured (see the open limit above)"; else ok "simultaneous deletes: at most one went through"; fi
 
 # ---------- 2. namespace deletion with the definition's namespace holding the definition and the applications elsewhere
 mkchart bp-ns; mkdef nsdef dn bp-ns || die "definition dn"; mkapps nsdef dn 2; RN="$(dget nsdef dn '{.status.resource}')"
