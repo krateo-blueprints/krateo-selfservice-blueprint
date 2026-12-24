@@ -296,7 +296,7 @@ h upgrade --install restore-check "$S/chart" --namespace restore-check-system --
 
 # krateo-audit-worm's own scripts, rendered from the chart at the pinned commit (the same ConfigMap the platform has in krateo-system)
 OBS_COMMIT=afeea2cbe292c92dfa11be510e285d42b3cb3fea
-curl -fsSL "https://codeload.github.com/krateo-platformops/observability/tar.gz/$OBS_COMMIT" | tar xz -C "$S" || { fail "fetch the audit-worm chart"; exit 1; }
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "https://codeload.github.com/krateo-platformops/observability/tar.gz/$OBS_COMMIT" -o "$S/obs.tgz" && tar xzf "$S/obs.tgz" -C "$S" || { fail "fetch the audit-worm chart"; exit 1; }
 h template aw "$S/observability-$OBS_COMMIT/charts/krateo-audit-worm" --namespace krateo-system -s templates/configmap-scripts.yaml > "$S/aw-scripts.yaml" 2>"$S/aw.err" \
   && grep -q 'verify.sh: |' "$S/aw-scripts.yaml" && pass "the audit-worm scripts ConfigMap rendered from its chart" || { cat "$S/aw.err"; head -20 "$S/aw-scripts.yaml"; fail "render the audit-worm scripts"; exit 1; }
 sed -E 's/^  name: .*-scripts$/  name: krateo-audit-worm-scripts/' "$S/aw-scripts.yaml" | k apply -f - >/dev/null && pass "and applied under the name the platform uses" || { fail "apply the scripts"; exit 1; }

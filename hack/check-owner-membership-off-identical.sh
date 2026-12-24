@@ -17,7 +17,7 @@ stamp "$W/base"; stamp "$W/new"
 helm template p "$W/new/child-platform-profile-crd" | kubectl apply -f - >/dev/null
 for _ in $(seq 1 30); do kubectl get crd childplatformprofiles.selfservice.krateo.io >/dev/null 2>&1 && break; sleep 1; done
 sleep 3; helm template p "$W/new/child-platform-profile" -s templates/profile.yaml | kubectl apply -f - >/dev/null
-curl -fsSL https://raw.githubusercontent.com/krateo-platformops/identity-lifecycle/0.22.0/crds/identity.krateo.io_groupmemberships.yaml | kubectl apply -f - >/dev/null
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 https://raw.githubusercontent.com/krateo-platformops/identity-lifecycle/0.22.0/crds/identity.krateo.io_groupmemberships.yaml | kubectl apply -f - >/dev/null
 kubectl wait --for=condition=Established crd/groupmemberships.identity.krateo.io --timeout=60s >/dev/null
 kubectl create namespace krateo-system >/dev/null 2>&1 || true
 sed "s|__POSTGRES_IMAGE__|$(cat "$(dirname "$0")/../chart/files/postgres-image.preview")|" <<'YAML' | kubectl apply -f - >/dev/null

@@ -1,0 +1,56 @@
+suite: clean-up-check Alerts
+templates:
+  - templates/alerts.yaml
+values:
+  - ../ci/render-values.yaml
+release:
+  namespace: krateo-system
+tests:
+  - it: the first Alert names a policy that is not ok, or a run that could not read
+    documentIndex: 0
+    asserts:
+      - equal: {path: kind, value: Alert}
+      - equal: {path: metadata.name, value: clean-up-policy-overdue}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: spec.interval, value: 1h}
+      - equal: {path: spec.threshold, value: 1}
+      - equal: {path: spec.thresholdType, value: above}
+      - equal: {path: spec.maintenancePolicy, value: Ignore}
+      - equal: {path: spec.severity, value: High}
+      - equal:
+          path: spec.where
+          value: "ServiceName = 'krateo-clean-up-check' AND ResourceAttributes['k8s.namespace.name'] = 'krateo-system' AND ((JSONExtractString(Body, 'event') = 'krateo.cleanup.policy' AND JSONExtractString(Body, 'result') NOT IN ('ok', 'suspended')) OR (JSONExtractString(Body, 'event') = 'krateo.cleanup.run' AND JSONExtractString(Body, 'result') = 'unknown'))"
+      - matchRegex: {path: spec.runbook, pattern: 'restart the Kyverno clean-up controller'}
+      - matchRegex: {path: spec.description, pattern: 'Kyverno 1.19.2 may stop sweeping after a failed sweep'}
+  - it: the second Alert fires when no successful run line is in the last three runs, counted over the own namespace
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.name, value: clean-up-check-silent}
+      - equal: {path: spec.interval, value: 15m}
+      - equal: {path: spec.thresholdType, value: below}
+      - equal: {path: spec.threshold, value: 1}
+      - equal:
+          path: spec.where
+          value: "(SELECT count() FROM otel_logs WHERE ServiceName = 'krateo-clean-up-check' AND ResourceAttributes['k8s.namespace.name'] = 'krateo-system' AND JSONExtractString(Body, 'event') = 'krateo.cleanup.run' AND JSONExtractString(Body, 'result') IN ('success', 'kinds_not_served') AND Timestamp >= now() - INTERVAL 2700 SECOND) > 0"
+  - it: the look-back follows the interval and the number of runs
+    set: {everyMinutes: 10, alerts: {silentAfterRuns: 4}}
+    documentIndex: 1
+    asserts:
+      - matchRegex: {path: spec.where, pattern: 'INTERVAL 2400 SECOND'}
+  - it: the namespace of the lines follows the release, the namespace of the Alerts follows the value
+    release: {namespace: platform}
+    set: {alerts: {namespace: monitoring}}
+    asserts:
+      - equal: {path: metadata.namespace, value: monitoring}
+        documentIndex: 0
+      - matchRegex: {path: spec.where, pattern: "k8s.namespace.name'\\] = 'platform'"}
+        documentIndex: 0
+  - it: neither Alert carries a Handlebars bracket or an at-word, and the message fits HyperDX
+    asserts:
+      - notMatchRegex: {path: spec.runbook, pattern: '\{\{'}
+      - notMatchRegex: {path: spec.runbook, pattern: '(^|\s)@[A-Za-z]'}
+      - notMatchRegex: {path: spec.description, pattern: '\{\{'}
+  - it: the Alerts can be switched off, the CronJob stays
+    set: {alerts: {enabled: false}}
+    asserts:
+      - hasDocuments: {count: 0}

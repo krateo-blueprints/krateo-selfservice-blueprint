@@ -51,6 +51,21 @@ type S3 struct {
 	hc          *http.Client // the conditional PUT of CondGCSGeneration, which minio-go cannot send
 }
 
+// The S3 client retries a request that the store refuses with a retryable answer (5xx, 429, a dropped connection) with growing, random
+// pauses. minio-go's own defaults (10 tries, pauses capped at 1 s) give up after 8.4 s at most; an in-cluster store that restarts or loses
+// its key service refuses for 10 to 15 s, so a run failed objects that the next second would have written. With a cap of 5 s and 20 tries
+// the pauses add up to 41 s on average and 81 s at most, so one request survives a refusal of 15 s, and a store that stays down still ends
+// the request in under 90 s (plus the time of the 20 answers). These are minio-go's package settings, set once, before any client exists.
+const (
+	retryTries = 20
+	retryCap   = 5 * time.Second
+)
+
+func init() {
+	minio.MaxRetry = retryTries
+	minio.DefaultRetryCap = retryCap
+}
+
 // NewS3 builds a client. It makes no request.
 func NewS3(e Endpoint) (*S3, error) {
 	u, err := url.Parse(e.URL)

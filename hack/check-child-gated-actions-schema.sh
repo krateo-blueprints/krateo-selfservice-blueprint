@@ -5,7 +5,7 @@
 set -euo pipefail
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL https://raw.githubusercontent.com/krateo-platformops/installer/main/chart/values.schema.json -o "$tmp/schema.json"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 https://raw.githubusercontent.com/krateo-platformops/installer/main/chart/values.schema.json -o "$tmp/schema.json"
 . "$(dirname "$0")/lib-profile.sh"
 # gatedActions is platform-wide: it is set in the ChildPlatformProfile, the render reads it from there.
 base=(--set instanceName=ci --set childAdmin.username=ci-admin)

@@ -84,11 +84,11 @@ echo "chart's own ESO: $eso_name $eso_ver from $eso_repo, release $eso_rel in $e
 
 # --- 2. the installer the chart pins, and what it installs for the desk ---------------------------
 iver="$(jq -r .installer.chart.version "$work/on.json")"
-tok="$(curl -fsS "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | jq -r .token)"
-digest="$(curl -fsS -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.manifest.v1+json" \
+tok="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | jq -r .token)"
+digest="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.manifest.v1+json" \
   "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$iver" | jq -r '.layers[0].digest')"
 mkdir "$work/installer"
-curl -fsSL -H "Authorization: Bearer $tok" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$digest" | tar -xz -C "$work/installer"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -H "Authorization: Bearer $tok" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$digest" -o "$work/installer.tgz" && tar -xzf "$work/installer.tgz" -C "$work/installer" || { echo "could not download and unpack the installer chart" >&2; exit 1; }
 python3 -I - "$work" <<'PY'
 import sys, yaml, json
 w = sys.argv[1]

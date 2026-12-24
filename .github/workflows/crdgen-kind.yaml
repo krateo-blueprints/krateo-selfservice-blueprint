@@ -58,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           f="helm-${HELM_VERSION}-linux-amd64.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/$f" "https://get.helm.sh/$f"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o "$RUNNER_TEMP/$f" "https://get.helm.sh/$f"
           echo "${HELM_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/helm-bin"
           tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/helm-bin" --strip-components=1 linux-amd64/helm

@@ -13,12 +13,12 @@ cp -r chart "$stamped"
 sed -i.bak 's/CHART_VERSION/0.0.1/' "$stamped/Chart.yaml" && rm "$stamped/Chart.yaml.bak"
 bash hack/profile-shim.sh "$stamped"
 ver="$(profile_value childKrateo.installer.version)"
-tok="$(curl -fsS "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
+tok="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
 auth=(-H "Authorization: Bearer $tok")
-digest="$(curl -fsS "${auth[@]}" -H "Accept: application/vnd.oci.image.manifest.v1+json" \
+digest="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "${auth[@]}" -H "Accept: application/vnd.oci.image.manifest.v1+json" \
   "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$ver" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["layers"][0]["digest"])')"
 mkdir "$tmp/installer"
-curl -fsSL "${auth[@]}" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$digest" -o "$tmp/installer.tgz"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "${auth[@]}" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$digest" -o "$tmp/installer.tgz"
 tar -xzf "$tmp/installer.tgz" -C "$tmp/installer"
 pins="$tmp/installer/installer/files/component-pins.min.yaml"
 echo "child installer pin: $ver"

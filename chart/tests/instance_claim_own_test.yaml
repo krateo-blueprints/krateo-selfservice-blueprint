@@ -1,0 +1,60 @@
+# the claim already held by this release
+suite: "instance claim"
+templates:
+  - templates/instance-claim.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+  upgrade: false
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        agents-enabled: "true"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data: {default-llm-plan: trial}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        uid: uid-tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: acme-llm-client, namespace: tenant-acme}
+      data: {apiKey: a2V5LW9uZS0wMTIzNDU2Nzg5LTAxMjM0NTY3ODktMDEyMzQ1Njc4OS1hYg==}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: acme-instance-claim
+        namespace: krateo-system
+        annotations: {meta.helm.sh/release-name: acme, meta.helm.sh/release-namespace: tenant-acme}
+tests:
+  - it: renders one ConfigMap in the broker namespace, labelled with its purpose and holding no data
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: kind, value: ConfigMap}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: 'metadata.labels["krateo.io/purpose"]', value: instance-claim}
+      - notExists: {path: data}

@@ -1,0 +1,20 @@
+apiVersion: v2
+# clean-up-check: reports clean-up policies that haven't run on their schedule. A CronJob reads the Kyverno DeletingPolicies and
+# NamespacedDeletingPolicies, prints one JSON line per policy and one line per run, and two Alerts read those lines. A PLATFORM
+# singleton, off by default. See README.md. Released by this repo's release workflow; not indexed.
+name: clean-up-check
+description: "Reports clean-up policies that haven't run on their schedule: a read-only CronJob and two Alerts."
+type: application
+version: CHART_VERSION
+kubeVersion: ">=1.30.0-0"
+home: https://krateo.io
+keywords:
+  - krateo
+  - clean-up
+  - kyverno
+  - retention
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
+annotations:
+  krateo.io/category: operations
+  krateo.io/maturity: alpha

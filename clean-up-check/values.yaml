@@ -1,0 +1,85 @@
+# clean-up-check: reports clean-up policies that haven't run on their schedule. Off by default: nothing is rendered until it is switched on.
+# Switch the CronJob on only where Kyverno's clean-up policies are installed; switch the Alerts on only where the Alert kind
+# (alerts.observability.krateo.io) is installed. The two are independent, and the chart renders with either, both or neither.
+enabled: false
+
+# A run every this many minutes (1 to 59): a stopped policy is wanted within the hour, and a run is two LISTs and two discovery
+# documents. The CronJob schedule is "*/N * * * *", and the second Alert looks back silentAfterRuns of these.
+everyMinutes: 15
+suspend: false
+# The whole run, enforced by Kubernetes. Each kubectl call is also bounded from outside (timeout), never by a kubectl flag: a
+# --request-timeout flag makes kubectl ignore the in-cluster configuration.
+activeDeadlineSeconds: 300
+kubectlTimeoutSeconds: 60
+
+# A policy is overdue when it has not run within this many runs of ITS OWN schedule (Kyverno 1.19.2 may stop sweeping after a failed
+# sweep). 3 is the contract of the Alerts below.
+overdueAfterRuns: 3
+
+# Whose rights the check asks about: Kyverno's clean-up controller (its defaults). For every policy the check asks, with a
+# SubjectAccessReview, whether this account may list AND delete what the policy matches; a policy it may not serve is not_permitted.
+cleanupController:
+  serviceAccount: kyverno-cleanup-controller
+  namespace: kyverno
+
+rbac:
+  create: true
+serviceAccount:
+  create: true
+  name: ""
+
+# Egress: DNS and the Kubernetes API server, nothing else. Off by default. apiServerCidrs may stay empty: the API server
+# port is then allowed to any address (a rule by address does not reach the API server with every network plugin).
+networkPolicy:
+  enabled: false
+  dnsPeers: []
+  apiServerCidrs: []
+  apiServerPort: 443
+
+# kubectl, jq and a shell, pinned by digest; not ours (the image restore-check runs).
+image:
+  repository: docker.io/alpine/k8s
+  tag: "1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887"
+  pullPolicy: IfNotPresent
+
+successfulJobsHistoryLimit: 1
+failedJobsHistoryLimit: 3
+
+resources:
+  limits:
+    cpu: 200m
+    memory: 128Mi
+  requests:
+    cpu: 20m
+    memory: 32Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 65534
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+# The two Alerts over the lines of the check. Needs the Alert kind; renders only when the CronJob is on too (without its lines the
+# second Alert would fire for ever).
+alerts:
+  enabled: false
+  # The namespace the alert provider reads.
+  namespace: krateo-system
+  # (a) a policy is overdue or unknown
+  overdue:
+    severity: High
+    interval: 1h
+  # (b) the check itself is silent: no successful run line in the last silentAfterRuns runs of the schedule
+  silent:
+    severity: Medium
+    interval: 15m
+  silentAfterRuns: 3
+
+nameOverride: ""
+fullnameOverride: ""

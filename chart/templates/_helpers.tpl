@@ -1295,6 +1295,30 @@ A duration like 720h, 90m, 30s or 1h30m (or 0) as whole seconds. Anything else f
 {{- end -}}
 
 {{/*
+The instance name guard: a platform name that another customer already uses is refused at render. Called with
+(list $ apiVersion kind namespace name), it reads the live object (a lookup; only its metadata is read, never its data) and fails when the
+object carries Helm's marks meta.helm.sh/release-name or meta.helm.sh/release-namespace and either names another release. Nothing of the other
+release goes into the message. Not refused: no live object (a first install, a CI render with no cluster), an object of this release, and an
+object with neither mark (it is adopted, as before). A kind the cluster doesn't serve (no Alert CRD) has no object to find, so it isn't looked up.
+*/}}
+{{- define "selfservice-krateo.instanceNameGuard" -}}
+{{- $root := index . 0 -}}
+{{- $av := index . 1 -}}
+{{- $o := dict -}}
+{{- if or (not (contains "/" $av)) ($root.Capabilities.APIVersions.Has (printf "%s/%s" $av (index . 2))) -}}
+{{-   $o = lookup $av (index . 2) (index . 3) (index . 4) -}}
+{{- end -}}
+{{- if $o -}}
+{{-   $a := (($o.metadata | default dict).annotations) | default dict -}}
+{{-   $rn := index $a "meta.helm.sh/release-name" | default "" -}}
+{{-   $rns := index $a "meta.helm.sh/release-namespace" | default "" -}}
+{{-   if or (and $rn (ne $rn $root.Release.Name)) (and $rns (ne $rns $root.Release.Namespace)) -}}
+{{-     fail "instanceName is already used by another platform: choose another instanceName" -}}
+{{-   end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 LLM client key rotation, per tenant, automatic (docs/llm-key-rotation.md). External Secrets makes the NEXT key (a Password generator and an
 ExternalSecret, refreshInterval from childKrateo.agents._rotationRefresh) into the staging Secret <cluster>-llm-client-next; the host Secret
 <cluster>-llm-client, the one the child is synced from, stays the chart's own, so the child never holds a key the gateway has not accepted yet.
@@ -1323,6 +1347,8 @@ Sets on .Values.childKrateo.agents: clientKey (what the host Secret holds), _rot
 {{- $brokerNs := $agents.parentBrokerNamespace -}}
 {{- $inst := .Values.instanceName -}}
 {{- $names := dict "a" (printf "%s-llm-client-key" $c) "b" (printf "%s-llm-client-key-b" $c) -}}
+{{- /* The instance name guard (selfservice-krateo.instanceNameGuard) comes first. */ -}}
+{{- range $slot, $n := $names -}}{{- include "selfservice-krateo.instanceNameGuard" (list $ "v1" "Secret" $brokerNs $n) -}}{{- end -}}
 {{- $refreshS := int (include "selfservice-krateo.durationSeconds" (list "llm-key-refresh-interval" $agents._rotationRefresh)) -}}
 {{- $graceS := int (include "selfservice-krateo.durationSeconds" (list "llm-key-grace-window" $agents._rotationGrace)) -}}
 {{- if and (ne $refreshS 0) (lt $refreshS 60) -}}

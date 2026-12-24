@@ -114,7 +114,7 @@ for REL in $RELEASES; do
   k delete ns tenant-acme tenant-ada --ignore-not-found --wait=true >/dev/null 2>&1
   k -n krateo-user-layouts delete configmap,role,rolebinding --all >/dev/null 2>&1
   rm -rf "$WORK/o" "$WORK/old"; mkdir -p "$WORK/o" "$WORK/old"
-  if curl -fsSL "https://codeload.github.com/krateo-blueprints/krateo-selfservice-blueprint/tar.gz/refs/tags/$REL" -o "$WORK/old.tgz" 2>/dev/null \
+  if curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "https://codeload.github.com/krateo-blueprints/krateo-selfservice-blueprint/tar.gz/refs/tags/$REL" -o "$WORK/old.tgz" 2>/dev/null \
      && tar -xzf "$WORK/old.tgz" -C "$WORK/o" --strip-components=1 && prep "$WORK/o" "$WORK/old" \
      && inst tenant-onboarding "$WORK/old/tenant-onboarding" -n krateo-system --set-json 'tenantGroups=["/tenants"]' \
      && inst user-layouts "$WORK/old/user-layouts" -n krateo-system; then NOK=$((NOK+1))

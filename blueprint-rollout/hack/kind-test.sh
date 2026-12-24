@@ -189,6 +189,10 @@ chk "a rejection without the level group is a 403 with the marker" "403 yes" "$(
 expect allow "an ordinary write of the record without the level group goes through" -- asNoLevel patch configmap blueprint-record-m1 --type merge -p '{"data":{"note":"x"}}'
 out="$(K -n "$ns" --as "$me" --as-group "$appr" --as-group krateo:principal:delegated --as-group krateo:loa:2 patch configmap blueprint-record-m1 --type merge -p "$APP" 2>&1 || true)"
 if [[ "$out" != *"$MARK"* && "$out" == *"only rollout approvers can approve a blueprint version"* ]]; then pass=$((pass+1)); echo "ok   a delegated credential is not asked for the level: rule 14 refuses it"; else fail=$((fail+1)); echo "FAIL a delegated credential: $(head -c 300 <<<"$out")"; fi
+# Rule 62: m1's submission is undecided and was made by reg-user; an approver who is not its submitter cannot change its package data, its submitter can.
+USAGE='[{"name":"cpu","unit":"core","kind":"gauge"}]'
+expect "deny:waiting for a decision and was submitted by someone else" "an approver cannot change another person's undecided submission (reject it first)" -- asU -n "$ns" patch configmap blueprint-record-m1 --type merge -p "{\"data\":{\"chart.usage\":\"$(printf '%s' "$USAGE" | sed 's/"/\\"/g')\",\"chart.by\":\"$me\",\"chart.at\":\"2026-12-24T09:00:00Z\"}}"
+expect allow "its submitter changes it" -- K -n "$ns" --as reg-user patch configmap blueprint-record-m1 --type merge -p "{\"data\":{\"chart.usage\":\"$(printf '%s' "$USAGE" | sed 's/"/\\"/g')\",\"chart.at\":\"2026-12-24T09:30:00Z\"}}"
 # Installing or removing (rules 52 to 61): the same VAP, its own capability and text; the record guard's install rules decide the rest.
 INS='{"data":{"install.state":"present","install.by":"'"$me"'","install.at":"2026-12-23T20:00:00Z","install.presentBy":"'"$me"'","install.presentAt":"2026-12-23T20:00:00Z"}}'
 IMARK="krateo:step-up-required acr=gold capability=blueprint.install.decide; Installing or removing a blueprint"
@@ -220,6 +224,23 @@ expect allow "approver 2 makes it present again once Automatic is cleared" -- iw
 expect "deny:$OTHER" "no install.targets means every customer: going from none to a list by the same person is refused" -- iw asV "$v" 6 '"install.targets":"[\"east\"]"'
 expect allow "the other approver may narrow it to a list" -- iw asU "$me" 7 '"install.targets":"[\"east\"]"'
 expect allow "from a list back to none (every customer) needs no second person" -- iw asU "$me" 8 '"install.targets":null'
+# The exact answer a browser gets (HTTP code and body) for the four kinds of refusal, through kubectl proxy with impersonation. Printed, not asserted.
+rawpatch() { # <label> <record> <patch json> <kubectl impersonation args...>
+  local label=$1 rec=$2 body=$3 port=$((18080 + RANDOM % 1000)) pid out code; shift 3
+  K "$@" proxy --port="$port" >/dev/null 2>&1 & pid=$!
+  sleep 3
+  out="$(curl -s -o /tmp/raw.body -w '%{http_code}' -X PATCH -H 'Content-Type: application/merge-patch+json' --data "$body" "http://127.0.0.1:$port/api/v1/namespaces/$ns/configmaps/$rec" || true)"
+  echo "RAW $label: HTTP $out"; echo "RAW $label: $(tr -d '\n' </tmp/raw.body | head -c 900)"
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
+}
+rawpatch "rule 54 (delegated credential, install.*)" blueprint-record-m1 "$INS" --as "$me" --as-group "$appr" --as-group krateo:principal:delegated --as-group krateo:loa:2
+rawpatch "rule 61 (install on a record without an approval)" blueprint-record-m1 "$INS" --as "$me" --as-group "$appr" --as-group krateo:loa:2
+rawpatch "rule 60 (same person sets Automatic)" blueprint-record-web '{"data":{"install.upgradePolicy":"Automatic","install.by":"'"$v"'","install.at":"2026-12-24T01:09:00Z"}}' --as "$v" --as-group "$appr" --as-group krateo:loa:2
+rawpatch "step-up policy (install without the level group)" blueprint-record-m1 "$INS" --as "$me" --as-group "$appr"
+# Who writes a RECORD: the managers in metadata.managedFields of two records (names, operation and the data keys each owns). Printed, not asserted.
+for rec in blueprint-record-m1 blueprint-record-web; do
+  K -n "$ns" get configmap "$rec" -o json --show-managed-fields | jq -r --arg r "$rec" '.metadata.managedFields[] | "MANAGED \($r): \(.manager) \(.operation) \(.subresource // "-") keys=\((.fieldsV1["f:data"] // {}) | keys | map(ltrimstr("f:")) | join(","))"' || true
+done
 # Controls: the checks above must see a policy that is broken or absent.
 K patch validatingadmissionpolicy krateo-blueprint-record-decision-level --type json -p '[{"op":"remove","path":"/spec/validations/0/reason"}]' >/dev/null
 sleep 3

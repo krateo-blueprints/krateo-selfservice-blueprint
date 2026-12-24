@@ -108,6 +108,9 @@ sets:
         # (instanceSidecarConfiguration.env): the plugin's documented workaround for S3-compatible stores (Google Cloud Storage)
         # that reject boto3's default checksums. Same switch as the Keycloak blueprint's recovery-only store.
         checksumsWhenRequired: false
+        # The sidecar's S3 client (boto3) tries a request this many times in standard retry mode, with growing, random pauses (about a minute in all
+        # at 10), so a store that refuses for a few seconds, or a pause of 15 seconds in a wave of restarts, does not fail the restore. Its default is 5.
+        maxAttempts: 10
     # The serverName of the source cluster in the backup (the path under destinationPath that holds its base backups and WAL).
     serverName: ""
     # The SOURCE Cluster: the one thing the test reads from it (a `get` of the Cluster, in this namespace only) is its status.image, the
