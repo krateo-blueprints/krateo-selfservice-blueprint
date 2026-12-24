@@ -28,7 +28,7 @@ createRecordNamespace: true
 # supplies the names of its own components here, so a blueprint cannot shadow one.
 reservedNames: []
 
-# A read-only ConfigMap the portal reads (key approverGroups, a JSON array), rendered from approverGroups below so
+# A read-only ConfigMap the portal reads (keys approverGroups and gatedActionLevels, each a JSON array), rendered from approverGroups below so
 # the policies and the portal share one source. It lives in settingsNamespace, NOT in recordNamespace: approvers
 # hold `patch` on every ConfigMap in recordNamespace (RBAC has no name prefix match), so anything else there would
 # be theirs to edit, including the list of approver groups. The chart refuses settingsNamespace == recordNamespace.
