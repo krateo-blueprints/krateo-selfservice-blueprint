@@ -12,9 +12,11 @@
 {{- if gt (include "break-glass.seconds" .Values.defaultDuration | int) 14400 -}}{{- fail "break-glass: defaultDuration is longer than 4h" -}}{{- end -}}
 {{- if lt (include "break-glass.seconds" .Values.defaultDuration | int) (include "break-glass.minSeconds" . | int) -}}{{- fail "break-glass: defaultDuration is shorter than the shortest grant" -}}{{- end -}}
 {{- $seen := dict -}}
+{{- $n := 0 -}}
 {{- range .Values.scopes -}}
-{{- if hasKey $seen .name -}}{{- fail (printf "break-glass: scope %q is declared twice" .name) -}}{{- end -}}
+{{- if hasKey $seen .name -}}{{- fail (printf "break-glass: scopes[%d].name is the name of an earlier scope: each scope needs its own name" (int $n)) -}}{{- end -}}
 {{- $_ := set $seen .name true -}}
+{{- $n = add1 $n -}}
 {{- end -}}
 {{- end }}
 {{- /* The shortest grant: 1m, or 10s only with the test-only override. */}}
@@ -61,7 +63,7 @@ refused: those are platform identities or wildcards, never a set of admins.
 {{- if not .Values.adminGroups -}}{{- fail "break-glass: adminGroups must name at least one group" -}}{{- end -}}
 {{- range .Values.adminGroups -}}
 {{- if or (not .) (hasPrefix "system:" .) (hasPrefix "krateo:" .) (contains "*" .) -}}
-{{- fail (printf "break-glass: adminGroups: %q is refused (it must be non-empty, and system:* groups, krateo:* groups and * are never admins)" .) -}}
+{{- fail "break-glass: adminGroups: an entry is refused (it must be non-empty, and system:* groups, krateo:* groups and * are never admins). Remove it from the list" -}}
 {{- end -}}
 {{- end -}}
 {{- toJson .Values.adminGroups -}}
@@ -77,7 +79,7 @@ refused: those are platform identities or wildcards, never a set of admins.
 {{- $g := .Values.portal.adminGroups | default (include "break-glass.adminGroups" . | fromJsonArray) -}}
 {{- range $g -}}
 {{- if or (hasPrefix "system:" .) (contains "*" .) -}}
-{{- fail (printf "break-glass: portal.adminGroups: %q is refused (system:* groups and * are never granted the admin page)" .) -}}
+{{- fail "break-glass: portal.adminGroups: an entry is refused (system:* groups and * are never granted the admin page). Remove it from the list" -}}
 {{- end -}}
 {{- end -}}
 {{- toJson $g -}}
@@ -87,7 +89,7 @@ refused: those are platform identities or wildcards, never a set of admins.
 {{- range .Values.portal.durations -}}
 {{- $s := include "break-glass.seconds" . | int -}}
 {{- if or (gt $s 14400) (lt $s (include "break-glass.minSeconds" $ | int)) -}}
-{{- fail (printf "break-glass: portal.durations: %q is outside the shortest grant and 4h" .) -}}
+{{- fail "break-glass: portal.durations: an entry is outside the shortest grant and 4h. Change or remove it" -}}
 {{- end -}}
 {{- end -}}
 {{- if not (has .Values.defaultDuration .Values.portal.durations) -}}

@@ -1,98 +1,121 @@
 {{- /*
-Every refusal of the chart, in one place, so each reads the same: it names the value and says what to do. Renders nothing.
+Every refusal of the chart, in one place, so each reads the same: it names the field and says what is allowed and what to do. It never prints a value that
+was typed (a name, an address), only the position of the entry (jobs[N], counted here). Renders nothing.
 */ -}}
 {{- $np := .Values.networkPolicy | default dict -}}
 {{- $api := $np.apiServer | default dict -}}
+{{- $n := 0 -}}
 {{- range $c := $np.dnsCIDRs | default list -}}
-{{-   with include "backup-copy.cidrProblem" $c -}}{{- fail (printf "networkPolicy.dnsCIDRs: %q %s" $c .) -}}{{- end -}}
+{{-   $p := include "backup-copy.cidrProblem" $c -}}
+{{-   if $p -}}{{- fail (printf "networkPolicy.dnsCIDRs[%d] %s" (int $n) $p) -}}{{- end -}}
+{{-   $n = add1 $n -}}
 {{- end -}}
+{{- $n = 0 -}}
 {{- range $c := $api.cidrs | default list -}}
-{{-   with include "backup-copy.cidrProblem" $c -}}{{- fail (printf "networkPolicy.apiServer.cidrs: %q %s. Use the address from `kubectl get endpoints kubernetes` (the control plane, as the CNI sees it after translation)" $c .) -}}{{- end -}}
+{{-   $p := include "backup-copy.cidrProblem" $c -}}
+{{-   if $p -}}{{- fail (printf "networkPolicy.apiServer.cidrs[%d] %s. Use the address from `kubectl get endpoints kubernetes` (the control plane, as the CNI sees it after translation)" (int $n) $p) -}}{{- end -}}
+{{-   $n = add1 $n -}}
 {{- end -}}
+{{- $n = 0 -}}
 {{- range $t := $api.to | default list -}}
 {{-   if $t.ipBlock -}}
-{{-     with include "backup-copy.cidrProblem" ($t.ipBlock.cidr | default "") -}}{{- fail (printf "networkPolicy.apiServer.to[].ipBlock.cidr: %q %s. Use the address from `kubectl get endpoints kubernetes` (the control plane, as the CNI sees it after translation)" ($t.ipBlock.cidr | default "") .) -}}{{- end -}}
+{{-     $p := include "backup-copy.cidrProblem" ($t.ipBlock.cidr | default "") -}}
+{{-     if $p -}}{{- fail (printf "networkPolicy.apiServer.to[%d].ipBlock.cidr %s. Use the address from `kubectl get endpoints kubernetes` (the control plane, as the CNI sees it after translation)" (int $n) $p) -}}{{- end -}}
 {{-   end -}}
+{{-   $n = add1 $n -}}
 {{- end -}}
 {{- $seen := dict -}}
 {{- $es := dict -}}
+{{- $jn := 0 -}}
 {{- range $j := .Values.jobs -}}
-{{-   if hasKey $seen $j.name -}}{{ fail (printf "jobs: the name %q is used twice: each job is a CronJob named backup-copy-<name>" $j.name) }}{{- end -}}
+{{-   if hasKey $seen $j.name -}}{{ fail (printf "jobs[%d].name is the name of an earlier job: each job is a CronJob named backup-copy-<name>, so the names must differ" (int $jn)) }}{{- end -}}
 {{-   $_ := set $seen $j.name true -}}
 {{-   range $side := list "source" "destination" -}}
 {{-     $e := index $j $side -}}
 {{-     if include "backup-copy.hasUserinfo" ($e.endpoint | default "") -}}
-{{-       fail (printf "jobs[%s].%s.endpoint must not contain a user or password, use the Secret reference (credentialsSecretRef)" $j.name $side) -}}
+{{-       fail (printf "jobs[%d].%s.endpoint must not contain a user or password, use the Secret reference (credentialsSecretRef)" (int $jn) $side) -}}
 {{-     end -}}
 {{-     $d := include "backup-copy.externalSecret" $e -}}
 {{-     if $d -}}
 {{-       $def := fromJson $d -}}
 {{-       if not (and $def.storeName $def.accessKeyIdRemoteKey $def.secretAccessKeyRemoteKey) -}}
-{{-         fail (printf "jobs[%s].%s.externalSecret is enabled but storeRef.name, accessKeyIdRemoteKey and secretAccessKeyRemoteKey are all required: they say where the credential is read from" $j.name $side) -}}
+{{-         fail (printf "jobs[%d].%s.externalSecret is enabled but storeRef.name, accessKeyIdRemoteKey and secretAccessKeyRemoteKey are all required: they say where the credential is read from" (int $jn) $side) -}}
 {{-       end -}}
 {{-       if hasKey $es $def.name -}}
 {{-         if ne (index $es $def.name) $d -}}
-{{-           fail (printf "jobs[%s].%s.externalSecret: the Secret %q is declared twice with different definitions (another store, remote key or property, key name or refresh interval). One Secret has one ExternalSecret: make the two identical, or give the endpoints different Secret names" $j.name $side $def.name) -}}
+{{-           fail (printf "jobs[%d].%s.externalSecret: a Secret is declared twice with different definitions (another store, remote key or property, key name or refresh interval). One Secret has one ExternalSecret: make the two identical, or give the endpoints different Secret names" (int $jn) $side) -}}
 {{-         end -}}
 {{-       end -}}
 {{-       $_ := set $es $def.name $d -}}
 {{-     end -}}
 {{-     $eg := default dict $e.egress -}}
-{{-     $hint := "If the endpoint is on the public internet and publishes no address ranges, set egress.publicInternet: true (https only: the private, carrier-grade NAT and link-local ranges stay excluded)" -}}
-{{-     range $i, $c := $eg.cidrs | default list -}}
-{{-       with include "backup-copy.cidrProblem" $c -}}{{- fail (printf "jobs[%s].%s.egress.cidrs[%d] %s%s" $j.name $side $i . (ternary (printf ". %s" $hint) "" (contains "prefix length 0" .))) -}}{{- end -}}
+{{-     $hint := ". If the endpoint is on the public internet and publishes no address ranges, set egress.publicInternet: true (https only: the private, carrier-grade NAT and link-local ranges stay excluded)" -}}
+{{-     $i := 0 -}}
+{{-     range $c := $eg.cidrs | default list -}}
+{{-       $p := include "backup-copy.cidrProblem" $c -}}
+{{-       $tail := "" -}}{{- if contains "prefix length 0" $p -}}{{- $tail = $hint -}}{{- end -}}
+{{-       if $p -}}{{- fail (printf "jobs[%d].%s.egress.cidrs[%d] %s%s" (int $jn) $side (int $i) $p $tail) -}}{{- end -}}
+{{-       $i = add1 $i -}}
 {{-     end -}}
-{{-     range $i, $t := $eg.to | default list -}}
+{{-     $i = 0 -}}
+{{-     range $t := $eg.to | default list -}}
 {{-       if $t.ipBlock -}}
-{{-         with include "backup-copy.cidrProblem" ($t.ipBlock.cidr | default "") -}}{{- fail (printf "jobs[%s].%s.egress.to[%d].ipBlock.cidr %s%s" $j.name $side $i . (ternary (printf ". %s" $hint) "" (contains "prefix length 0" .))) -}}{{- end -}}
+{{-         $p := include "backup-copy.cidrProblem" ($t.ipBlock.cidr | default "") -}}
+{{-         $tail := "" -}}{{- if contains "prefix length 0" $p -}}{{- $tail = $hint -}}{{- end -}}
+{{-         if $p -}}{{- fail (printf "jobs[%d].%s.egress.to[%d].ipBlock.cidr %s%s" (int $jn) $side (int $i) $p $tail) -}}{{- end -}}
 {{-       end -}}
+{{-       $i = add1 $i -}}
 {{-     end -}}
 {{-     if $eg.publicInternet -}}
 {{-       if or $eg.cidrs $eg.to -}}
 {{-         $set := list -}}{{- if $eg.cidrs -}}{{- $set = append $set "cidrs" -}}{{- end -}}{{- if $eg.to -}}{{- $set = append $set "to" -}}{{- end -}}
-{{-         fail (printf "jobs[%s].%s.egress: publicInternet is true and %s is also set: publicInternet is the one rule 0.0.0.0/0 minus the private ranges, so it takes no other peer. Remove %s, or set publicInternet to false" $j.name $side (join " and " $set) (join " and " $set)) -}}
+{{-         fail (printf "jobs[%d].%s.egress: publicInternet is true and %s is also set: publicInternet is the one rule 0.0.0.0/0 minus the private ranges, so it takes no other peer. Remove %s, or set publicInternet to false" (int $jn) $side (join " and " $set) (join " and " $set)) -}}
 {{-       end -}}
 {{-       if not (hasPrefix "https://" $e.endpoint) -}}
-{{-         fail (printf "jobs[%s].%s.endpoint is not https: with egress.publicInternet the pod reaches the endpoint over the internet, and the credentials would cross it in clear. Use an https endpoint" $j.name $side) -}}
+{{-         fail (printf "jobs[%d].%s.endpoint is not https: with egress.publicInternet the pod reaches the endpoint over the internet, and the credentials would cross it in clear. Use an https endpoint" (int $jn) $side) -}}
 {{-       end -}}
-{{-       range $i, $c := $eg.exceptExtra | default list -}}
-{{-         with include "backup-copy.cidrProblem" $c -}}{{- fail (printf "jobs[%s].%s.egress.exceptExtra[%d] %s" $j.name $side $i .) -}}{{- end -}}
-{{-         if contains ":" $c -}}{{- fail (printf "jobs[%s].%s.egress.exceptExtra[%d] is IPv6: publicInternet is IPv4 only (0.0.0.0/0), so an exception must lie inside it" $j.name $side $i) -}}{{- end -}}
+{{-       $i = 0 -}}
+{{-       range $c := $eg.exceptExtra | default list -}}
+{{-         $p := include "backup-copy.cidrProblem" $c -}}
+{{-         if $p -}}{{- fail (printf "jobs[%d].%s.egress.exceptExtra[%d] %s" (int $jn) $side (int $i) $p) -}}{{- end -}}
+{{-         if contains ":" $c -}}{{- fail (printf "jobs[%d].%s.egress.exceptExtra[%d] is IPv6: publicInternet is IPv4 only (0.0.0.0/0), so an exception must lie inside it" (int $jn) $side (int $i)) -}}{{- end -}}
+{{-         $i = add1 $i -}}
 {{-       end -}}
 {{-     else if $eg.exceptExtra -}}
-{{-       fail (printf "jobs[%s].%s.egress.exceptExtra is set without publicInternet: it adds exceptions to the publicInternet rule and has no meaning alone. Set publicInternet: true or remove exceptExtra" $j.name $side) -}}
+{{-       fail (printf "jobs[%d].%s.egress.exceptExtra is set without publicInternet: it adds exceptions to the publicInternet rule and has no meaning alone. Set publicInternet: true or remove exceptExtra" (int $jn) $side) -}}
 {{-     end -}}
 {{-     if not (include "backup-copy.peers" $e | fromYamlArray) -}}
-{{-       fail (printf "jobs[%s].%s.egress needs cidrs or to: the NetworkPolicy lets the pod reach the endpoint host %s and nothing else, so it must be told where that is" $j.name $side (include "backup-copy.hostOf" $e.endpoint)) -}}
+{{-       fail (printf "jobs[%d].%s.egress needs cidrs or to: the NetworkPolicy lets the pod reach the endpoint host and nothing else, so it must be told where that is" (int $jn) $side) -}}
 {{-     end -}}
 {{-   end -}}
 {{-   if $j.source.conditionalWrite -}}
-{{-     fail (printf "jobs[%s].source.conditionalWrite: it is a property of the destination, which is what must refuse a replacement" $j.name) -}}
+{{-     fail (printf "jobs[%d].source.conditionalWrite: it is a property of the destination, which is what must refuse a replacement" (int $jn)) -}}
 {{-   end -}}
 {{-   if and (eq $j.layout "locked-versions") (not $j.destination.conditionalWrite) -}}
-{{-     fail (printf "jobs[%s].destination.conditionalWrite is required for layout locked-versions: ifNoneMatch (S3, RustFS, MinIO) or gcsGeneration (Google Cloud Storage). It says which create-only precondition the destination store enforces; it is not guessed from the endpoint" $j.name) -}}
+{{-     fail (printf "jobs[%d].destination.conditionalWrite is required for layout locked-versions: ifNoneMatch (S3, RustFS, MinIO) or gcsGeneration (Google Cloud Storage). It says which create-only precondition the destination store enforces; it is not guessed from the endpoint" (int $jn)) -}}
 {{-   end -}}
 {{-   if eq $j.layout "locked-versions" -}}
 {{-     $apiPeers := include "backup-copy.peers" (dict "egress" $.Values.networkPolicy.apiServer) | fromYamlArray -}}
 {{-     if eq ($.Values.networkPolicy.apiServerEgress | default "address") "port" -}}
 {{-       if $apiPeers -}}
-{{-         fail (printf "networkPolicy.apiServerEgress is port and networkPolicy.apiServer.cidrs or networkPolicy.apiServer.to is set for the locked-versions job %q: name the API server by address (apiServerEgress address) or by port alone, not both" $j.name) -}}
+{{-         fail (printf "networkPolicy.apiServerEgress is port and networkPolicy.apiServer.cidrs or networkPolicy.apiServer.to is set for the locked-versions job jobs[%d]: name the API server by address (apiServerEgress address) or by port alone, not both" (int $jn)) -}}
 {{-       end -}}
 {{-       if eq (int ($.Values.networkPolicy.apiServer.port | default 443)) 443 -}}
-{{-         fail (printf "networkPolicy.apiServerEgress is port for the locked-versions job %q and networkPolicy.apiServer.port is 443: a port without an address would open every HTTPS destination, so it is refused. Set networkPolicy.apiServer.port to the API server's own port" $j.name) -}}
+{{-         fail (printf "networkPolicy.apiServerEgress is port for the locked-versions job jobs[%d] and networkPolicy.apiServer.port is 443: a port without an address would open every HTTPS destination, so it is refused. Set networkPolicy.apiServer.port to the API server's own port" (int $jn)) -}}
 {{-       end -}}
 {{-     else if eq ($.Values.networkPolicy.apiServerEgress | default "address") "address" -}}
 {{-       if not $apiPeers -}}
-{{-         fail (printf "networkPolicy.apiServer needs cidrs or to for the locked-versions job %q: the copier holds a Lease, so its pod must reach the API server (the NetworkPolicy lets it reach nothing else); give the address of the kubernetes Service or of the control plane, and port if it is not 443. Where no address can name the API server (it is on every node, so a NetworkPolicy ipBlock never selects it), set networkPolicy.apiServerEgress to port and networkPolicy.apiServer.port to the API server's own port, which is not 443: the rule is then that one port to any destination" $j.name) -}}
+{{-         fail (printf "networkPolicy.apiServer needs cidrs or to for the locked-versions job jobs[%d]: the copier holds a Lease, so its pod must reach the API server (the NetworkPolicy lets it reach nothing else); give the address of the kubernetes Service or of the control plane, and port if it is not 443. Where no address can name the API server (it is on every node, so a NetworkPolicy ipBlock never selects it), set networkPolicy.apiServerEgress to port and networkPolicy.apiServer.port to the API server's own port, which is not 443: the rule is then that one port to any destination" (int $jn)) -}}
 {{-       end -}}
 {{-     else -}}
-{{-       fail (printf "networkPolicy.apiServerEgress is %q: it is address or port" $.Values.networkPolicy.apiServerEgress) -}}
+{{-       fail "networkPolicy.apiServerEgress must be address or port" -}}
 {{-     end -}}
 {{-   end -}}
 {{-   if and (eq ($j.destination.conditionalWrite | default "") "gcsGeneration") (not (hasPrefix "https://" $j.destination.endpoint)) -}}
-{{-     fail (printf "jobs[%s].destination.conditionalWrite gcsGeneration needs an https endpoint" $j.name) -}}
+{{-     fail (printf "jobs[%d].destination.conditionalWrite gcsGeneration needs an https endpoint" (int $jn)) -}}
 {{-   end -}}
 {{-   if and (eq $j.destination.endpoint $j.source.endpoint) (eq $j.destination.bucket $j.source.bucket) (eq (default "" $j.destination.prefix) (default "" $j.source.prefix)) -}}
-{{-     fail (printf "jobs[%s]: source and destination are the same bucket and prefix" $j.name) -}}
+{{-     fail (printf "jobs[%d]: source and destination are the same bucket and prefix" (int $jn)) -}}
 {{-   end -}}
+{{-   $jn = add1 $jn -}}
 {{- end -}}

@@ -1,0 +1,2 @@
+run: interrupted by signal 15
+vmctl run: id=vm-c89a865f5d6a minutes=1 cmd_exit=none results=skipped deleted=n/a exit=143
