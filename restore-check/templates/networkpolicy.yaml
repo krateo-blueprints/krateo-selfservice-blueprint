@@ -33,3 +33,107 @@ spec:
         - {protocol: TCP, port: {{ . }}}
         {{- end }}
 {{- end }}
+{{- if and .Values.enabled .Values.networkPolicy.enabled .Values.networkPolicy.keycloak.enabled .Values.sets.keycloak.enabled }}
+{{- /*
+The Keycloak copy (CloudNativePG pods, label cnpg.io/cluster=<name>) holds password hashes, the seeds of code apps and the realm's signing
+keys. This rule selects every pod in the scratch namespace that carries that label, the recovery job's pods included, so it covers a copy
+the moment its first pod exists (the rule is part of the namespace's objects, it does not wait for the copy). Ingress: only the database
+operator, and the copy's own pods. The run's job never connects to the database port: it reads the copy with `kubectl exec`, through the
+API server. Egress: DNS, the copy's own pods, the Kubernetes API (networkPolicy.keycloak.apiServerEgress) and the object store.
+*/}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restore-check-keycloak
+  namespace: {{ .Values.scratchNamespace }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: cnpg.io/cluster, operator: Exists}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.keycloak.operator.namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.keycloak.operator.podLabels | nindent 14 }}
+      ports:
+        {{- range .Values.networkPolicy.keycloak.operator.ports }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: cnpg.io/cluster, operator: Exists}
+  egress:
+    - ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - podSelector:
+            matchExpressions:
+              - {key: cnpg.io/cluster, operator: Exists}
+    {{- if eq .Values.networkPolicy.keycloak.apiServerEgress "address" }}
+    - to:
+        {{- range .Values.networkPolicy.keycloak.apiServerCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        {{- range .Values.networkPolicy.keycloak.apiServerPorts }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- else if eq .Values.networkPolicy.keycloak.apiServerEgress "port" }}
+    - ports:
+        {{- range .Values.networkPolicy.keycloak.apiServerPorts }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
+    {{- if .Values.sets.keycloak.live.enabled }}
+    - to:
+        {{- toYaml .Values.networkPolicy.keycloak.livePeers | nindent 8 }}
+      ports:
+        {{- range .Values.networkPolicy.keycloak.livePorts }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- if not .Values.networkPolicy.allowPrivate }}
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+            {{- end }}
+        {{- with .Values.networkPolicy.keycloak.storePeers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        {{- range .Values.networkPolicy.storePorts }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+{{- if eq .Values.networkPolicy.keycloak.apiServerEgress "cilium" }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: restore-check-keycloak-api-server
+  namespace: {{ .Values.scratchNamespace }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchExpressions:
+      - {key: cnpg.io/cluster, operator: Exists}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            {{- range .Values.networkPolicy.keycloak.apiServerPorts }}
+            - {port: {{ . | quote }}, protocol: TCP}
+            {{- end }}
+{{- end }}
+{{- end }}

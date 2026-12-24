@@ -68,7 +68,7 @@ The result is **one JSON object per set per run on stdout**, closed-set values o
 {"event":"krateo.backup.restore_check","set":"keycloak","result":"ok","reason":"none","backup_id":"20261218T020000","newest":"2026-12-18T13:20:00Z","rto_seconds":53,"rpo_seconds":3600,"run_id":"20261219t033000z-1a2b3c4d"}
 ```
 
-- `result`: `ok` or `failed`. `reason`: `none`, `restore`, `timeout`, `verify_failed`, `count_mismatch`, `rpo_exceeded`, `rpo_unknown` (reserved, no longer printed), and, for the ClickHouse sets, `download`, `chain_mismatch` and `version_unlisted` and `definition_unrecognised` (below).
+- `result`: `ok` or `failed`. `reason`: `none`, `restore`, `timeout`, `verify_failed`, `live_unreachable` (the optional live comparison could not read the live database: the copy itself restored and passed its checks, this is not shown to be a broken backup and it still alerts; check `networkPolicy.keycloak.livePeers`, `livePorts`, the connection Secret and that its role can SELECT), `count_mismatch`, `rpo_exceeded`, `rpo_unknown` (reserved, no longer printed), and, for the ClickHouse sets, `download`, `chain_mismatch` and `version_unlisted` and `definition_unrecognised` (below).
 - A field that is not known is **omitted**, never 0 or -1: no `rto_seconds` when the copy never became Ready, no `rpo_seconds` and no `newest` when the recovered point could not be shown, no `backup_id` when the source's Backup could not be read.
 - Everything else (progress, the RPO source, the counts, diagnostics, the cleanup outcome, what the sweeper deleted) is free text on **stderr**, for people.
 
@@ -189,6 +189,24 @@ two properties of one store entry work.
 `clickhouse.storage.sizeLimit`). The chart renders no ResourceQuota or LimitRange in the scratch namespace. It does render one NetworkPolicy for these pods
 (`networkPolicy`, on by default): no ingress, egress only to DNS and to `networkPolicy.storePorts` (443) on a public address (`allowPrivate: true` for a store
 inside the cluster network); the CNI must enforce it. The sets of one run go one after the other.
+
+**The keycloak copy has its own rule** (`restore-check-keycloak`, `networkPolicy.keycloak`, on by default). The copy is as sensitive as the live
+sign-in database: password hashes, the seeds of code apps and the realm's signing keys. The rule selects every pod of the scratch namespace that
+carries the label `cnpg.io/cluster` (the copy's pods and the recovery job's), so it covers a copy from its first pod on, and it is rendered with
+the namespace, not with a run: the script reads it (`get` on that one name) before it creates anything and fails the set (`restore`) when it is not
+there. Ingress: only the database operator (namespace `networkPolicy.keycloak.operator.namespace`, pod labels `operator.podLabels`, ports
+`operator.ports`: 8000 the instance manager, 5432 PostgreSQL; no name is wired in) and the copy's own pods. The job never connects to the database
+port: it reads the copy through `kubectl exec`, which goes through the API server. Egress: DNS, the copy's own pods, the Kubernetes API, and the
+object store (`storePorts`, public addresses only unless `allowPrivate`). The API server is named as in the platform's own chart: `networkPolicy.keycloak.apiServerEgress: port` (default) allows
+`apiServerPorts` (default `[6443]`, the API server's own port; 443 is refused) to any destination and names no address; `address` allows those ports to
+the `/32` addresses in `apiServerCIDRs` (required then). **Cilium does not match an address that belongs to a node** (measured on Cilium 1.20 in kind, with kube-proxy and with its replacement, where the API server is a node: blocked with `/32` addresses, with whole ranges and with `policyCIDRMatchMode=nodes`, also after an API server restart); on a managed cluster, where the API server is not a node, this has not been measured. `cilium` renders a `CiliumNetworkPolicy` with `toEntities: [kube-apiserver]` on `apiServerPorts` next to the standard rule (measured: it reaches the API server and opens nothing else, only where the API server is a node); without Cilium's CRD the render fails with a clear sentence. The port form works on both measured clusters: the pod reaches the API server by its Service address and by its node address. **Plainly, the port form also opens that port to every pod and to the internet** (the copy's pods can open it anywhere); no other port is open and not the kubelet's. Read the port, read-only: `kubectl get endpointslices -n default -l
+kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].ports[0].port}'` (the addresses, for the address form only, with `{range
+.items[*].endpoints[*]}{.addresses[*]}{"\n"}{end}`). The optional live comparison (`sets.keycloak.live.enabled`) runs from the copy's pod, so the live database must be named in `networkPolicy.keycloak.livePeers` (and `livePorts`, default 5432); the render refuses a live comparison without it. A store inside the cluster is reached by `networkPolicy.keycloak.storePeers`
+(namespace or pod selectors), because a CNI matches pods by identity and never by `ipBlock`. Turning the rule off
+(`networkPolicy.keycloak.enabled: false`) is only for a cluster where another policy isolates the scratch namespace.
+Proof: `hack/kind-live.sh` runs on Cilium with the rule ON for every restore, then keeps a stand-in copy up and shows that a foreign pod (another
+namespace, and the scratch namespace) cannot reach its database port, with the positive control that the same pod connects once the rule is off,
+that the operator still brings the copy up and scales it to two instances, and that the copy reaches the API server by both of its addresses and nothing else private.
 
 Tested: `tests/clickhouse_test.yaml` (renders, refusals), `tests/script-clickhouse.sh` (the script against a fake `kubectl`: the comparison
 rules, the age, the version list and the pod replacement, mixed versions, the Replicated definition, the limits, the cleanup) and

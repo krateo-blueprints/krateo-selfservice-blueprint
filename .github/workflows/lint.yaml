@@ -780,7 +780,7 @@ jobs:
             echo "::error::restore-check renders objects with enabled at its default"; exit 1
           fi
           helm template restore-check restore-check --namespace restore-check-system -f restore-check/ci/render-values.yaml > "$RUNNER_TEMP/rc.yaml"
-          for kind in Namespace:1 ServiceAccount:2 Role:3 RoleBinding:3 ConfigMap:1 CronJob:2 ExternalSecret:2 Alert:2; do
+          for kind in Namespace:1 ServiceAccount:2 Role:3 RoleBinding:3 ConfigMap:1 CronJob:2 ExternalSecret:2 Alert:2 NetworkPolicy:1; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/rc.yaml")" = "${kind##*:}" ] || { echo "::error::restore-check renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/rc.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done
           if grep -qE '^kind: (ClusterRole|ClusterRoleBinding)$' "$RUNNER_TEMP/rc.yaml"; then

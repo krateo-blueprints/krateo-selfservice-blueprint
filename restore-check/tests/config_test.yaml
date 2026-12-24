@@ -82,7 +82,8 @@ tests:
       - notMatchRegex: {path: "data[\"restore-check.sh\"]", pattern: "get secret|secrets"}
   - it: the configuration and the templates hold no credential
     asserts:
-      - notMatchRegex: {path: "data[\"config.json\"]", pattern: "(?i)password|secret|token|accesskey"}
+      # the count of people with a password reads the table's own type value, 'password' followed by a quote; a key or a value named password does not
+      - notMatchRegex: {path: "data[\"config.json\"]", pattern: "(?i)password[^']|secret|token|accesskey"}
       - notMatchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "(?i)password|secret|token"}
   - it: the RPO targets are per set; keycloak 26 h, and no default for the ClickHouse sets (they must name it)
     asserts:
