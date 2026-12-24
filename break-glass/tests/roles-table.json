@@ -256,7 +256,7 @@
    }
   ],
   "risky": true,
-  "mention": "only db-password"
+  "mention": "reads Secrets"
  },
  {
   "name": "secrets through a resource wildcard",
@@ -854,6 +854,6 @@
    }
   ],
   "risky": true,
-  "mention": "only only-this"
+  "mention": "reads Secrets"
  }
 ]

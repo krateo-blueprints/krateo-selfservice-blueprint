@@ -46,13 +46,15 @@
 {{- if not $kinds }}
 {{- fail "tenantRole.compositionResources is empty: list at least one composition kind (the default is selfservicekrateoes)" }}
 {{- end }}
-{{- range $i, $r := $kinds }}
+{{- $i := 0 }}
+{{- range $r := $kinds }}
 {{- if eq (toString $r) "*" }}
 {{- fail (include "tenant-onboarding.say" (list . "tenantRole.compositionResources must not contain \"*\": a wildcard lets a tenant create any composition kind an admin registers. List the kinds explicitly" "tenantRole.compositionResources must not contain \"*\": a wildcard lets an organization create any composition kind an admin registers. List the kinds explicitly")) }}
 {{- end }}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString $r)) }}
-{{- fail (printf "tenantRole.compositionResources[%d] %q is not a DNS-1123 resource plural (lower case letters, digits and '-')" $i (toString $r)) }}
+{{- fail (printf "tenantRole.compositionResources[%d] is not a DNS-1123 resource plural (lower case letters, digits and '-')" (int $i)) }}
 {{- end }}
+{{- $i = add1 $i }}
 {{- end }}
 {{- if ne (len $kinds) (len (uniq $kinds)) }}
 {{- fail "tenantRole.compositionResources has a duplicate entry" }}
@@ -62,18 +64,18 @@
 {{- if and (or (has "composition.krateo.io" $rule.apiGroups) (has "*" $rule.apiGroups)) (has "*" $rule.resources) }}
 {{- range $v := $rule.verbs }}
 {{- if has $v (list "create" "update" "patch" "delete" "deletecollection") }}
-{{- fail (printf "role.rules grants %s on resources \"*\" in composition.krateo.io: that is the wildcard tenantRole.compositionResources replaces. Keep role.rules read-only there and list the writable kinds in tenantRole.compositionResources" $v) }}
+{{- fail "role.rules grants a write verb on resources \"*\" in composition.krateo.io: that is the wildcard tenantRole.compositionResources replaces. Keep role.rules read-only there and list the writable kinds in tenantRole.compositionResources" }}
 {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
 {{- range $ns, $o := (.Values.resourceQuota.overrides | default dict) }}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $ns) }}
-{{- fail (printf "resourceQuota.overrides key %q is not a namespace name (DNS-1123 label: lowercase alphanumerics and '-', at most 63 characters)" $ns) }}
+{{- fail "resourceQuota.overrides has a key that is not a namespace name (DNS-1123 label: lowercase alphanumerics and '-', at most 63 characters)" }}
 {{- end }}
 {{- range $k, $_ := $o }}
 {{- if not (hasKey $.Values.resourceQuota.hard $k) }}
-{{- fail (printf "resourceQuota.overrides.%s.%s overrides a resource that resourceQuota.hard does not set: add it to hard first (an override replaces a default, it never adds a resource)" $ns $k) }}
+{{- fail "resourceQuota.overrides overrides a resource that resourceQuota.hard does not set: add it to hard first (an override replaces a default, it never adds a resource)" }}
 {{- end }}
 {{- end }}
 {{- end }}
