@@ -12,8 +12,8 @@ guard is the only limit on WHICH ConfigMap they may create and on what the typed
   krateo-sandbox-values        ValidatingPolicy, CREATE and UPDATE, never DELETE (refusing it would hang the namespace controller and the
                                garbage collector): the refusals below.
 
-Refusals, in the order the first one is reported. Message: blueprint-sandbox-values[<code>]: <blueprint>: <sentence> (Kyverno adds
-"Policy krateo-sandbox-values failed: "); no value ever appears in a message, a credential is named by its key path only.
+Refusals, in the order the first one is reported. Message: blueprint-sandbox-values[<code>]: <sentence> (Kyverno adds
+"Policy krateo-sandbox-values failed: "); no value ever appears in a message, a credential is not named, neither is its key.
   step-up        the writer is not in {{ .Values.valuesGuard.stepUpGroup | quote }}: the line is the installer's marker, krateo:step-up-required acr=gold capability=blueprint.sandbox-values.write; ...
   not-approver   the writer is not in approverGroups
   name           the name is blueprint-sandbox-values-<blueprint>, <blueprint> a DNS-1123 name of at most 50 characters
@@ -125,7 +125,7 @@ spec:
         has(request.userInfo.groups) ? request.userInfo.groups : []
     - name: isApprover
       expression: >-
-        {{ .Values.approverGroups | toJson }}.exists(g, g in variables.groups)
+        {{ .Values.approverGroups | toJson }}.exists(g, g in variables.groups) && !({{ .Values.delegatedGroup | quote }} in variables.groups)
     - name: hasStepUp
       expression: >-
         {{ .Values.valuesGuard.stepUpGroup | quote }} in variables.groups
@@ -213,30 +213,30 @@ spec:
       expression: >-
         !variables.isValues
         ? (variables.isCreate && variables.isApprover && !object.metadata.name.startsWith({{ .Values.recordPrefix | quote }})
-           ? ["blueprint-sandbox-values[create-name]: " + object.metadata.name + ": an approver may create only blueprint-sandbox-values-<blueprint> in this namespace; a blueprint record is written by its own guard."]
+           ? ["blueprint-sandbox-values[create-name]: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace; a blueprint record is written by its own guard."]
            : [])
         : !variables.hasStepUp
         ? ["krateo:step-up-required acr=gold capability=blueprint.sandbox-values.write; Changing the values a blueprint is tested with"]
         : !variables.isApprover
-        ? ["blueprint-sandbox-values[not-approver]: " + variables.bp + ": only rollout approvers can change the values a blueprint is tested with."]
+        ? ["blueprint-sandbox-values[not-approver]: only rollout approvers can change the values a blueprint is tested with."]
         : !variables.validName || object.metadata.name != "blueprint-sandbox-values-" + variables.bp
-        ? ["blueprint-sandbox-values[name]: " + object.metadata.name + ": the name is blueprint-sandbox-values-<blueprint>, and <blueprint> is a valid blueprint name of at most 50 characters."]
+        ? ["blueprint-sandbox-values[name]: the name is blueprint-sandbox-values-<blueprint>, and <blueprint> is a valid blueprint name of at most 50 characters."]
         : variables.record == null
-        ? ["blueprint-sandbox-values[no-record]: " + variables.bp + ": no blueprint record exists; register the blueprint first."]
+        ? ["blueprint-sandbox-values[no-record]: no blueprint record exists; register the blueprint first."]
         : !variables.shapeOk
-        ? ["blueprint-sandbox-values[shape]: " + variables.bp + ": the object holds the data key values.yaml and nothing else, no binaryData, and no krateo.io/ label or annotation except the platform's stamps."]
+        ? ["blueprint-sandbox-values[shape]: the object holds the data key values.yaml and nothing else, no binaryData, and no krateo.io/ label or annotation except the platform's stamps."]
         : variables.oversize
-        ? ["blueprint-sandbox-values[oversize]: " + variables.bp + ": the values are over 4800 bytes; put the rest in the chart's own sandbox-values.yaml."]
+        ? ["blueprint-sandbox-values[oversize]: the values are over 4800 bytes; put the rest in the chart's own sandbox-values.yaml."]
         : !variables.plainYaml
-        ? ["blueprint-sandbox-values[not-plain-yaml]: " + variables.bp + ": the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."]
+        ? ["blueprint-sandbox-values[not-plain-yaml]: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."]
         : variables.notAMap
-        ? ["blueprint-sandbox-values[not-a-map]: " + variables.bp + ": the values are not a YAML map."]
+        ? ["blueprint-sandbox-values[not-a-map]: the values are not a YAML map."]
         : variables.tooDeep
-        ? ["blueprint-sandbox-values[too-deep]: " + variables.bp + ": the values are nested more than 16 levels deep."]
+        ? ["blueprint-sandbox-values[too-deep]: the values are nested more than 16 levels deep."]
         : variables.offender != ""
-        ? ["blueprint-sandbox-values[credential]: " + variables.bp + ": " + variables.offender + " looks like a credential; use the name of a Secret or a stand-in value."]
+        ? ["blueprint-sandbox-values[credential]: a value in the values looks like a credential; use the name of a Secret or a stand-in value."]
         : !variables.stampsOk
-        ? ["blueprint-sandbox-values[stamp-forged]: " + variables.bp + ": the krateo.io/values-* stamps are set by the platform."]
+        ? ["blueprint-sandbox-values[stamp-forged]: the krateo.io/values-* stamps are set by the platform."]
         : []
   validations:
     - expression: "size(variables.violations) == 0"

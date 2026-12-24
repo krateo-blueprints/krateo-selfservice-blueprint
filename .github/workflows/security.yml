@@ -12,6 +12,12 @@ permissions:
   actions: read
   pull-requests: read
 
+# A new push to a pull request cancels that pull request's older in-progress runs of this workflow. Every other run (push to main, tag,
+# schedule, manual) has its own group keyed on the run id, so it never waits behind or cancels another run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   security:
     uses: krateo-platformops/.github/.github/workflows/security.yml@20ecfd632376bf053ed6cb9750971395a2be0d80 # 3.12.1

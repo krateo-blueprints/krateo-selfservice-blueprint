@@ -104,13 +104,13 @@ tests:
       etcdSnapshots.maxAgeHours: 24
       etcdSnapshots.alertAfterHours: 20
     asserts:
-      - failedTemplate: {errorPattern: 'alertAfterHours \(20\) must not be less than etcdSnapshots.maxAgeHours \(24\)'}
+      - failedTemplate: {errorPattern: 'alertAfterHours must not be less than etcdSnapshots.maxAgeHours'}
   - it: an Alert delay beyond what the Alert can count is refused
     profile:
       etcdSnapshots.maxAgeHours: 24
       etcdSnapshots.alertAfterHours: 61
     asserts:
-      - failedTemplate: {errorPattern: 'above 60'}
+      - failedTemplate: {errorPattern: 'at most 60'}
   - it: the job prints the line the Alert reads, taken or skipped, and a failed attempt leaves nothing behind
     documentSelector: {path: kind, value: CronJob}
     asserts:

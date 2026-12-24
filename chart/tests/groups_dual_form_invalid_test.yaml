@@ -54,4 +54,4 @@ tests:
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'groups-dual-form must be "true" or "false", got "yes"'
+          errorPattern: 'groups-dual-form must be "true" or "false"'

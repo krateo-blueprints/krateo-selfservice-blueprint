@@ -79,12 +79,13 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
   resolve), carried by one small reporter pod and a force-synced ConfigMap into `status.health`, masked and capped on the host, with a hint; `childPlatform` says `installing`.
 - [github-property-definitions](./github-property-definitions.md): the parent chart that defines one GitHub custom property per tag key, orphaned, with a token no tenant can read.
 - [child-tag-properties](./child-tag-properties.md): how a child gets the tag keys mirrored to GitHub custom properties (host ConfigMap
-  synced from the parent), the `RepoCustomPropertyValue` kind and its Configuration, and the per-child gate.
+  synced from the parent), the `RepoCustomPropertyValue` kind and its Configuration, and the per-child installer floor.
 - [composition-images](./composition-images.md): the `composition-images` RESTAction and the `status.runningImages` entry that record the image
   digests a composition's pods run, the pod-template label the contract requires, and why the parent does not read the child.
 - [child-composition-status](./child-composition-status.md): the child as a composition: `status.runningImages`, `runningImagesByComposition` and `childPlatform`
   read from the pods vcluster syncs to the host, the statusDataTemplate entries, the RBAC identity and grant, and what the host cannot see.
 - [child-access](./child-access.md): a read-only identity in each child, a kubeconfig Secret for it on the parent, and `status.childAccess` (off by default)
+- [owner-membership-by-account-id](./owner-membership-by-account-id.md): the owner's membership bound to the account's id, the stages `off`, `add`, `switch` of `parent-sso-membership-by-id`, their order and checks
 - [child-platform-status](./child-platform-status.md): the `child-platform-status` chart, a page in each child portal that shows the child installer's
   version and Ready condition and the compositions that are not Ready, read inside the child; why the installer's own CompositionDefinition cannot project
   them, the RBAC, the field shape and the demo test plan.

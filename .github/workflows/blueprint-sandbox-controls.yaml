@@ -18,6 +18,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels that pull request's older in-progress runs of this workflow. Every other run (push to main, tag,
+# schedule, manual) has its own group keyed on the run id, so it never waits behind or cancels another run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   controls:
     runs-on: ubuntu-latest
@@ -29,7 +35,6 @@ jobs:
           - blueprint-sandbox/hack/kyverno-values-controls.sh
           - blueprint-sandbox/hack/kyverno-typed-controls.sh
           - blueprint-rollout/hack/kyverno-typed-controls.sh
-          - blueprint-rollout/hack/kyverno-gate-controls.sh
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,3 +59,41 @@ jobs:
         run: |
           set -euo pipefail
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash "${{ matrix.script }}"
+
+  # The record guard's gate controls are the longest script; they run in shards, every mutant in exactly one (SHARD=<i>/<n>, by position in the script).
+  # n is the matrix size (strategy.job-total) and the script refuses a shard whose index is not the job's own position in the matrix, so the shards are
+  # exactly 0..n-1; each shard also checks that the mutants it reached are all the mutant lines of the file.
+  gate-controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Install the Kyverno CLI (checksum verified)
+        env:
+          KYVERNO_CLI_VERSION: v1.19.2
+        run: |
+          set -euo pipefail
+          f="kyverno-cli_${KYVERNO_CLI_VERSION}_linux_x86_64.tar.gz"
+          base="https://github.com/kyverno/kyverno/releases/download/${KYVERNO_CLI_VERSION}"
+          curl -fsSLO "${base}/${f}"
+          curl -fsSL "${base}/checksums.txt" | grep " ${f}\$" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/kyverno" && tar -xzf "$f" -C "$RUNNER_TEMP/kyverno" kyverno
+
+      - name: Planted defects of the gate rules (shard ${{ matrix.shard }})
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          SHARD_JOB_INDEX: ${{ strategy.job-index }}
+        run: |
+          set -euo pipefail
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-rollout/hack/kyverno-gate-controls.sh

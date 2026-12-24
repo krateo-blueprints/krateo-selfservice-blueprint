@@ -127,6 +127,12 @@ noAccess:
     adminGroups:
       - admins
 
+# The accounts that may write the account marks on a tenant namespace (templates/account-marks.yaml). Default: Kyverno's background
+# controller, which runs the onboarding policy. Anybody else, administrators and tenants included, is refused.
+accountMarks:
+  writers:
+    - system:serviceaccount:kyverno:kyverno-background-controller
+
 kyvernoRbac:
   # Kyverno 1.19.2 reports a GeneratingPolicy ready only if its REPORTS controller can read the
   # trigger kind (kyverno/kyverno#18351, open). Grants it get/list/watch on Secrets. Turn off

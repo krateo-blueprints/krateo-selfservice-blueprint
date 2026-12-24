@@ -84,7 +84,7 @@ tests:
     asserts:
       - equal:
           path: spec.variables[?(@.name == "isApprover")].expression
-          value: has(request.userInfo.groups) && ["admins"].exists(g, g in request.userInfo.groups)
+          value: has(request.userInfo.groups) && ["admins"].exists(g, g in request.userInfo.groups) && !("krateo:principal:delegated" in request.userInfo.groups)
 
   - it: reads the blueprint record and the tenant namespaces through the resource library
     asserts:
@@ -105,34 +105,34 @@ tests:
           value: size(variables.violations) == 0
       - equal:
           path: spec.validations[0].messageExpression
-          value: variables.violations[0].split("\u0001")[2]
+          value: variables.violations[0].split("\u0001", 3)[2]
 
   - it: carries each message of the portal contract word for word
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": lowering the stage from " \+ r\.oS \+ " to " \+ r\.nS \+ " is not allowed\. Withdrawing a blueprint is not supported yet\."'
+          pattern: '"blueprint-rollout: lowering the stage of a blueprint is not allowed \(platform, then selected, then all; never back\)\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": unknown stage " \+ r\.nS \+ "; use platform, selected or all\."'
+          pattern: '"blueprint-rollout: a stage is not one of platform, selected or all; use one of those\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": removing the stage is not allowed\. Withdrawing a blueprint is not supported yet\."'
+          pattern: '"blueprint-rollout: removing the stage of a blueprint is not allowed\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": the stage can be raised only after a second admin approved a version that passed the sandbox test \(last-test Passed and tested-digest equal to the approved digest\)\."'
+          pattern: '"blueprint-rollout: the stage of a blueprint can be raised only after a second admin approved a version that passed the sandbox test \(last-test Passed and tested-digest equal to the approved digest\)\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": stage selected needs at least one tenant\."'
+          pattern: '"blueprint-rollout: stage selected needs at least one tenant\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": these tenants do not exist: " \+ r\.missing\.join\(", "\) \+ "\."'
+          pattern: '"blueprint-rollout: a tenant added to a blueprint does not exist\. Check the tenant names, or create the tenant first\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": removing tenants from a rollout is not allowed: " \+ r\.removed\.join\(", "\) \+ "\. Withdrawing a blueprint is not supported yet\."'
+          pattern: '"blueprint-rollout: removing tenants from a rollout is not allowed\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": last-test, tested-digest and tested-contract are written by the platform only\."'
+          pattern: '"blueprint-rollout: last-test, tested-digest and tested-contract are written by the platform only\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: '"blueprint-rollout: only rollout approvers can change a blueprint.s stage or tenants\."'
@@ -160,7 +160,7 @@ tests:
           value: request.userInfo.username == "system:serviceaccount:policy-engine:bg"
       - equal:
           path: spec.variables[?(@.name == "isApprover")].expression
-          value: has(request.userInfo.groups) && ["ops","platform:admins"].exists(g, g in request.userInfo.groups)
+          value: has(request.userInfo.groups) && ["ops","platform:admins"].exists(g, g in request.userInfo.groups) && !("krateo:principal:delegated" in request.userInfo.groups)
       - matchRegex:
           path: spec.variables[?(@.name == "state")].expression
           pattern: 'resource\.Get\("v1", "configmaps", "records-ns", "svc-" \+ s\)'
@@ -201,3 +201,23 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "state")].expression
           pattern: '"tvtChg": dyn\(hasNVT && \(!hasOVT \|\| oVT != nVT\)\)'
+
+  - it: refuses a write that changes more blueprints than the configured number, with a message that names the number
+    set:
+      maxChangedBlueprints: 7
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'more blueprints than one write may change \(maxChangedBlueprints\)'
+
+  - it: the number defaults to a bounded value and the schema refuses zero or an absurd one
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'size\(variables\.names\) > 200'
+
+  - it: refuses a limit of zero
+    set:
+      maxChangedBlueprints: 0
+    asserts:
+      - failedTemplate: {}

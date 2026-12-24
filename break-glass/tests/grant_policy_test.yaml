@@ -30,7 +30,7 @@ tests:
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.variables
-          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["admins"])'}
+          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["admins"]) && !(variables.groups.exists(g, g == "krateo:principal:delegated"))'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.variables
@@ -173,7 +173,7 @@ tests:
     asserts:
       - contains:
           path: spec.variables
-          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["ops"])'}
+          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["ops"]) && !(variables.groups.exists(g, g == "krateo:principal:delegated"))'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.variables
@@ -215,7 +215,7 @@ tests:
     asserts:
       - contains:
           path: spec.variables
-          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["admins","/admins"])'}
+          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["admins","/admins"]) && !(variables.groups.exists(g, g == "krateo:principal:delegated"))'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations
@@ -251,21 +251,21 @@ tests:
       adminGroups: [system:authenticated]
     asserts:
       - failedTemplate:
-          errorMessage: "break-glass: adminGroups: \"system:authenticated\" is refused (it must be non-empty, and system:* groups, krateo:* groups and * are never admins)"
+          errorMessage: "break-glass: adminGroups: an entry is refused (it must be non-empty, and system:* groups, krateo:* groups and * are never admins). Remove it from the list"
 
   - it: refuses krateo:* as an admin group
     set:
       adminGroups: [admins, "krateo:pam:x"]
     asserts:
       - failedTemplate:
-          errorMessage: "break-glass: adminGroups: \"krateo:pam:x\" is refused (it must be non-empty, and system:* groups, krateo:* groups and * are never admins)"
+          errorMessage: "break-glass: adminGroups: an entry is refused (it must be non-empty, and system:* groups, krateo:* groups and * are never admins). Remove it from the list"
 
   - it: refuses * as an admin group
     set:
       adminGroups: ["*"]
     asserts:
       - failedTemplate:
-          errorMessage: "break-glass: adminGroups: \"*\" is refused (it must be non-empty, and system:* groups, krateo:* groups and * are never admins)"
+          errorMessage: "break-glass: adminGroups: an entry is refused (it must be non-empty, and system:* groups, krateo:* groups and * are never admins). Remove it from the list"
 
   - it: the schema refuses an empty entry
     set:

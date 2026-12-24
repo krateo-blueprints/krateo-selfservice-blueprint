@@ -1,0 +1,22 @@
+# The statusDataTemplate of the Openstack CompositionDefinition, copied verbatim from the release asset compositiondefinition-openstack.yaml of
+# krateo-blueprints/krateo-openstack-blueprint at `version` (spec.statusDataTemplate). The child's installer registers the OpenStack component with
+# it (templates/vcluster.yaml). ONE copy: the entries are passed only when `version` is childKrateo.openstack.version, and hack/check-openstack-status-data.py
+# (CI) fails when the entries differ from the release asset. To update: replace the entries with the release's, set `version`, and set
+# childKrateo.openstack.version in the profile to the same value.
+version: "0.3.77"
+statusDataTemplate:
+  - forPath: health
+    preserveUnknownFields: true
+    expression: '${ if ((.status.managed // []) | any(.resource == "configmaps" and (.name == "openstack-install-pending" or .name == "openstack-external-networks-pending"))) then {ready: false, reason: "Creating", message: "selected components or external subnets are not created yet (DAG tiers still pending); they are listed in ConfigMaps openstack-install-pending and openstack-external-networks-pending"} else {} end }'
+  - forPath: credentialDrift
+    preserveUnknownFields: true
+    expression: '${ [(.status.managed // [])[] | select(.resource == "configmaps" and (.name | startswith("openstack-credential-drift-"))) | .name | ltrimstr("openstack-credential-drift-")] }'
+  - forPath: credentialRotation
+    preserveUnknownFields: true
+    expression: '${ [(.status.managed // [])[] | select(.resource == "configmaps" and (.name | startswith("openstack-credential-rotation-"))) | .name | ltrimstr("openstack-credential-rotation-")] }'
+  - forPath: url
+    preserveUnknownFields: true
+    expression: '${ (.spec.console.url // "") as $u | (.spec.console.projectId // "") as $p | if $u != "" then $u elif (.spec.publicEndpoints.enabled == true) and ((.spec.publicEndpoints.baseDomain // "") != "") and ((.status.managed // []) | any(.resource == "horizons")) then (if ($p | test("^[A-Za-z0-9_-]{1,64}$")) then "https://horizon." + .spec.publicEndpoints.baseDomain + "/auth/switch/" + $p + "/" else "https://horizon." + .spec.publicEndpoints.baseDomain end) else null end }'
+  - forPath: urlLabel
+    preserveUnknownFields: true
+    expression: '${ (.spec.console.url // "") as $u | if ($u != "") or ((.spec.publicEndpoints.enabled == true) and ((.spec.publicEndpoints.baseDomain // "") != "") and ((.status.managed // []) | any(.resource == "horizons"))) then ((.spec.console.label // "") | if . == "" then "Open the console" else . end) else null end }'

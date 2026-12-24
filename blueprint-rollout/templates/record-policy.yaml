@@ -108,6 +108,24 @@ Rules, in the order a violation is reported (the first wins):
   37  approved.gate and approved.groups change only together with an approval
   38  an approval carries the submission's gate and groups: approved.gate = chart.gate and approved.groups = chart.groups (absent on both sides is
       equal). A later change to chart.gate or chart.groups is a new submission that leaves approved.* as it was until a new approval
+  41  approving or rejecting is a critical action: a decision written by an approver who does not carry decisionStepUp.group is refused with
+      "krateo:step-up-required acr=<acr> capability=blueprint.record.decide; Approving or rejecting a blueprint version". That refusal is NOT made
+      here: it is the ValidatingAdmissionPolicy of templates/record-step-up-policy.yaml, because a Kyverno webhook denial reaches the caller as HTTP 400
+      and the portal asks for the code only on a 403. A non-approver or a delegated credential is not asked: it gets rule 14 from this policy. This
+      action is NOT in the installer's gated-actions list, on purpose
+  42  approved.submittedBy (optional) changes only together with an approval
+  43  at an approval, approved.submittedBy, when present, is chart.by: the person who submitted the version approved
+  44  rejected.by, rejected.at, rejected.version, rejected.digest and rejected.reason are written together; the reason is plain text of 10 to 500 characters
+  45  a rejection is written by a rollout approver other than the submitter (rejected.by is the writer)
+  46  rejected.version and rejected.digest are the record's own version and pin
+  47  a version that was approved (approved.digest) cannot be rejected
+  48  rejected.* are added as a whole rejection and removed only by a new submission (a write that removes them counts as one: rules 8 and 9)
+  49  a rejected version cannot be approved until it is submitted again; an older approval stays in force meanwhile
+  51  a version that was approved keeps its digest: with chart.version equal to approved.version, the pin must be approved.digest (a different build is a new version)
+      An approval of a previous version stays in the record when a new version is submitted (rule 49), so a reader must compare approved.digest with
+      chart.digest before it treats the approval as the current version's.
+  50  chart.groups and approved.groups name no reserved group: the platform's own groups and the system components' (built in, extendable with
+      extraReservedGroups, never reducible)
   26  contract.version, when present, is "v2" (checked on CREATE and when the value changes)
   27  chart.url is oci://<host>/<path>/<chart> or https://<host>/<path>/<chart> (never http://)
   28  the pin is not a mix: an https:// url carries chart.archiveDigest and no chart.digest, an oci:// url the reverse
@@ -159,7 +177,13 @@ hold any character but a quote, a backslash, ";", a control character, DEL, U+20
 {{- $repoUrlRe := `^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+$` }}
 {{- $pinDigestRe := `^sha256:[0-9a-f]{64}$` }}
 {{- $usagePiece := `^\{?"name":"[a-z0-9._-]{1,128}","unit":"[A-Za-z0-9._/%{}-]{1,32}","kind":"(gauge|capacity|counter)"\}?$` }}
-{{- $all := concat (list "chart.version" "chart.digest" "chart.archiveDigest" "chart.by" "chart.at" "chart.metering" "chart.usage" "chart.gate" "chart.groups" "chart.resource" "approved.metering" "approved.usage" "approved.gate" "approved.groups" "approved.resource" "contract.version") $regKeys $valKeys $appKeys }}
+{{- $rejKeys := list "rejected.by" "rejected.at" "rejected.version" "rejected.digest" "rejected.reason" }}
+{{- /* The groups no blueprint may claim to ship (rule 50): the platform's own API groups and the groups of the components every cluster runs. Built in, so a value can only
+add to them (extraReservedGroups). A provider blueprint's own group (for example github.krateo.io) is not here: it ships its kinds. */ -}}
+{{- $reservedExact := list "core.krateo.io" "templates.krateo.io" "widgets.templates.krateo.io" "breakglass.krateo.io" "showback.krateo.io" "observability.krateo.io" "selfservice.krateo.io" "identity.krateo.io" "audit.krateo.io" "authn.krateo.io" "oidc.authn.krateo.io" "serviceaccount.authn.krateo.io" "accessreview.krateo.io" "marketplace.krateo.io" "builders.templates.krateo.io" "basic.authn.krateo.io" "oauth.authn.krateo.io" "ldap.authn.krateo.io" "ogen.krateo.io" "wgpolicyk8s.io" "apps" "batch" "policy" "autoscaling" "k8s.io" "kubernetes.io" "cilium.io" "kyverno.io" "cert-manager.io" }}
+{{- $reservedSuffix := list ".authn.krateo.io" ".templates.krateo.io" ".k8s.io" ".kubernetes.io" ".cilium.io" ".kyverno.io" ".cert-manager.io" }}
+{{- $reserved := concat $reservedExact .Values.extraReservedGroups | uniq | sortAlpha }}
+{{- $all := concat (list "chart.version" "chart.digest" "chart.archiveDigest" "chart.by" "chart.at" "chart.metering" "chart.usage" "chart.gate" "chart.groups" "chart.resource" "approved.metering" "approved.usage" "approved.gate" "approved.groups" "approved.resource" "approved.submittedBy" "contract.version") $rejKeys $regKeys $valKeys $appKeys }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -215,7 +239,7 @@ spec:
         object.metadata.name.substring({{ len $prefix }})
     - name: isApprover
       expression: >-
-        has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups)
+        has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups) && !({{ .Values.delegatedGroup | quote }} in request.userInfo.groups)
     - name: oldData
       expression: >-
         variables.previous != null && has(variables.previous.data)
@@ -379,9 +403,37 @@ spec:
     - name: regChanged
       expression: >-
         {{ $regKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
+    # A rejection (rules 44 to 49): the five rejected.* keys, written together by a second admin for the record's own digest, removed by a new submission.
+    - name: rejOld
+      expression: >-
+        {{ $rejKeys | toJson }}.exists(k, variables.old[k] != "")
+    - name: rejNew
+      expression: >-
+        {{ $rejKeys | toJson }}.exists(k, variables.new[k] != "")
+    - name: rejAll
+      expression: >-
+        {{ $rejKeys | toJson }}.all(k, variables.new[k] != "")
+    - name: rejChanged
+      expression: >-
+        {{ $rejKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
+    - name: rejAdded
+      expression: >-
+        !variables.rejOld && variables.rejNew
+    - name: rejRemoved
+      expression: >-
+        variables.rejOld && !variables.rejNew
+    - name: rejReasonOk
+      expression: >-
+        variables.new["rejected.reason"].matches({{ `^[^\x00-\x1f\x7f\x{2028}\x{2029}]{10,500}$` | quote }})
+    # The first reserved group a gate's groups name (rule 50), "" when none.
+    - name: reservedHit
+      expression: >-
+        cel.bind(names, (variables.groupLists[0] + variables.groupLists[1]).map(e, e.split("/")[0]),
+        cel.bind(hit, names.filter(g, g in {{ $reserved | toJson }} || {{ $reservedSuffix | toJson }}.exists(x, g.endsWith(x))),
+        size(hit) > 0 ? hit[0] : ""))
     - name: verChanged
       expression: >-
-        ["chart.version","chart.digest","chart.archiveDigest"].exists(k, variables.old[k] != variables.new[k])
+        variables.rejRemoved || ["chart.version","chart.digest","chart.archiveDigest"].exists(k, variables.old[k] != variables.new[k])
         || (variables.old["chart.metering"] == "" ? "host" : variables.old["chart.metering"])
         != (variables.new["chart.metering"] == "" ? "host" : variables.new["chart.metering"])
         || variables.old["chart.usage"] != variables.new["chart.usage"]
@@ -403,7 +455,7 @@ spec:
         {{ $appKeys | toJson }}.exists(k, variables.new[k] == "")
     - name: appAny
       expression: >-
-        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != "" || variables.new["approved.usage"] != "" || variables.new["approved.gate"] != "" || variables.new["approved.groups"] != "" || variables.new["approved.resource"] != ""
+        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != "" || variables.new["approved.usage"] != "" || variables.new["approved.gate"] != "" || variables.new["approved.groups"] != "" || variables.new["approved.resource"] != "" || variables.new["approved.submittedBy"] != ""
     # Absent means host, so absent and host are the same value.
     - name: appMetChanged
       expression: >-
@@ -514,6 +566,26 @@ spec:
         ? ["37\u0001blueprint-rollout: " + variables.name + ": approved.gate, approved.groups and approved.resource change only together with an approval."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.appGateBound
         ? ["38\u0001blueprint-rollout: " + variables.name + ": approved.gate, approved.groups and approved.resource must be those of the version approved (absent means none)."] : [])
+        + (variables.old["approved.submittedBy"] != variables.new["approved.submittedBy"] && !variables.appChanged
+        ? ["42\u0001blueprint-rollout: " + variables.name + ": approved.submittedBy changes only together with an approval."] : [])
+        + (variables.appChanged && !variables.appMissing && variables.new["approved.submittedBy"] != "" && variables.new["approved.submittedBy"] != variables.new["chart.by"]
+        ? ["43\u0001blueprint-rollout: " + variables.name + ": approved.submittedBy must be chart.by, the person who submitted the version approved."] : [])
+        + (variables.rejChanged && variables.rejNew && (!variables.rejAll || !variables.rejReasonOk)
+        ? ["44\u0001blueprint-rollout: " + variables.name + ": rejected.by, at, version, digest and reason are written together; the reason is plain text of 10 to 500 characters."] : [])
+        + (variables.rejAdded && variables.rejAll && (!variables.isApprover || variables.new["rejected.by"] != variables.user || variables.new["chart.by"] == "" || variables.new["rejected.by"] == variables.new["chart.by"])
+        ? ["45\u0001blueprint-rollout: " + variables.name + ": only a rollout approver other than the submitter can reject a version, and rejected.by is the person rejecting."] : [])
+        + (variables.rejNew && !(variables.new["rejected.version"] == variables.new["chart.version"] && variables.new["rejected.digest"] == variables.pin)
+        ? ["46\u0001blueprint-rollout: " + variables.name + ": rejected.version and rejected.digest must be the version and the pin of this record."] : [])
+        + (variables.rejAdded && variables.new["approved.digest"] != "" && variables.new["rejected.digest"] == variables.new["approved.digest"]
+        ? ["47\u0001blueprint-rollout: " + variables.name + ": a version that was approved cannot be rejected."] : [])
+        + (variables.rejChanged && !variables.rejAdded && !variables.rejRemoved
+        ? ["48\u0001blueprint-rollout: " + variables.name + ": rejected.* are added as a whole rejection and removed only by a new submission."] : [])
+        + (variables.appChanged && !variables.appMissing && variables.rejNew
+        ? ["49\u0001blueprint-rollout: " + variables.name + ": a rejected version cannot be approved; it has to be submitted again first."] : [])
+        + (!variables.isCreate && variables.new["approved.version"] != "" && variables.new["chart.version"] == variables.new["approved.version"] && variables.pin != variables.new["approved.digest"]
+        ? ["51\u0001blueprint-rollout: " + variables.name + ": a version that was approved keeps its digest; a different build needs a new chart.version."] : [])
+        + (variables.reservedHit != ""
+        ? ["50\u0001blueprint-rollout: " + variables.name + ": chart.groups and approved.groups cannot name " + variables.reservedHit + ", a group of the platform or of a system component."] : [])
         + (variables.valChanged && variables.valMissing
         ? ["11\u0001blueprint-rollout: " + variables.name + ": validated.version, validated.digest, validated.by and validated.at are written together."] : [])
         + (variables.valChanged && !variables.valMissing && variables.new["validated.by"] != variables.user
@@ -549,4 +621,4 @@ spec:
   validations:
     - expression: "size(variables.violations) == 0"
       messageExpression: >-
-        variables.violations[0].split("\u0001")[1]
+        variables.violations[0].split("\u0001", 2)[1]

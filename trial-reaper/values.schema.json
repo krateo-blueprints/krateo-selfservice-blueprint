@@ -34,7 +34,15 @@
     },
     "dryRun": {
       "type": "boolean",
-      "description": "Report only; delete nothing."
+      "description": "Practice mode: report only; delete nothing and block nobody. The default of blockOverLimit and tearDownExpired."
+    },
+    "blockOverLimit": {
+      "type": "boolean",
+      "description": "true: customers at or over their USD allowance are blocked (llm-credit-state is written, 402). false: only reported. Leave the key out to follow dryRun (no default here, on purpose)."
+    },
+    "tearDownExpired": {
+      "type": "boolean",
+      "description": "true: an expired trial is torn down. false: only reported. Leave the key out to follow dryRun (no default here, on purpose)."
     },
     "tenantNamespacePrefix": {
       "type": "string",

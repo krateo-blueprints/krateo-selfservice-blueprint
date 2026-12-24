@@ -20,7 +20,7 @@ spellings are the same group.
 {{- define "trial-reaper.org" -}}
 {{- $w := ((.Values.tenancy | default dict).word | default "tenant") -}}
 {{- if not (has $w (list "tenant" "organization")) -}}
-{{- fail (printf "tenancy.word must be \"tenant\" or \"organization\", got %q" $w) -}}
+{{- fail "tenancy.word must be \"tenant\" or \"organization\"" -}}
 {{- end -}}
 {{- if eq $w "organization" }}true{{ end -}}
 {{- end -}}
@@ -28,4 +28,21 @@ spellings are the same group.
 {{- /* A whole sentence in the owner's word: the first text for "tenant", the second for "organization" (tenancy.word). */ -}}
 {{- define "trial-reaper.say" -}}
 {{- if include "trial-reaper.org" (first .) }}{{ index . 2 }}{{ else }}{{ index . 1 }}{{ end -}}
+{{- end -}}
+
+{{- /*
+The two switches behind dryRun. Each is the answer to ONE question, as the text "true" (practice mode: report only) or "false" (live):
+  trial-reaper.dryTeardown   is tearing down an expired trial in practice mode?   tearDownExpired true -> false, false -> true; unset -> dryRun
+  trial-reaper.dryCredits    is blocking over-limit customers in practice mode?   blockOverLimit true -> false, false -> true; unset -> dryRun
+A key that is left out of the values follows dryRun, so a values file written before the switches existed keeps its meaning on an upgrade: dryRun true = both in
+practice mode, dryRun false = both live. Setting one never changes the other.
+*/ -}}
+{{- define "trial-reaper.dryTeardown" -}}
+{{- if kindIs "bool" .Values.tearDownExpired }}{{ not .Values.tearDownExpired }}{{ else }}{{ .Values.dryRun }}{{ end -}}
+{{- end -}}
+{{- define "trial-reaper.noticesDry" -}}
+{{- and .Values.dryRun (not (kindIs "bool" .Values.blockOverLimit)) -}}
+{{- end -}}
+{{- define "trial-reaper.dryCredits" -}}
+{{- if kindIs "bool" .Values.blockOverLimit }}{{ not .Values.blockOverLimit }}{{ else }}{{ .Values.dryRun }}{{ end -}}
 {{- end -}}

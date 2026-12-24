@@ -304,7 +304,7 @@ tests:
     template: templates/validate.yaml
     set: {sets: {audit: {store: {url: "https://s3.example.test:9000/bkt/pre"}}}}
     asserts:
-      - failedTemplate: {errorPattern: "uses port 9000, but networkPolicy.storePorts allows only 443"}
+      - failedTemplate: {errorPattern: "uses a port that networkPolicy.storePorts does not allow"}
   - it: a public https store without a port is on 443 and accepted
     template: templates/validate.yaml
     set: {sets: {audit: {store: {url: "https://s3.example.test/bkt/pre"}}}}

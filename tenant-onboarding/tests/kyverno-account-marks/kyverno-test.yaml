@@ -1,0 +1,95 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-onboarding-account-marks
+policies:
+- policy.yaml
+resources:
+- resources.yaml
+context: context.yaml
+variables: values.yaml
+results:
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - alice-clientconfig
+  generatedResource: generated/alice.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - bob-clientconfig
+  generatedResource: generated/bob.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - carol-clientconfig
+  generatedResource: generated/carol.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - hank-clientconfig
+  generatedResource: generated/hank.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - dave-clientconfig
+  generatedResource: generated/dave.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - erin-clientconfig
+  generatedResource: generated/erin.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - frank-clientconfig
+  generatedResource: generated/frank.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - gina-clientconfig
+  generatedResource: generated/gina.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - ivan-clientconfig
+  generatedResource: generated/ivan.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - judy-clientconfig
+  generatedResource: generated/judy.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - kate-clientconfig
+  generatedResource: generated/kate.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - lena-clientconfig
+  generatedResource: generated/lena.yaml
+  result: pass

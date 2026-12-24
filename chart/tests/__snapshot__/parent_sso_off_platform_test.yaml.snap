@@ -146,6 +146,39 @@ renders the Vcluster as before:
                       registerOnly: true
                       repo: oci://ghcr.io/krateo-blueprints/charts
                       chart: openstack
+                      statusDataTemplate:
+                      - expression: '${ if ((.status.managed // []) | any(.resource == "configmaps" and
+                          (.name == "openstack-install-pending" or .name == "openstack-external-networks-pending")))
+                          then {ready: false, reason: "Creating", message: "selected components or external
+                          subnets are not created yet (DAG tiers still pending); they are listed in ConfigMaps
+                          openstack-install-pending and openstack-external-networks-pending"} else {} end
+                          }'
+                        forPath: health
+                        preserveUnknownFields: true
+                      - expression: ${ [(.status.managed // [])[] | select(.resource == "configmaps" and
+                          (.name | startswith("openstack-credential-drift-"))) | .name | ltrimstr("openstack-credential-drift-")]
+                          }
+                        forPath: credentialDrift
+                        preserveUnknownFields: true
+                      - expression: ${ [(.status.managed // [])[] | select(.resource == "configmaps" and
+                          (.name | startswith("openstack-credential-rotation-"))) | .name | ltrimstr("openstack-credential-rotation-")]
+                          }
+                        forPath: credentialRotation
+                        preserveUnknownFields: true
+                      - expression: ${ (.spec.console.url // "") as $u | (.spec.console.projectId // "")
+                          as $p | if $u != "" then $u elif (.spec.publicEndpoints.enabled == true) and ((.spec.publicEndpoints.baseDomain
+                          // "") != "") and ((.status.managed // []) | any(.resource == "horizons")) then
+                          (if ($p | test("^[A-Za-z0-9_-]{1,64}$")) then "https://horizon." + .spec.publicEndpoints.baseDomain
+                          + "/auth/switch/" + $p + "/" else "https://horizon." + .spec.publicEndpoints.baseDomain
+                          end) else null end }
+                        forPath: url
+                        preserveUnknownFields: true
+                      - expression: ${ (.spec.console.url // "") as $u | if ($u != "") or ((.spec.publicEndpoints.enabled
+                          == true) and ((.spec.publicEndpoints.baseDomain // "") != "") and ((.status.managed
+                          // []) | any(.resource == "horizons"))) then ((.spec.console.label // "") | if
+                          . == "" then "Open the console" else . end) else null end }
+                        forPath: urlLabel
+                        preserveUnknownFields: true
                     - name: krateo-auth-basic
                       kind: KrateoAuthBasic
                       version: "0.1.4"
@@ -230,7 +263,9 @@ renders the Vcluster as before:
                     # others in start order (frontend, on one child). Publishing needs exactly these two, and
                     # the installer refuses to render a list without them.
                     github-provider-kog:
-                      kinds: [Repository, PullRequest]
+                      kinds: [Repository, PullRequest, RepoCustomPropertyValue]
+                    github-provider-kog-config:
+                      kinds: [Repository, PullRequest, RepoCustomPropertyValue]
                     # The platform creates the checks namespace (see the init manifests).
                     incident-provider:
                       checks:
@@ -684,6 +719,7 @@ renders the Vcluster as before:
             enabled: true
             mappings:
               byName:
+                /dev-tag-properties: krateo-system/cmp-tag-properties
                 /dev-trial-info: krateo-system/tenant-trial-info
                 /tenant-credit: krateo-system/tenant-credit
           nodes:

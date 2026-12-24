@@ -118,3 +118,11 @@ remote keys, their optional properties and the refresh interval, every default f
 {{- dict "name" $ref.name "accessKeyIdKey" (default "ACCESS_KEY_ID" $ref.accessKeyIdKey) "secretAccessKeyKey" (default "ACCESS_SECRET_KEY" $ref.secretAccessKeyKey) "storeKind" (default "ClusterSecretStore" $store.kind) "storeName" ($store.name | default "") "accessKeyIdRemoteKey" ($x.accessKeyIdRemoteKey | default "") "secretAccessKeyRemoteKey" ($x.secretAccessKeyRemoteKey | default "") "accessKeyIdRemoteProperty" ($x.accessKeyIdRemoteProperty | default "") "secretAccessKeyRemoteProperty" ($x.secretAccessKeyRemoteProperty | default "") "refreshInterval" (default "1h" $x.refreshInterval) | toJson -}}
 {{- end -}}
 {{- end -}}
+
+{{- /* The host of a URL, without any user or password (user:password@host), for messages. A copy per chart, deliberately not shared. */ -}}
+{{- define "backup-copy.hostOf" -}}
+{{- last (splitList "@" (first (splitList "/" (last (splitList "://" .))))) -}}
+{{- end -}}
+{{- define "backup-copy.hasUserinfo" -}}
+{{- if contains "@" (first (splitList "/" (last (splitList "://" .)))) -}}yes{{- end -}}
+{{- end -}}

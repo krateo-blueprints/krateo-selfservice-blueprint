@@ -20,7 +20,7 @@
 {{- define "child-platform-status.readerName" -}}
 {{- $n := printf "%s-read-platform-status-page" (include "child-platform-status.groupName" .) -}}
 {{- if gt (len $n) 253 -}}
-{{- fail (printf "readerGroups: the group %q gives the object name %q, which is longer than 253 characters" . $n) -}}
+{{- fail "readerGroups: a group gives an object name longer than 253 characters" -}}
 {{- end -}}
 {{- $n -}}
 {{- end -}}

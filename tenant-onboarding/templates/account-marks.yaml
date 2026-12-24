@@ -1,0 +1,42 @@
+{{- /*
+The owner's membership is bound to the account's id. The marks krateo.io/tenant-account-issuer and krateo.io/tenant-account-id on a tenant
+namespace are written only by the onboarding policy.
+This policy lets only the accounts in
+accountMarks.writers (the onboarding policy's own, Kyverno's background controller) set, change or remove them, on create and on update,
+and the marker krateo.io/tenant-account-conflict with them. Every other request on a namespace is not touched: the rule fires only
+when one of the three values differs between the old and the new object (an empty value counts as absent). A change of owner is a
+separate procedure by an administrator, who adds their account to accountMarks.writers for the length of that procedure.
+Only `object`, `oldObject` and `request` are used.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-tenant-account-marks
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+  variables:
+    - name: marks
+      expression: '["krateo.io/tenant-account-issuer", "krateo.io/tenant-account-id", "krateo.io/tenant-account-conflict"]'
+    - name: before
+      expression: 'oldObject == null ? {} : oldObject.metadata.?annotations.orValue({})'
+    - name: after
+      expression: 'object.metadata.?annotations.orValue({})'
+    - name: changed
+      expression: 'variables.marks.exists(k, variables.before[?k].orValue("") != variables.after[?k].orValue(""))'
+  validations:
+    - expression: '!variables.changed || request.userInfo.username in {{ .Values.accountMarks.writers | toJson }}'
+      message: "the marks krateo.io/tenant-account-issuer, krateo.io/tenant-account-id and krateo.io/tenant-account-conflict on a namespace are written only by the tenant onboarding policy"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-tenant-account-marks
+spec:
+  policyName: krateo-tenant-account-marks
+  validationActions: ["Deny"]

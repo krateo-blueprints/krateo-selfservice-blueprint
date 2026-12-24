@@ -1,2 +1,0 @@
-### Fixed
-- **`childKrateo.openstackSso` now refuses `childKrateo.features.portal: false`**, as the own Keycloak mode already did: the federation release renders a widget whose CRD exists only with the portal, so without it the release and every entry after it would never converge. **Before you roll, find the customers with `childKrateo.openstackSso.enabled` true and `childKrateo.features.portal` false: their render is refused from this version on, and they stay in their old state until one of the two is changed.**

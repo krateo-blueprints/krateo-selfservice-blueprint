@@ -17,3 +17,8 @@ platformConfig:
 # LLM spend to it. Check for existing duplicates before enabling (docs/tenant-capacity.md).
 instanceNameUnique:
   enabled: true
+
+# Timeout of the admission webhook of each policy of this chart, in seconds (Kubernetes accepts 1 to 30; 10 is the default
+# the API server applies to a webhook with none). Setting it gives each policy a webhook of its own.
+webhook:
+  timeoutSeconds: 10

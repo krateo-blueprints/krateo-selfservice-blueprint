@@ -93,7 +93,21 @@ revoke
 echo "$T   revoked ${#clusters[@]} key(s): the gateway now answers 401 to them"
 
 echo "$T STEP 2: delete the SelfserviceKrateo CRs (their compositions remove the Vclusters)"
-for cr in ${crs[@]+"${crs[@]}"}; do "${K[@]}" delete "$SSK" "$cr" -n "$HOSTNS" --ignore-not-found --wait=false; done
+# A write that names no version goes through the OLDEST served version and moves the instance back (core-provider measured it), so the delete
+# names the version the object really runs: its label krateo.io/composition-version. A CR whose version can not be read is not deleted (this
+# pass fails and the next one tries again): a delete through the wrong version is the harm to avoid.
+for cr in ${crs[@]+"${crs[@]}"}; do
+  if ! "${K[@]}" get "$SSK" "$cr" -n "$HOSTNS" -o json > "$TMPD/ssk.json" 2> "$TMPD/err"; then
+    if grep -qi "notfound\|not found" "$TMPD/err"; then continue; fi
+    echo "$T ERROR: cannot read SelfserviceKrateo $cr: $(head -c 200 "$TMPD/err")"; exit 1
+  fi
+  ver=$(python3 -c 'import json,sys; print((json.load(open(sys.argv[1])).get("metadata", {}).get("labels") or {}).get("krateo.io/composition-version", ""))' "$TMPD/ssk.json")
+  case "$ver" in
+    v[0-9]*) ;;
+    *) echo "$T ERROR: SelfserviceKrateo $cr has no usable krateo.io/composition-version label (\"${ver}\"): not deleted, nothing is written through an unknown version"; exit 1 ;;
+  esac
+  "${K[@]}" delete "selfservicekrateoes.${ver}.composition.krateo.io" "$cr" -n "$HOSTNS" --ignore-not-found --wait=false
+done
 for _ in $(seq 1 90); do
   left=$("${K[@]}" get "$SSK" -n "$HOSTNS" --no-headers 2>/dev/null | wc -l | tr -d ' ')
   [ "$left" = "0" ] && [ "$(synced)" = "0" ] && break

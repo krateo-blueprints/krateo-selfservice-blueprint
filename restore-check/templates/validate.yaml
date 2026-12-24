@@ -1,5 +1,5 @@
 {{- /*
-Every refusal of the chart, in one place, so each reads the same: it names the value and says what to do. Renders nothing.
+Every refusal of the chart, in one place, so each reads the same: it names the field and says what is allowed and what to do, and never prints a value that was typed. Renders nothing.
 */ -}}
 {{- if .Values.enabled -}}
 {{- $sets := include "restore-check.sets" . | fromJsonArray -}}
@@ -10,7 +10,7 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-   fail "scratchStore.remoteNamespace is required when scratchStore.enabled: the namespace whose Secrets the store reads" -}}
 {{- end -}}
 {{- if eq .Release.Namespace .Values.scratchNamespace -}}
-{{-   fail (printf "scratchNamespace %q is the release namespace: the scratch copies and the chart's own objects must not share a namespace" .Values.scratchNamespace) -}}
+{{-   fail "scratchNamespace is the release namespace: the scratch copies and the chart's own objects must not share a namespace. Set scratchNamespace to another namespace" -}}
 {{- end -}}
 {{- $r := .Values.s3Reader -}}
 {{- if $r.externalSecret.enabled -}}
@@ -37,7 +37,7 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-   if not $v.clickhouse.images -}}{{ fail (printf "sets.%s.clickhouse.images is required: the ClickHouse versions (version: sha256 digest) the check may start; it starts exactly the version a backup names" $n) }}{{- end -}}
 {{-   if not $v.tables -}}{{ fail (printf "sets.%s.tables is required: the tables (database.table) to restore and count" $n) }}{{- end -}}
 {{-   if not (and $v.newest.table $v.newest.column) -}}{{ fail (printf "sets.%s.newest.table and .column are required: the time column whose newest value the check reads" $n) }}{{- end -}}
-{{-   if not (has $v.newest.table $v.tables) -}}{{ fail (printf "sets.%s.newest.table %q is not one of sets.%s.tables" $n $v.newest.table $n) }}{{- end -}}
+{{-   if not (has $v.newest.table $v.tables) -}}{{ fail (printf "sets.%s.newest.table is not one of sets.%s.tables: name a table that is listed there" $n $n) }}{{- end -}}
 {{-   if not (get $.Values.rpoTargetSeconds $n) -}}{{ fail (printf "rpoTargetSeconds.%s is required for the enabled set %s: the age, in seconds, above which its newest backup counts as stale. It belongs to the backup's schedule: the interval between two backups plus a margin (nightly: 93600, which is 26 hours)" $n $n) }}{{- end -}}
 {{-   if $v.sealChain.enabled -}}
 {{-     if not (and $v.sealChain.sealTable $v.sealChain.wormTable) -}}{{ fail (printf "sets.%s.sealChain.sealTable and .wormTable are required when sealChain.enabled (database.table of krateo-audit-worm's seal and WORM tables)" $n) }}{{- end -}}
@@ -60,7 +60,7 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-   $need = add $need $v.readyTimeoutSeconds $v.readTimeoutSeconds (mul $v.restoreTimeoutSeconds 2) 600 -}}
 {{- end -}}
 {{- if gt (int $need) (int .Values.activeDeadlineSeconds) -}}
-{{-   fail (printf "the switched-on sets can take %d s one after the other (their ready, read, restore and integrity time limits, plus 600 s each) but activeDeadlineSeconds is %d: raise activeDeadlineSeconds to at least %d, or lower the time limits of the sets" (int $need) (int .Values.activeDeadlineSeconds) (int $need)) -}}
+{{-   fail "activeDeadlineSeconds is shorter than the switched-on sets can take one after the other (their ready, read, restore and integrity time limits, plus 600 s each): raise activeDeadlineSeconds, or lower the time limits of the sets" -}}
 {{- end -}}
 {{- /* The network rule (networkPolicy, on by default) lets the throwaway ClickHouse pods reach only DNS and the store port(s) on a NON-private
    address. A store the rule does not allow fails every weekly run and daily probe with what looks like a storage fault, so it is refused here. */ -}}
@@ -74,11 +74,11 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-     if not $port -}}{{ $port = ternary "443" "80" (hasPrefix "https://" ($u | lower)) }}{{- end -}}
 {{-     $private := or (regexMatch "^(10\\.|127\\.|192\\.168\\.|169\\.254\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.)" $host) (regexMatch "(^localhost$|\\.svc$|\\.svc\\.cluster\\.local$|\\.cluster\\.local$|^[^.]+$|^\\[)" $host) -}}
 {{-     if and $private (not $.Values.networkPolicy.allowPrivate) -}}
-{{-       fail (printf "sets.%s.store.url (%s) points at a private address or a name inside the cluster, but networkPolicy allows only non-private addresses: set networkPolicy.allowPrivate: true (and networkPolicy.storePorts to the store's port), or networkPolicy.enabled: false" $n $u) -}}
+{{-       fail (printf "sets.%s.store.url points at a private address or a name inside the cluster, but networkPolicy allows only non-private addresses: set networkPolicy.allowPrivate: true (and networkPolicy.storePorts to the store's port), or networkPolicy.enabled: false" $n) -}}
 {{-     end -}}
 {{-     $ports := list -}}{{- range $.Values.networkPolicy.storePorts -}}{{ $ports = append $ports (toString .) }}{{- end -}}
 {{-     if not (has $port $ports) -}}
-{{-       fail (printf "sets.%s.store.url (%s) uses port %s, but networkPolicy.storePorts allows only %s: add the port to networkPolicy.storePorts, or set networkPolicy.enabled: false" $n $u $port (join "," $ports)) -}}
+{{-       fail (printf "sets.%s.store.url uses a port that networkPolicy.storePorts does not allow: add the port to networkPolicy.storePorts, or set networkPolicy.enabled: false" $n) -}}
 {{-     end -}}
 {{-   end -}}
 {{- end -}}

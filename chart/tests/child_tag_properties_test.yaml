@@ -1,9 +1,11 @@
-# Tags as GitHub custom properties, the child side, per child. A child gets RepoCustomPropertyValue, its Configuration (the existing
-# github-provider-kog-config release, componentValues kinds) and the key-list ConfigMap only when (1) the parent keeps ConfigMap
-# cmp-tag-properties AND (2) the child installer is at least $minInstallerTagProps (chart/templates/vcluster.yaml), the first installer tag
-# that pins github-provider-kog-config >= 0.26.0 on a valid oasgen pair (0.3.927). Below it the gate is closed.
-# A faked parent cluster: the ConfigMap is read with `lookup`.
-suite: the gate is closed below the constant, even with the ConfigMap present
+# Tags as GitHub custom properties, the child side, per child. Two halves. The WIRING (the sync.fromHost mapping /<cluster>-tag-properties ->
+# krateo-system/cmp-tag-properties, RepoCustomPropertyValue in the child's github-provider-kog kinds, and the github-provider-kog-config
+# `kinds` value) is part of the vcluster configuration, so it is rendered whenever the child installer is at least $minInstallerTagProps
+# (chart/templates/vcluster.yaml), the first installer tag that pins github-provider-kog-config >= 0.26.0 on a valid oasgen pair (0.3.927),
+# whether or not the parent has published the list. The DATA, the host ConfigMap <cluster>-tag-properties, follows the published list
+# (ConfigMap cmp-tag-properties on the parent). Below the constant nothing of either is rendered. That the Vcluster spec is identical with and
+# without the list is proved by hack/vcluster-config-determinism.sh (sides a and e). A faked parent cluster: the ConfigMap is read with `lookup`.
+suite: the gate is closed below the constant, even with the ConfigMap present, and nothing is rendered
 profile:
   childKrateo.installer.version: "0.3.926"
 templates:
@@ -60,7 +62,7 @@ tests:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "github-provider-kog-config:"}
 
 ---
-suite: no ConfigMap on the parent, nothing renders
+suite: no list published on the parent, the wiring is rendered and the host ConfigMap is not
 templates:
   - templates/vcluster.yaml
 templates:
@@ -98,7 +100,7 @@ tests:
   - it: renders no tag-properties object
     asserts:
       - notMatchRegex: {path: metadata.name, pattern: "tag-properties"}
-  - it: maps nothing for it and keeps the two kinds and the default config release
+  - it: still maps the host copy, which does not exist and so syncs nothing
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - equal:
@@ -106,13 +108,17 @@ tests:
           value:
             "/tenant-credit": krateo-system/tenant-credit
             "/acme-trial-info": krateo-system/tenant-trial-info
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "kinds: \\[Repository, PullRequest\\]"}
-      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "github-provider-kog-config:"}
+            "/acme-tag-properties": krateo-system/cmp-tag-properties
+  - it: serves RepoCustomPropertyValue and renders its Configuration
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "kinds: \\[Repository, PullRequest, RepoCustomPropertyValue\\]"}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "github-provider-kog-config:\\n    kinds: \\[Repository, PullRequest, RepoCustomPropertyValue\\]"}
 
 ---
 # The open path: the constant cannot be overridden from a test (a value to override it would be the operator knob the platform deliberately
 # does not have), so these run at the profile default, which is at or above it.
-suite: an installer at or above the constant gets the kind, the Configuration and the key list
+suite: an installer at or above the constant gets the kind, the Configuration, the mapping and, with the list published, the key list
 templates:
   - templates/vcluster.yaml
 templates:
