@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -578,5 +579,127 @@ func TestRetentionReadsTheLegalHoldEvenWhenTheRetentionAnswersNoLock(t *testing.
 				t.Errorf("both facts must be read, in any case: %v", asked)
 			}
 		})
+	}
+}
+
+// refusing answers every request in the first `window` after the first one with an S3 error (`status`, `code`), and then like a store that
+// is well: a PUT is stored, a HEAD finds a 3-byte object. A negative window refuses for good. It counts the answers and keeps what was stored.
+func refusing(t *testing.T, status int, code string, window time.Duration) (*httptest.Server, func() (int, time.Duration), func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var n int
+	var first time.Time
+	var stored []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		n++
+		if first.IsZero() {
+			first = time.Now()
+		}
+		refuse := window < 0 || time.Since(first) < window
+		if !refuse && r.Method == http.MethodPut {
+			stored = append(stored, string(body))
+		}
+		mu.Unlock()
+		if refuse {
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(status)
+			if r.Method != http.MethodHead {
+				_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>`+code+`</Code><Message>refused</Message><RequestId>1</RequestId></Error>`)
+			}
+			return
+		}
+		w.Header().Set("ETag", `"d41d8cd98f00b204e9800998ecf8427e"`)
+		w.Header().Set("Content-Length", "3")
+		w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() (int, time.Duration) {
+			mu.Lock()
+			defer mu.Unlock()
+			return n, time.Since(first)
+		}, func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]string(nil), stored...)
+		}
+}
+
+func putClient(t *testing.T, srv *httptest.Server) *S3 {
+	t.Helper()
+	s, err := NewS3(Endpoint{URL: srv.URL, Bucket: "bkt", Region: "us-east-1", PathStyle: true, AccessKey: "a", SecretKey: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// What the in-cluster store answers when its key service is away (measured: 344 refusals of an encrypted PutObject): 503 ServiceUnavailable,
+// "Please retry". A request must outlast it.
+func TestServiceUnavailableFor15SecondsIsSurvivedAndTheObjectIsStored(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes about 15 s of wall clock")
+	}
+	srv, seen, stored := refusing(t, http.StatusServiceUnavailable, "ServiceUnavailable", 15*time.Second)
+	s := putClient(t, srv)
+	start := time.Now()
+	if err := s.Put(context.Background(), "k", strings.NewReader("abc"), 3, nil); err != nil {
+		n, _ := seen()
+		t.Fatalf("a store that refuses with 503 ServiceUnavailable for 15 s failed the write after %v and %d answers: %v", time.Since(start), n, err)
+	}
+	n, _ := seen()
+	took := time.Since(start)
+	t.Logf("survived a 15 s refusal: the write took %v and %d answers", took.Round(time.Millisecond), n)
+	if took < 15*time.Second {
+		t.Errorf("the write returned before the refusal ended")
+	}
+	// Over plain http minio-go sends the body in signed chunks ("3;chunk-signature=...\r\nabc\r\n0;..."): the object is whole when the one
+	// stored write holds the chunk with all three bytes.
+	if got := stored(); len(got) != 1 || !strings.Contains(got[0], "\r\nabc\r\n") {
+		t.Errorf("the writes stored are %q, want exactly one, holding abc whole (the body must be sent whole on every try)", got)
+	}
+}
+
+func TestAStoreThatStaysDownFailsTheRequestInBoundedTime(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes up to 90 s of wall clock")
+	}
+	srv, seen, _ := refusing(t, http.StatusServiceUnavailable, "ServiceUnavailable", -1)
+	s := putClient(t, srv)
+	start := time.Now()
+	err := s.Put(context.Background(), "k", strings.NewReader("abc"), 3, nil)
+	took := time.Since(start)
+	n, _ := seen()
+	if err == nil {
+		t.Fatal("a store that stays down accepted the write")
+	}
+	t.Logf("a store that stays down fails the write after %v and %d answers: %v", took.Round(time.Millisecond), n, err)
+	if took > 90*time.Second {
+		t.Errorf("the failure took %v, more than the 90 s bound", took)
+	}
+	if n != retryTries {
+		t.Errorf("%d answers, want %d (one per try)", n, retryTries)
+	}
+}
+
+// AccessDenied is what the store sends when its key service itself refuses: a real refusal. It is never retried.
+func TestAccessDeniedFailsAtOnceWithoutARetry(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		code   string
+	}{{http.StatusForbidden, "AccessDenied"}, {http.StatusBadRequest, "InvalidRequest"}} {
+		srv, seen, _ := refusing(t, tc.status, tc.code, -1)
+		s := putClient(t, srv)
+		start := time.Now()
+		if err := s.Put(context.Background(), "k", strings.NewReader("abc"), 3, nil); err == nil {
+			t.Fatalf("%s answered", tc.code)
+		}
+		if n, _ := seen(); n != 1 {
+			t.Errorf("%d %s was tried %d times, want 1", tc.status, tc.code, n)
+		}
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("%s took %v to fail, want at once", tc.code, took)
+		}
 	}
 }
