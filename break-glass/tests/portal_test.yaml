@@ -217,7 +217,7 @@ tests:
     template: templates/portal/widgets.yaml
     documentSelector: {path: metadata.name, value: breakglass-header}
     asserts:
-      - matchRegex: {path: spec.widgetData.subtitle, pattern: 'only through the PAM gateway route'}
+      - matchRegex: {path: spec.widgetData.subtitle, pattern: 'only through the access gateway'}
       - matchRegex: {path: spec.widgetData.subtitle, pattern: 'different member of admins'}
 
   - it: lists with the per-object access filter, cluster-wide
@@ -305,3 +305,41 @@ tests:
       portal: {enabled: true, adminGroups: ["*"]}
     asserts:
       - failedTemplate: {}
+
+  - it: carries a translation key beside each English text of the header and the request form, with the approver groups as a parameter
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-header}
+    asserts:
+      - equal: {path: spec.widgetData.titleKey, value: app.breakglass.header.title}
+      - equal: {path: spec.widgetData.subtitleKey, value: app.breakglass.header.subtitle}
+      - equal: {path: spec.widgetData.subtitleParams, value: {groups: admins}}
+
+  - it: carries no title key when the menu label was changed
+    template: templates/portal/widgets.yaml
+    set:
+      portal.nav.label: Emergency access
+    asserts:
+      - documentSelector: {path: metadata.name, value: breakglass-header}
+        notExists: {path: spec.widgetData.titleKey}
+      - documentSelector: {path: metadata.name, value: page-break-glass}
+        notExists: {path: 'metadata.annotations["krateo.io/nav-label-key"]'}
+
+  - it: gives each row action its keys, with the row's values as parameters
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-table}
+    asserts:
+      - equal: {path: 'spec.widgetData.actions.rest[0].confirmation.titleKey', value: app.breakglass.approve.title}
+      - equal: {path: 'spec.widgetData.actions.rest[0].confirmation.titleParams', value: {name: '${name}'}}
+      - equal: {path: 'spec.widgetData.actions.rest[0].confirmation.messageParams', value: {requester: '${requester}', scope: '${scope}', duration: '${duration}'}}
+      - equal: {path: 'spec.widgetData.actions.rest[1].confirmation.messageParams', value: {requester: '${requester}'}}
+      - equal: {path: 'spec.widgetData.actions.rest[2].successMessageKey', value: app.breakglass.revoke.success}
+      - equal: {path: 'spec.widgetData.actions.rest[0].successMessage', value: Approved. The platform activates the grant shortly.}
+
+  - it: the request form carries its notice with the groups as a parameter
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-request-form}
+    asserts:
+      - equal: {path: spec.widgetData.noticeKey, value: app.breakglass.form.notice}
+      - equal: {path: spec.widgetData.noticeParams, value: {groups: admins}}
+      - equal: {path: spec.widgetData.schema.properties.reason.titleKey, value: app.breakglass.form.reason-title}
+      - equal: {path: spec.widgetData.buttonConfig.primary.labelKey, value: app.breakglass.form.submit}

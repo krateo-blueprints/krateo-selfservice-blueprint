@@ -480,3 +480,14 @@ expiry; it is off by default and must stay off in a real install.
   answer on any of them or on `list flexes`, the page's Role writes nothing and reads no Secret, a planted binding to `system:authenticated`
   must make the tenant check fail, and the form's field names (read from the render) become a real Grant that the policy admits for the
   filer and refuses for a different requester.
+
+## Translations
+
+Every visible text of the admin page and of the request form has a catalogue key (`app.breakglass.*`) beside its English text (`titleKey`,
+`subtitleKey`, `labelKey`, `descriptionKey`, `messageKey`, `okLabelKey`, `successMessageKey`, `noticeKey`, `stringValueKey`, and the
+`krateo.io/nav-label-key` annotation), so the portal shows the person's language and falls back to the English text where its catalogue has
+no entry. The approver groups and the row's values are passed as parameters (`subtitleParams`, `noticeParams`, `titleParams`,
+`messageParams`). The menu entry and the header title carry their key only while `portal.nav.label` is the default, so a label an
+installation changed is shown as written. `tests/translation-keys.txt` is the list of keys the chart uses (`tests/filters.sh` keeps it equal
+to the render); the English and Italian texts live in the frontend's catalogue. One text is not covered: the "Access" cell's line for an Active
+grant is built by the list RESTAction and stays English.
