@@ -416,6 +416,8 @@ jobs:
           # chart/ reads the ChildPlatformProfile with lookup and refuses to render without it: the runner fakes the profile in
           # every test (hack/unittest-chart.sh). A plain `helm unittest chart` fails every suite, by design.
           bash hack/unittest-chart.sh
+          # An existing platform renders the same spec whatever the storage class key says (hack/check-storage-class-stable.py).
+          python3 -I hack/check-storage-class-stable.py
           # The vcluster config (what vClusterConfigHash covers) must not depend on runtime state; has its own planted controls.
           bash hack/vcluster-config-determinism.sh
           # The age of a stored time is the same in every time zone of the renderer (hack/check-child-access-timezone.sh).
