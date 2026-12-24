@@ -169,11 +169,11 @@ GONE under vcluster's syncer.
             written to the annotation krateo.io/tag-keys-skipped of the host copy (positions only, never a key). The writer chart refuses such a
             key, so this only meets a hand-edited ConfigMap. */ -}}
 {{-     $kept := list -}}
-{{-     range $i, $k := (regexSplit "[,\\s]+" $tagPropsKeys -1 | compact) -}}
-{{-       if regexMatch "^[A-Za-z0-9]([-A-Za-z0-9_]{0,61}[A-Za-z0-9])?$" $k -}}
-{{-         $kept = append $kept $k -}}
+{{-     range $tagIdx, $tagKey := (regexSplit "[,\\s]+" $tagPropsKeys -1 | compact) -}}
+{{-       if regexMatch "^[A-Za-z0-9]([-A-Za-z0-9_]{0,61}[A-Za-z0-9])?$" $tagKey -}}
+{{-         $kept = append $kept $tagKey -}}
 {{-       else -}}
-{{-         $tagPropsSkipped = append $tagPropsSkipped (add1 $i | toString) -}}
+{{-         $tagPropsSkipped = append $tagPropsSkipped (add1 $tagIdx | toString) -}}
 {{-       end -}}
 {{-     end -}}
 {{-     $tagPropsKeys = join "," $kept -}}
@@ -183,8 +183,8 @@ GONE under vcluster's syncer.
 {{-         $tagPropsNames = "" -}}
 {{-       else -}}
 {{-         $left := dict -}}
-{{-         range $k, $v := $parsed -}}
-{{-           if has $k $kept -}}{{- $_ := set $left $k $v -}}{{- end -}}
+{{-         range $tagNameKey, $tagNameVal := $parsed -}}
+{{-           if has $tagNameKey $kept -}}{{- $_ := set $left $tagNameKey $tagNameVal -}}{{- end -}}
 {{-         end -}}
 {{-         $tagPropsNames = ternary (toJson $left) "" (gt (len $left) 0) -}}
 {{-       end -}}
