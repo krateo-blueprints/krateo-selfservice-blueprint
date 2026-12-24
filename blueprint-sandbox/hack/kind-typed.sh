@@ -92,7 +92,7 @@ kind create cluster --name "$NAME" --kubeconfig "$KC" --image "${KIND_NODE_IMAGE
 h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
   && pass "Kyverno chart 3.9.2" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }
 k create ns krateo-system >/dev/null 2>&1
-h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait --set valuesGuard.enabled=true > "$S/rollout.log" 2>&1 \
+h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait --set valuesGuard.enabled=true --set "reservedNames={openstack}" > "$S/rollout.log" 2>&1 \
   && pass "blueprint-rollout (working tree, valuesGuard on)" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
 k -n krateo-system get cm blueprint-rollout >/dev/null 2>&1 || k -n krateo-system create cm blueprint-rollout >/dev/null
 # the real runner needs the API server's and the denied ranges (documentation addresses here) and ClickHouse's namespace selector (ci/render-values.yaml)
@@ -292,7 +292,7 @@ SBX=(-n kyverno --wait -f "$HERE/ci/render-values.yaml" --set runner.mode=real -
 h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait --set valuesGuard.enabled=false > "$S/rollout2.log" 2>&1 && pass "the rollout chart's switch is off" || fail "rollout switch off"
 h upgrade blueprint-sandbox "$S/chart" "${SBX[@]}" > "$S/sbx3.log" 2>&1 && pass "this chart upgraded with its own switch on (the guard policy is gone: off removed it, so this is also a first install of the guard)" || { tail -3 "$S/sbx3.log"; fail "sandbox upgrade"; }
 k -n krateo-sandbox get cm blueprint-sandbox-capabilities >/dev/null 2>&1 && fail "the marker is rendered although the rollout rules are not in force" || pass "no marker while the rollout rules are not in force (this chart first is the unsafe order, and it is harmless)"
-h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait --set valuesGuard.enabled=true > "$S/rollout3.log" 2>&1 && pass "the rollout chart's switch is on again" || fail "rollout switch on"
+h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait --set valuesGuard.enabled=true --set "reservedNames={openstack}" > "$S/rollout3.log" 2>&1 && pass "the rollout chart's switch is on again" || fail "rollout switch on"
 h upgrade blueprint-sandbox "$S/chart" "${SBX[@]}" > "$S/sbx4.log" 2>&1 && pass "this chart upgraded again" || { tail -3 "$S/sbx4.log"; fail "sandbox upgrade 2"; }
 expect "$(k -n krateo-sandbox get cm blueprint-sandbox-capabilities -o jsonpath='{.data.sandboxValues}' 2>/dev/null)" v1 "the marker appears once the rollout rules are in force and the guard is in the cluster"
 k -n "$VALNS" get role blueprint-sandbox-approver-create >/dev/null 2>&1 && pass "the create right is back with the guard" || fail "the create right is missing after the second upgrade"
