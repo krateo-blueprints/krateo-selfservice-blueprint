@@ -455,6 +455,19 @@ configurations in place (a crash or a lost node): the delete of a definition is 
 and an unrelated write is not. A graceful stop (the admission controller scaled to 0) is different: Kyverno removes its own webhook configurations, and
 with Kyverno **uninstalled** or stopped that way the delete is accepted (measured): the guard is only as present as Kyverno.
 
+**The order a portal follows.** Switch the guard on only with a portal version that deletes a blueprint's applications before its definition; an older one
+shows the refusal. Measured: with one application still being deleted the definition's delete is refused (HTTP 400, reason from Kyverno's webhook, not
+403) with the text `admission webhook "vpol.validate.kyverno.svc-fail-finegrained-krateo-definition-delete-guard" denied the request: Policy
+krateo-definition-delete-guard failed: A blueprint's definition can't be deleted while 1 applications of it exist. Delete the applications first, or keep another definition of the same kind. [rule 71]`
+(the `message` of the Status; the status `code` is 400). An application created between the two steps is refused the same way. Once every application is gone the delete
+goes through, the generated CRD goes with the definition, and nothing of the applications is left.
+
+**Taking over.** Measured with a second definition of the same chart at another version: after the first definition was deleted the applications were the same
+objects (same UIDs, their release objects untouched), labelled to the second definition and moved to the version it serves.
+
+**Open limit.** Two definitions of one kind deleted at the same moment could each count the other as its successor. Measured once (one with applications, one
+without, deleted in parallel): the one with applications was refused. The window exists only while both requests are admitted before either is marked as being deleted.
+
 **Rights.** One read-only ClusterRole `krateo-definition-delete-guard`, aggregated into Kyverno's admission controller by the label
 `rbac.kyverno.io/aggregate-to-admission-controller: "true"`: `list` on every resource of the group `composition.krateo.io` (the kinds are generated, so
 there is no name list; a Role cannot list across the tenants' namespaces) and `list` on `compositiondefinitions.core.krateo.io`. No `get`, no `watch`, no
