@@ -73,6 +73,9 @@ check_label "a/b.c" acme a/b.c 2
 expect_refused "a request with the name of the other key" "the name of the request must be" req acme.a-1b-1c acme a/b.c 3
 expect_refused "two requests for one key" "the name of the request must be" req second.team acme env dev
 expect_refused "a name that does not follow the rule" "the name of the request must be" req anything acme team x
+expect_refused "one character more than the rule" "the name of the request must be" req acme.teamx acme team x
+expect_refused "another area of the same length" "the name of the request must be" req abcd.team acme team x
+expect_refused "a key with - and . and /, written wrongly" "the name of the request must be" req acme.a-b.c-d/e acme a-b.c-d/e 1
 
 echo "== two people ask for the same key"
 expect_ok "alice asks for region" req acme.region acme region eu alice
