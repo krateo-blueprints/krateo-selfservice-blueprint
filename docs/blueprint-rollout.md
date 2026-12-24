@@ -450,33 +450,36 @@ deleted. [rule 71]". A definition that never generated a kind (no `status.kind` 
 the person sees Kyverno's text, not ours: `admission webhook "vpol.validate.kyverno.svc-fail-finegrained-krateo-definition-delete-guard" denied the
 request: Policy krateo-definition-delete-guard error: error: failed to list resource: permission denied: <plural>.composition.krateo.io is forbidden ...`
 (measured with the ClusterRole removed; the count comes back with our own sentence when it is restored). The webhook is scoped to the DELETE of
-`compositiondefinitions` only (match constraints), so Kyverno being down blocks nothing else: measured, a delete of a definition is refused and an
-unrelated write is not. With Kyverno **uninstalled**, its webhook is gone and the delete is accepted: the guard is only as present as Kyverno.
+`compositiondefinitions` only (match constraints), so Kyverno being down blocks nothing else. Measured with Kyverno's pod gone and its webhook
+configurations in place (a crash or a lost node): the delete of a definition is refused in about 90 ms with `failed calling webhook ...: connection refused`,
+and an unrelated write is not. A graceful stop (the admission controller scaled to 0) is different: Kyverno removes its own webhook configurations, and
+with Kyverno **uninstalled** or stopped that way the delete is accepted (measured): the guard is only as present as Kyverno.
 
 **Rights.** One read-only ClusterRole `krateo-definition-delete-guard`, aggregated into Kyverno's admission controller by the label
 `rbac.kyverno.io/aggregate-to-admission-controller: "true"`: `list` on every resource of the group `composition.krateo.io` (the kinds are generated, so
 there is no name list; a Role cannot list across the tenants' namespaces) and `list` on `compositiondefinitions.core.krateo.io`. No `get`, no `watch`, no
 right on Secrets, and a tenant is bound to nothing. This is the only ClusterRole the chart renders, and only with the guard on.
 
-**Speed.** `definitionGuard.timeoutSeconds` (1 to 30, default 10) is the API server's wait for the policy. Measured on a small machine, a server-side
-dry-run delete: 71 ms allowed with 0 applications; refused in 152 ms with 1, 221 ms with 50 and 222 ms with 500 applications (the count in the
-sentence was exact each time). The list is the only cost, so the time grows with the number of applications of that one definition, not of the platform.
+**Speed.** `definitionGuard.timeoutSeconds` (1 to 30, default 10) is the API server's wait for the policy. Measured on a small machine in three runs, a server-side
+dry-run delete: 70 to 100 ms allowed with 0 applications; refused in 140 to 160 ms with 1 and with 50 applications and in 150 to 260 ms with 500 (the
+count in the sentence was exact each time), against the 10 second default. The list is the only cost, so the time grows with the number of applications of that one definition, not of the platform.
 
 **Deleting a namespace or the whole platform.**
 
 - Deleting the namespace that holds a definition while its applications live in other namespaces: the namespace controller's delete of the definition is
-  refused, so the namespace stays `Terminating` with its applications untouched. Deleting the applications lets it finish by itself (measured). With the
+  refused, so the namespace stays `Terminating` with its applications untouched, and its condition `NamespaceDeletionContentFailure` carries our sentence, so the
+  cause is readable on the namespace. Deleting the applications lets it finish by itself (measured). With the
   guard off the same namespace delete is accepted and the applications go with it. The guard does not exempt the namespace controller: doing so would make
   every namespace delete uninstall the applications of its definitions. Delete the applications first, or annotate the definition `orphan`.
 - Deleting the whole platform: delete the applications first (or the namespaces that hold them, then the definitions), or remove the guard (`helm uninstall`
-  of the chart, or `definitionGuard.enabled: false`) before the definitions.
+  of the chart, or `definitionGuard.enabled: false`) before the definitions. Removing Kyverno itself removes the guard with it (above).
 
 **Verified.** `blueprint-rollout/tests/definition_guard_test.yaml` (helm-unittest: off by default, the policy, the exempt accounts, the text, the
 role); `hack/kyverno-definition-guard-test.sh` (Kyverno CLI cases, every refusal's text byte for byte); `hack/kyverno-definition-guard-controls.sh` (every
 rule removed in turn, the cases must fail); `hack/kind-definition-guard.sh` (live on kind with Kyverno 3.9.2 and core-provider 2.13.187, two tiny blueprints:
 refused with applications, allowed without, allowed with a second definition, allowed for the exempt account and with the orphan annotation, refused when
 the list is unreadable, dry-run, `--cascade=foreground`, `background` and `orphan`, deletecollection, the namespace, scale at 0, 1, 50 and 500
-applications, Kyverno down and removed; every refusal has a control run without the rule, and `PLANT=1` installs no guard so the rows must go red).
+applications, Kyverno's pod gone and Kyverno removed; every refusal has a control run without the rule, and `PLANT=1` installs no guard so the rows must go red).
 
 ## Install
 
