@@ -96,7 +96,7 @@ spec:
 YAML
 }
 allowed() { local d=$1; shift; local o; o=$(create "$@") || die "$d: refused: $o"; ok "$d"; }
-DUP_MSG() { echo "instanceName $1 is already used by another Krateo instance on this platform. Choose a different instanceName."; }
+DUP_MSG() { echo "this instanceName is already used by another Krateo instance on this platform. Choose a different instanceName."; }
 RENAME_MSG="instanceName can't be changed after creation"
 denied() { # desc msg ns name version instanceName
   local d=$1 msg=$2; shift 2; local o

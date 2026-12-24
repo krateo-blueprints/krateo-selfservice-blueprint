@@ -76,8 +76,8 @@ tests:
           path: spec.validations[1].expression
           value: "!variables.capped || variables.count < variables.limit"
       - matchRegex:
-          path: spec.validations[1].messageExpression
-          pattern: '^"the platform is at capacity: " \+ string\(variables.count\) \+ " of " \+ string\(variables.limit\) \+ " Krateo instances are running. Ask a platform admin for room, or delete one of yours."$'
+          path: spec.validations[1].message
+          pattern: '^the platform has reached the number of Krateo instances it allows, so no new one can be created now\. Ask a platform admin to raise the limit \(key max-children of krateo-system/selfservice-platform, see docs/tenant-capacity\.md\), or delete one of yours\.\s*$'
 
   - it: follows a relocated platform ConfigMap (namespace and name; the key stays declared)
     set:
@@ -112,3 +112,13 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "a selfservice-platform key is read by the chart but not declared in files/platform-keys.yaml: add it there"
+
+  - it: has a webhook of its own with a timeout of 10 seconds, and the timeout is a value
+    asserts:
+      - equal: {path: spec.webhookConfiguration.timeoutSeconds, value: 10}
+
+  - it: takes the timeout from webhook.timeoutSeconds
+    set:
+      webhook.timeoutSeconds: 20
+    asserts:
+      - equal: {path: spec.webhookConfiguration.timeoutSeconds, value: 20}
