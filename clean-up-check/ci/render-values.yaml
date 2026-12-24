@@ -1,0 +1,4 @@
+# Values the release gates render this chart with (the defaults render nothing): switched on, with the Alerts.
+enabled: true
+alerts:
+  enabled: true

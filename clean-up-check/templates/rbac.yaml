@@ -1,0 +1,49 @@
+{{- if .Values.enabled }}
+{{- if .Values.serviceAccount.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "clean-up-check.serviceAccountName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clean-up-check.labels" . | nindent 4 }}
+{{- end }}
+{{- if .Values.rbac.create }}
+---
+# Read only, on exactly two kinds: get and list; and create on subjectaccessreviews, which only asks a question. Nothing on Secrets, nothing that writes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "clean-up-check.fullname" . }}
+  labels:
+    {{- include "clean-up-check.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [policies.kyverno.io]
+    resources: [deletingpolicies, namespaceddeletingpolicies]
+    verbs: [get, list]
+  # The one right the check adds: to ask whether the clean-up controller may list and delete what a policy matches (a
+  # SubjectAccessReview answers; nothing is read or written with it).
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+  # The discovery documents check.sh reads. system:discovery grants these to every authenticated user by default; they are named
+  # here so the chart does not depend on that.
+  - nonResourceURLs: [/apis, /apis/policies.kyverno.io, /apis/policies.kyverno.io/*]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "clean-up-check.fullname" . }}
+  labels:
+    {{- include "clean-up-check.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "clean-up-check.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "clean-up-check.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,33 @@
+suite: clean-up-check defaults render nothing
+templates:
+  - templates/cronjob.yaml
+  - templates/configmap.yaml
+  - templates/rbac.yaml
+  - templates/networkpolicy.yaml
+  - templates/alerts.yaml
+tests:
+  - it: renders nothing with the defaults, neither the CronJob nor the Alerts, so a cluster with no Kyverno and no Alert kind installs it
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the Alerts alone are refused (the second one would fire for ever without the lines)
+    template: templates/alerts.yaml
+    set: {alerts: {enabled: true}}
+    asserts:
+      - failedTemplate: {errorPattern: "alerts.enabled needs enabled"}
+  - it: the CronJob alone renders and no Alert
+    set: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/alerts.yaml
+      - hasDocuments: {count: 1}
+        template: templates/cronjob.yaml
+  - it: the checks on the values are refused, not repaired
+    template: templates/cronjob.yaml
+    set: {enabled: true, everyMinutes: 0}
+    asserts:
+      - failedTemplate: {errorPattern: "everyMinutes"}
+  - it: the network policy needs the API server address
+    template: templates/networkpolicy.yaml
+    set: {enabled: true, networkPolicy: {enabled: true}}
+    asserts:
+      - failedTemplate: {errorPattern: "apiServerCidrs is required"}

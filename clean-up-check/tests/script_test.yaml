@@ -1,0 +1,16 @@
+suite: clean-up-check script in the ConfigMap
+templates:
+  - templates/configmap.yaml
+values:
+  - ../ci/render-values.yaml
+tests:
+  - it: ships the script and the jq program as files
+    asserts:
+      - matchRegex: {path: 'data["check.sh"]', pattern: 'krateo.cleanup.run'}
+      - matchRegex: {path: 'data["evaluate.jq"]', pattern: 'krateo.cleanup.policy'}
+      - matchRegex: {path: 'data["access.jq"]', pattern: 'policyQuestions'}
+      - matchRegex: {path: 'data["questions.jq"]', pattern: 'include "access"'}
+  - it: no kubectl call carries --request-timeout (the call is bounded from outside, with timeout)
+    asserts:
+      - notMatchRegex: {path: 'data["check.sh"]', pattern: '(?m)^[^#\n]*--request-timeout'}
+      - matchRegex: {path: 'data["check.sh"]', pattern: 'timeout "\$\{KUBECTL_TIMEOUT\}"'}

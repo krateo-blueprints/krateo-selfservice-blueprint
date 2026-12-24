@@ -1,0 +1,33 @@
+suite: clean-up-check rights
+templates:
+  - templates/rbac.yaml
+values:
+  - ../ci/render-values.yaml
+release:
+  namespace: krateo-system
+tests:
+  - it: get and list on exactly the two clean-up policy kinds, nothing else, no Secret, no write
+    documentIndex: 1
+    asserts:
+      - equal: {path: kind, value: ClusterRole}
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [policies.kyverno.io]
+              resources: [deletingpolicies, namespaceddeletingpolicies]
+              verbs: [get, list]
+            - apiGroups: [authorization.k8s.io]
+              resources: [subjectaccessreviews]
+              verbs: [create]
+            - nonResourceURLs: [/apis, /apis/policies.kyverno.io, /apis/policies.kyverno.io/*]
+              verbs: [get]
+  - it: bound to its own service account in the release namespace
+    documentIndex: 2
+    asserts:
+      - equal: {path: kind, value: ClusterRoleBinding}
+      - equal: {path: 'subjects[0].name', value: clean-up-check}
+      - equal: {path: 'subjects[0].namespace', value: krateo-system}
+  - it: the rights can be left to the operator
+    set: {rbac: {create: false}}
+    asserts:
+      - hasDocuments: {count: 1}

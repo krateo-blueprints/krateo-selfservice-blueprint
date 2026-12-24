@@ -1,0 +1,35 @@
+name: clean-up-check-kind
+
+# Live proof of the clean-up-check chart (clean-up-check/hack/kind-live.sh): on a disposable kind cluster that the script creates and
+# deletes, real Kyverno 1.19.2. A policy that may list but not delete (planted) stops running, and the check names it while a healthy
+# policy stays ok; with the check's own right removed the run says unknown and its Job fails; with the right back it works again.
+# The renders, the refusals and the script's logic against a fake kubectl are tested without a cluster in lint.
+on:
+  pull_request:
+    paths:
+      - "clean-up-check/**"
+      - ".github/workflows/clean-up-check-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: clean-up-check live run (clean-up-check/hack/kind-live.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash clean-up-check/hack/kind-live.sh
