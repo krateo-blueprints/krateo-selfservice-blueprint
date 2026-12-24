@@ -201,7 +201,7 @@ for c in spec["cases"]:
         if "rollout" in c:
             ctx.append(cm(NAME, NS, c["rollout"]))
         if "typed" in c:  # the typed sandbox values of the blueprint (blueprint-sandbox valuesGuard)
-            ctx.append(cm("blueprint-sandbox-values-web", defaults["recordNamespace"], {"values.yaml": c["typed"]}))
+            ctx.append(cm("blueprint-sandbox-values-web", defaults.get("valuesNamespace", "krateo-blueprint-sandbox-values"), {"values.yaml": c["typed"]}))
         if previous_mode:
             ctx.append(cm("previous-record", defaults["recordNamespace"], c["old"]))
     elif previous_mode:

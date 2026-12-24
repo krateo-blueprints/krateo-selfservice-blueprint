@@ -384,7 +384,7 @@ Unless `approverRbac.enabled` is `false`, the chart renders, for each group in `
 | `config.namespace` | `configmaps` named `config.name` (and `settingsName` when `settingsNamespace` is the same namespace) | `get` |
 | `settingsNamespace`, when it is not `config.namespace` | `configmaps` named `settingsName` | `get` |
 
-**No create right here.** The approvers' `create` on ConfigMaps in `recordNamespace`, for the test values typed in the portal, is rendered by the `blueprint-sandbox` chart next to the guard that limits it (`docs/blueprint-sandbox.md`, "Test values typed in the portal"), and only while that guard is installed in the cluster. This chart renders none, so installing the charts in either order opens nothing.
+**The typed sandbox test values** live in a namespace of their own, `valuesNamespace` (default `krateo-blueprint-sandbox-values`), rendered with the approvers' `get` and `patch` there only with `valuesGuard.enabled`; the record namespace holds records only, and a policy refuses to create or change a `blueprint-sandbox-values-*` object in it. **No create right here.** The approvers' `create` on ConfigMaps in `valuesNamespace` is rendered by the `blueprint-sandbox` chart next to the guard that limits it (`docs/blueprint-sandbox.md`, "Test values typed in the portal"), and only while that guard is installed in the cluster. This chart renders none, so installing the charts in either order opens nothing.
 
 The chart grants RBAC only in namespaces it creates (the record namespace) or the platform guarantees (`krateo-system`). The
 page's widget and RESTAction reads are not granted here: the page chart that owns the page namespace grants them. A test

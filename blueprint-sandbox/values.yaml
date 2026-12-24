@@ -13,6 +13,9 @@ config:
   name: blueprint-rollout
 recordPrefix: blueprint-record-
 recordNamespace: krateo-blueprint-records
+# The namespace the typed test values live in (ConfigMap blueprint-sandbox-values-<blueprint>), a namespace of its own: the record namespace holds
+# records only. Must match the blueprint-rollout chart's valuesNamespace.
+valuesNamespace: krateo-blueprint-sandbox-values
 
 # Groups whose members may start a sandbox test (any group in the list is enough). Keep equal to the
 # blueprint-rollout chart's approverGroups.
@@ -24,7 +27,7 @@ approverGroups:
 # never on such a credential; this check is the second safeguard. Requires authn 0.82.0 or later.
 delegatedGroup: krateo:principal:delegated
 
-# The test values a person types in the portal (ConfigMap blueprint-sandbox-values-<blueprint> in recordNamespace): the guard that is
+# The test values a person types in the portal (ConfigMap blueprint-sandbox-values-<blueprint> in valuesNamespace): the guard that is
 # the only protection of that object (docs/blueprint-sandbox.md, "Test values typed in the portal"). OFF by default: with it off nothing
 # below renders (no policy, no create right, no marker). The create right is rendered only while the guard policy is in the cluster; without it the page offers nothing.
 valuesGuard:

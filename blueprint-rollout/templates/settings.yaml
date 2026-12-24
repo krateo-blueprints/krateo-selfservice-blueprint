@@ -11,6 +11,9 @@ ConfigMap there could be edited by them to add groups to approverGroups. Approve
                    rejection rules (8, 9, 10, 47, 49), so the portal may offer "Reject". A constant: no value switches it, and the guard
                    has no switch either (record-policy.yaml is always rendered). A release whose guard did not enforce them leaves the key out.
 */}}
+{{- if or (eq .Values.valuesNamespace .Values.recordNamespace) (eq .Values.valuesNamespace .Values.settingsNamespace) }}
+{{- fail "valuesNamespace must be a namespace of its own: it must not be recordNamespace or settingsNamespace" }}
+{{- end }}
 {{- if eq .Values.settingsNamespace .Values.recordNamespace }}
 {{- fail "settingsNamespace must not be recordNamespace: approvers can patch every ConfigMap in the record namespace" }}
 {{- end }}
