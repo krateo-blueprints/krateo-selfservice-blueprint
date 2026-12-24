@@ -15,12 +15,23 @@ profile:
   childKrateo.platformStatus.enabled: false
 kubernetesProvider:
   scheme:
+    "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+    "identity.krateo.io/v1alpha1/GroupMembership": {gvr: {group: identity.krateo.io, version: v1alpha1, resource: groupmemberships}, namespaced: true}
     "apps/v1/StatefulSet":
       gvr: {group: apps, version: v1, resource: statefulsets}
       namespaced: true
     "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
     "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
   objects:
+    # The owner's membership exists already (an existing owner): it is kept as it is (selfservice-krateo.ownerMembership).
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata: {name: groupmemberships.identity.krateo.io}
+      spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {type: object, properties: {spec: {type: object, properties: {username: {type: string}, group: {type: string}, expectedUserId: {type: string}}}}}}}]}
+    - apiVersion: identity.krateo.io/v1alpha1
+      kind: GroupMembership
+      metadata: {name: "child-alpha.dev-member", namespace: tenant-alpha, labels: {identity.krateo.io/user: alpha}}
+      spec: {username: alpha, group: "child:alpha.dev:member"}
     # The tenant owner, as tenant-onboarding annotates the composition's namespace.
     - apiVersion: v1
       kind: Namespace

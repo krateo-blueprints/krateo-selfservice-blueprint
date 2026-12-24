@@ -84,7 +84,7 @@ tests:
     asserts:
       - equal:
           path: data
-          value: {expiresAt: "2026-11-03T00:00:00Z", plan: "trial"}
+          value: {expiresAt: "2026-11-03T00:00:00Z", plan: "trial", tearDown: "false"}
 ---
 suite: a tenant on a paid plan has no deadline
 templates:

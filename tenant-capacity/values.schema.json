@@ -50,6 +50,21 @@
         "key": "max-children"
       }
     },
+    "webhook": {
+      "type": "object",
+      "title": "Admission webhook",
+      "description": "Timeout of the admission webhook of each policy of this chart. Setting it gives each policy a webhook of its own.",
+      "additionalProperties": false,
+      "properties": {
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 10,
+          "description": "Seconds the API server waits for the policy. Kubernetes accepts 1 to 30."
+        }
+      }
+    },
     "instanceNameUnique": {
       "type": "object",
       "title": "Unique instanceName",

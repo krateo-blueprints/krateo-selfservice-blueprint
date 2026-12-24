@@ -213,6 +213,15 @@ GONE under vcluster's syncer.
 {{-     end -}}
 {{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml ($parentSSO.claimGroups | toJson) -}}
 {{-   end -}}
+{{/* mcpServerSubjects.clickhouse-mcp-server.groups: the database tool admits only the administrators' groups
+     (selfservice-krateo.customerAdminGroups, the list the platform status page and the service desk read too). The agentgateway-policies
+     that declares and enforces the key is 0.4.1 or later; every installer from 0.3.757 on pins it, and the chart's own installer
+     floor ($minInstallerTrialInfo below) lies above that, so no further floor is needed here. */}}
+{{/* One fixed entry beyond the administrators' groups: krateo:alert-provider, the login the automatic incident analysis runs under (not a
+     person's group; without it the analysis gets no logs). It is added here and not in the helper, so the platform status page's
+     readers stay the administrators' groups only. */}}
+{{-   $dbGroups := append (include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray) "krateo:alert-provider" -}}
+{{-   $modelRouteYaml = printf "%s\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: %s" $modelRouteYaml ($dbGroups | toJson) -}}
 {{-   with $ck.ingress.domain -}}
 {{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - https://%s.%s" $modelRouteYaml (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
 {{-   end -}}
@@ -258,8 +267,7 @@ GONE under vcluster's syncer.
 {{-   end -}}
 {{-   $sdGroups := $sd.requesterGroups | default list -}}
 {{-   if not $sdGroups -}}
-{{-     $sdGroups = splitList "," (include "selfservice-krateo.adminGroups" $) -}}
-{{-     if $parentSSO -}}{{- $sdGroups = concat $sdGroups $parentSSO.claimGroups -}}{{- end -}}
+{{-     $sdGroups = include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray -}}
 {{-   end -}}
 {{-   $sdSecret := $sdp.tokenSecret | default dict -}}
 {{-   $sdBase := $sdp.baseUrl | default "" -}}
@@ -719,7 +727,7 @@ componentValues:
   $tagPropsKind $tagPropsConfig
   $snowplowCPU $otelValues
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
-{{/* Assistants need the agent gateway: it is what checks the caller's identity. The installer values just built are read back (helper
+{{/* Assistants need the agent gateway (helper assistantsNeedGateway). The installer values just built are read back (helper
      assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
 {{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}
 {{/* incident-provider closedReason.writers (the account the alert pipeline writes closed-reason annotations as). Without it, from
@@ -1276,8 +1284,7 @@ adminTokenSecret:
      `admins` group, plus the instance's parent-SSO group when parent SSO is on (the same two groups the service desk
      uses). Same chart repository and tag as this chart. Off renders no entry. */}}
 {{- if (($ck.platformStatus | default dict).enabled | default false) -}}
-{{-   $psGroups := splitList "," (include "selfservice-krateo.adminGroups" $) -}}
-{{-   if $parentSSO -}}{{- $psGroups = concat $psGroups $parentSSO.claimGroups -}}{{- end -}}
+{{-   $psGroups := include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray -}}
 {{-   $helm = append $helm (dict
         "chart" (dict "name" "child-platform-status" "repo" "oci://ghcr.io/krateo-blueprints/charts" "version" .Chart.Version)
         "release" (dict "name" "platform-status" "namespace" $childNs)
@@ -1630,6 +1637,15 @@ stringData:
 {{- /* The trial facts the child's portal shows (countdown card), as DATA: synced into the child by the static fromHost mapping above, never
        part of the vcluster config. Only on a trial; a tenant that is not on one has no object and the child has no card. */}}
 {{- if $trialExpires }}
+{{- /* tearDown: whether an expired trial is really torn down, from the trial-reaper's own ConfigMap trial-reaper-state (a COLLECTION read,
+       filtered by name here, like the other lookups: see the note at the placement floor). Unknown (no such ConfigMap, a CI render) is
+       "false": the card then says the trial ends, never that its data is deleted. */}}
+{{- $tearDown := "false" -}}
+{{- range (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "").items | default list -}}
+{{-   if and (eq .metadata.name "trial-reaper-state") (eq ((.data | default dict).tearDown | default "") "true") -}}
+{{-     $tearDown = "true" -}}
+{{-   end -}}
+{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -1641,6 +1657,7 @@ metadata:
 data:
   expiresAt: {{ $trialExpires | quote }}
   plan: {{ $plan | quote }}
+  tearDown: {{ $tearDown | quote }}
 {{- end }}
 {{- if $tagPropsKeys }}
 ---
@@ -1681,7 +1698,25 @@ stringData:
     {{- /* USD credit suspension: {"suspended":"<reason>"[,"suspended_until":...]} while the trial-reaper's
            llm-credit-state says this tenant is suspended, nothing otherwise (see the helper). */}}
     {{- /* Every hash of one tenant carries the SAME metadata (tenant, owner, plan, suspension): the gateway meters both keys in one bucket. */}}
-    {{ dict "keyHash" $h.hash "metadata" (merge (dict "tenant" $.Values.instanceName "plan" $plan) (include "selfservice-krateo.creditSuspension" $ | fromJson) (include "selfservice-krateo.keyOwner" $ | fromJson)) | toJson }}
+    {{ dict "keyHash" $h.hash "metadata" (merge (dict "tenant" $.Values.instanceName "plan" $plan) (include "selfservice-krateo.creditSuspension" $ | fromJson) (include "selfservice-krateo.keyOwner" $ | fromJson) (include "selfservice-krateo.llmPermissions" $ | fromJson)) | toJson }}
+{{- end }}
+{{- $permNs := include "selfservice-krateo.llmPermissionsNamespace" . -}}
+{{- if $permNs }}
+---
+{{- /* The same permissions as the key's metadata above (one helper), for the gateway's reader: one ConfigMap per customer in the namespace the platform names.
+       Matched by tenantUid; owner is information. The name carries the customer's namespace, so it is unique whatever the instance names are. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-%s-llm-permissions" .Release.Namespace (include "selfservice-krateo.clusterName" .) }}
+  namespace: {{ $permNs }}
+  labels:
+    krateo.io/llm-permissions: "true"
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+data:
+  {{- range $k, $v := (merge (dict) (include "selfservice-krateo.keyOwner" $ | fromJson) (include "selfservice-krateo.llmPermissions" $ | fromJson)) }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
 {{- end }}
 {{- if $agents._clientKeyManaged }}
 ---

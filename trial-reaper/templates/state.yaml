@@ -1,0 +1,10 @@
+{{- /* What the reaper does, as DATA for the charts that tell a customer about it: tearDown is "true" when an expired trial is torn down and
+       "false" while that is in practice mode (it only reports). The selfservice chart copies it into each trial's tenant-trial-info, so the
+       portal can say "ends on <date>" instead of "is deleted" while nothing is deleted. Same value the Deployment's DRY_TEARDOWN carries. */ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: trial-reaper-state
+  namespace: {{ .Release.Namespace }}
+data:
+  tearDown: {{ ternary "false" "true" (eq (include "trial-reaper.dryTeardown" .) "true") | quote }}

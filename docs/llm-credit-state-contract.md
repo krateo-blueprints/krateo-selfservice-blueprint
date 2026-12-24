@@ -34,8 +34,8 @@ So a key that disappears from the ConfigMap means the tenant namespace was remov
 composition is gone: deleting a composition while its namespace remains does not remove the key, and neither does a
 namespace that lost its owner label (its last entry stays, with `checkedAt` no longer advancing). A reader that must end
 sessions of removed tenants treats a deleted key like a deleted tenant, and decides on `state` for keys that remain.
-The reaper does this only when the namespace list it read is non-empty (an empty read removes nothing), and in dry-run
-mode it writes nothing, so nothing is removed.
+The reaper does this only when the namespace list it read is non-empty (an empty read removes nothing), and while the
+whole reaper is in practice mode it writes nothing, so nothing is removed.
 
 ## Fields
 
@@ -56,8 +56,12 @@ mode it writes nothing, so nothing is removed.
 | `allowanceUsd` | number | required | The allowance in USD that was compared against `spentUsd` (the plan's, or the admin override). |
 | `allowanceSource` | string | required | `plan` or `override`: where `allowanceUsd` came from. |
 | `checkedAt` | string | required | When the reaper last evaluated this tenant successfully. |
+| `usedUsd` | string | required | `spentUsd` as text with two decimals (`"3.20"`), for display. The block is evaluated with the unrounded `spentUsd`; `state` is the only truth for "used up". |
+| `usedAt` | string | required | When `usedUsd` was last published: it moves when `usedUsd` or `state` changes, or when the last value is an hour old, never on every pass. |
 | `reason` | string | optional | Only when `state` is `suspended`: `trial_exhausted` (plan `trial`) or `monthly_limit` (any other metered plan). |
 | `suspendedUntil` | string | optional | Only when `state` is `suspended` and the window has an end (`monthly_limit`): the window end, when the allowance renews. Absent for `trial_exhausted`. |
+| `notice80At` | string | optional | When the 80 % notice of the CURRENT window was recorded (the Event `LLMCreditNotice80`, or only the record when the spend passed 100 % at once). Absent until then and in a new window. A reader may show it as "nearly used up". |
+| `notice100At` | string | optional | When the 100 % notice of the current window was sent (Event `LLMCreditNotice100`). Absent until then and in a new window. |
 <!-- /contract:fields -->
 
 A tenant is suspended when `spentUsd >= allowanceUsd`; an allowance of `0` suspends at any spend.
@@ -109,7 +113,8 @@ The reaper evaluates every metered tenant once per pass, every `intervalSeconds`
 which for a metered tenant is every pass because `checkedAt` advances. Spend is read over whole 5-minute ledger
 windows, so the newest window still filling is not counted: a state change can lag the underlying usage by the pass
 interval plus up to 5 minutes. Treat the ConfigMap as eventually consistent and react to watch events, do not poll faster.
-When the reaper runs in dry-run mode (`dryRun: true`) it writes nothing at all.
+While the credit pass is in practice mode (`dryRun: true` with `blockOverLimit` unset, or `blockOverLimit: false`) the reaper blocks nobody: it releases the suspensions it set itself (the entry becomes `active`, `reason` and `suspendedUntil` removed) and, when the notices are on (`blockOverLimit` set explicitly, or `dryRun` false), keeps the entries current (always `active`) and sends the 80 % / 100 % notices.
+While the whole reaper is in practice mode with `blockOverLimit` left out it writes nothing else. An entry suspended with a `reason` this contract does not list is never released by the reaper.
 
 ## Compatibility promise
 
