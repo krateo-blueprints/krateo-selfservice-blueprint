@@ -105,7 +105,7 @@ Then verify the artifact exists:
 $ helm show chart oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo --version 0.2.6 | head -3
 ```
 
-The `SelfServiceKrateo` CRD version is derived from the chart's own version, which is the tag;
+The `SelfserviceKrateo` CRD version is derived from the chart's own version, which is the tag;
 `templates/vcluster.yaml` emits `composition.krateo.io/v0-37-9` for the vcluster substrate
 independently.
 

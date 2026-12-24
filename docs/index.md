@@ -9,7 +9,7 @@ timestamp: 2026-08-11T00:00:00Z
 
 # krateo-selfservice-blueprint
 
-A Krateo blueprint (`SelfServiceKrateo`, `core.krateo.io/v1alpha1`) that provisions an
+A Krateo blueprint (kind `SelfserviceKrateo`, group `composition.krateo.io`, registered with a `core.krateo.io/v1alpha1` `CompositionDefinition`) that provisions an
 **isolated child Krateo** inside a [loft/vcluster](https://github.com/loft-sh/vcluster)
 virtual cluster, seeds a **per-tenant admin user** into that child, and pre-registers
 the **OpenStack catalog blueprint** so the tenant admin can self-serve an OpenStack
@@ -28,7 +28,7 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [overview](./overview.md) — the design, the substrate migration from k3k to
   vcluster, the zero-Job seeding path, and the one-namespace-per-tenant rule.
 - [usage](./usage.md) — the prerequisites, how to register the `vcluster`
-  CompositionDefinition, and how to create a `SelfServiceKrateo` CR.
+  CompositionDefinition, and how to create a `SelfserviceKrateo` CR.
 - [etcd-backup](./etcd-backup.md) — nightly snapshots of an etcd child's disk, and how to restore one
 - [alerts-maintenance](./alerts-maintenance.md) — every Alert the charts render, its maintenancePolicy, and the alert-provider-crds version it needs
 - [backup-copy](./backup-copy.md) — the write-once S3 to S3 copier for barman-cloud backups and write-once objects: guarantees, checksum, result line, Alerts
@@ -37,7 +37,7 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [configuration](./configuration.md) — every form field and static value: the
   vcluster substrate, the child installer lineage, the catalog blueprints, ingress,
   and SSO federation.
-- [api](./api.md) — the `SelfServiceKrateo` CRD (generated from
+- [api](./api.md) — the `SelfserviceKrateo` CRD (generated from
   `values.schema.json`) and the `CompositionDefinition` that registers this blueprint.
 - [examples](./examples.md) — the runnable example under `examples/`.
 - [release](./release.md) — how a tag ships the chart to GHCR.
