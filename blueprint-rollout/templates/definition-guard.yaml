@@ -112,3 +112,4 @@ spec:
         variables.identified
         ? "A blueprint's definition can't be deleted while " + string(size(variables.apps)) + " applications of it exist. Delete the applications first, or keep another definition of the same kind. [rule 71]"
         : "The applications of this blueprint's definition could not be checked, so it can't be deleted. [rule 71]"
+{{- end }}

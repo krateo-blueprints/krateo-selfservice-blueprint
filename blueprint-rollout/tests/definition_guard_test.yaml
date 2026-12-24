@@ -101,7 +101,9 @@ tests:
             - apiGroups: [core.krateo.io]
               resources: [compositiondefinitions]
               verbs: [list]
-      - equal: {path: metadata.labels["rbac.kyverno.io/aggregate-to-admission-controller"], value: "true"}
+      - equal:
+          path: metadata.labels["rbac.kyverno.io/aggregate-to-admission-controller"]
+          value: "true"
 
   - it: refuses a wildcard in exemptUsers
     template: templates/definition-guard.yaml
