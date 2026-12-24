@@ -88,7 +88,7 @@ tests:
     template: templates/validate.yaml
     set: {sets: {keycloak: {objectStore: {endpointURL: "https://s3.example.test:9000"}}}}
     asserts:
-      - failedTemplate: {errorPattern: "uses port 9000, but networkPolicy.storePorts allows only 443"}
+      - failedTemplate: {errorPattern: "uses a port that networkPolicy.storePorts does not allow"}
   - it: the rule is not rendered when the whole networkPolicy is off
     template: templates/networkpolicy.yaml
     set: {networkPolicy: {enabled: false}}

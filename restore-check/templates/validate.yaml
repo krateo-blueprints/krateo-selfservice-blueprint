@@ -111,7 +111,7 @@ Every refusal of the chart, in one place, so each reads the same: it names the f
 {{-     end -}}
 {{-     $ports := list -}}{{- range .Values.networkPolicy.storePorts -}}{{ $ports = append $ports (toString .) }}{{- end -}}
 {{-     if not (has $port $ports) -}}
-{{-       fail (printf "sets.keycloak.objectStore.endpointURL uses port %s, but networkPolicy.storePorts allows only %s: add the port to networkPolicy.storePorts" $port (join "," $ports)) -}}
+{{-       fail "sets.keycloak.objectStore.endpointURL uses a port that networkPolicy.storePorts does not allow: add that port to networkPolicy.storePorts, or use a port the list holds" -}}
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
