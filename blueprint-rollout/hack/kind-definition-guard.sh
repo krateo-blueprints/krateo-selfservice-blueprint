@@ -119,7 +119,7 @@ R1="$(dget r1 d1 '{.status.resource}')"
 poll 240 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster get $R1.composition.krateo.io -A -l krateo.io/composition-definition-name=d1 --no-headers 2>/dev/null | wc -l | tr -d ' ')\" = 2 ]" \
   && ok "core-provider stamps the definition labels on the applications itself" || bad "the applications never got the definition labels from core-provider"
 out="$(K -n r1 delete compositiondefinitions.core.krateo.io d1 --wait=false 2>&1)"; rc=$?
-expect_refused "delete a definition with 2 applications" "A blueprint's definition can't be deleted while 2 applications of it exist. Delete the applications first, or keep another definition of the same kind. [rule 71]" "$out"
+expect_refused "delete a definition with 2 applications" "A blueprint's definition can't be deleted while applications of it exist (2 left). Delete the applications first, or keep another definition of the same kind. [rule 71]" "$out"
 [ "$(napps r1 d1)" = 2 ] && ! gone r1 d1 && ok "the definition and both applications are still there" || bad "something was deleted by a refused request"
 if [ "${ONLY:-}" = refuse ]; then echo "ONLY=refuse: $pass passed, $fail failed"; [ "$fail" = 0 ]; exit; fi
 # the rest of the refusal rows, all on d1
@@ -183,7 +183,7 @@ K delete clusterrole krateo-definition-delete-guard >/dev/null
 blind() { out="$(K -n r6 delete compositiondefinitions.core.krateo.io d7 --dry-run=server 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && [[ "$out" != *"[rule 71]"* ]]; }
 poll 120 blind && { ok "an unreadable list refuses the delete"; echo "message shown to the person: $out" | tee "$work/out/unreadable-message.txt"; } || bad "an unreadable list did not refuse as expected: $out"
 guard_on
-back() { out="$(K -n r6 delete compositiondefinitions.core.krateo.io d7 --dry-run=server 2>&1)"; [[ "$out" == *"while 1 applications of it exist"* ]]; }
+back() { out="$(K -n r6 delete compositiondefinitions.core.krateo.io d7 --dry-run=server 2>&1)"; [[ "$out" == *"applications of it exist (1 left)"* ]]; }
 poll 180 back && ok "the count is back, with our own sentence, once the role is back" || bad "the role did not come back: $out"
 
 # ---------- 1b. the uninstall order a portal follows: applications first, then the definition
@@ -197,14 +197,14 @@ out="$(K -v=6 -n uw1 delete compositiondefinitions.core.krateo.io duw --wait=fal
 echo "$out" | grep 'verb="DELETE"' | sed 's/.*verb="DELETE"/verb="DELETE"/' > "$work/out/http-code.txt"
 echo "$out" | grep -v '^I[0-9]' >> "$work/out/http-code.txt"
 cat "$work/out/http-code.txt"
-expect_refused "uninstall order (1): the definition while an application is still being deleted" "while 1 applications of it exist" "$out"
+expect_refused "uninstall order (1): the definition while an application is still being deleted" "applications of it exist (1 left)" "$out"
 # the free applications' own objects are removed by their uninstall, so wait for the held one only: release it
 poll 120 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n apps-duw get $RU.composition.krateo.io a0 -o jsonpath='{.metadata.finalizers}')\" = '[\"test.example/hold\"]' ]" || echo "NOTE a0 still carries core-provider's finalizer: $(K -n apps-duw get "$RU.composition.krateo.io" a0 -o jsonpath='{.metadata.finalizers}')"
 K -n apps-duw patch "$RU.composition.krateo.io" a0 --type merge -p '{"metadata":{"finalizers":null}}' >/dev/null
 poll 120 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster get $RU.composition.krateo.io -A --no-headers 2>/dev/null | wc -l | tr -d ' ')\" = 0 ]" || bad "uninstall order: the held application did not go once released"
 mkapps uw1 duw 1
 out="$(K -n uw1 delete compositiondefinitions.core.krateo.io duw --wait=false 2>&1)"; rc=$?
-expect_refused "uninstall order (3): a new application created between the two steps" "while 1 applications of it exist" "$out"
+expect_refused "uninstall order (3): a new application created between the two steps" "applications of it exist (1 left)" "$out"
 K -n apps-duw delete "$RU.composition.krateo.io" a0 --wait=false >/dev/null 2>&1
 poll 240 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster get $RU.composition.krateo.io -A --no-headers 2>/dev/null | wc -l | tr -d ' ')\" = 0 ]" || bad "uninstall order: the new application did not go"
 out="$(K -n uw1 delete compositiondefinitions.core.krateo.io duw --wait=false 2>&1)"; rc=$?
@@ -254,7 +254,7 @@ if [ -n "$SCALE" ] && [ "${PLANT:-}" != 1 ]; then
     poll 600 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster get $RS.composition.krateo.io -A --no-headers 2>/dev/null | wc -l | tr -d ' ')\" = $n ]"
     t0=$(now_ms); out="$(K -n sc delete compositiondefinitions.core.krateo.io ds --dry-run=server 2>&1)"; rc=$?; t1=$(now_ms)
     if [ "$n" = 0 ]; then [ "$rc" = 0 ] && ok "scale $n applications: allowed in $((t1-t0)) ms" || bad "scale 0: $out"
-    else [[ "$out" == *"while $n applications of it exist"* ]] && ok "scale $n applications: refused with the exact count in $((t1-t0)) ms" || bad "scale $n: $out"; fi
+    else [[ "$out" == *"applications of it exist ($n left)"* ]] && ok "scale $n applications: refused with the exact count in $((t1-t0)) ms" || bad "scale $n: $out"; fi
     echo "scale $n $((t1-t0))" >> "$work/out/scale.txt"
   done
 fi

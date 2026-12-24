@@ -18,7 +18,7 @@ EXEMPT = "system:serviceaccount:installer:installer-step"
 USERS = {"admin": {"username": "ops-admin", "groups": ["admins", "system:authenticated"]},
          "exempt": {"username": EXEMPT, "groups": ["system:serviceaccounts"]},
          "lookalike": {"username": EXEMPT + "-2", "groups": ["system:serviceaccounts"]}}
-REFUSED = "A blueprint's definition can't be deleted while %d applications of it exist. Delete the applications first, or keep another definition of the same kind. [rule 71]"
+REFUSED = "A blueprint's definition can't be deleted while applications of it exist (%d left). Delete the applications first, or keep another definition of the same kind. [rule 71]"
 UNCHECKED = "The applications of this blueprint's definition could not be checked, so it can't be deleted. [rule 71]"
 
 

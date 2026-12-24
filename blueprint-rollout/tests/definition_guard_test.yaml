@@ -83,7 +83,7 @@ tests:
     set:
       definitionGuard: {enabled: true}
     asserts:
-      - matchRegex: {path: 'spec.validations[0].messageExpression', pattern: 'A blueprint.s definition can.t be deleted while " \+ string\(size\(variables\.apps\)\) \+ " applications of it exist\.'}
+      - matchRegex: {path: 'spec.validations[0].messageExpression', pattern: 'A blueprint.s definition can.t be deleted while applications of it exist \(" \+ string\(size\(variables\.apps\)\) \+ " left\)\.'}
       - matchRegex: {path: 'spec.validations[0].messageExpression', pattern: '\[rule 71\]"\n?'}
       - notMatchRegex: {path: 'spec.validations[0].messageExpression', pattern: 'metadata\.(name|namespace)|userInfo'}
 

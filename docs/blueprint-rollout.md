@@ -412,7 +412,7 @@ needs nothing from this chart: it is only the identity allowed to write the test
 ## The definition delete guard
 
 A blueprint's definition can't be deleted while applications of it exist. This is an optional part of the chart, **off by default**
-(`definitionGuard.enabled: false`; with it off nothing below is rendered and the render is unchanged).
+(`definitionGuard.enabled: false`; with it off none of the guard is rendered, and the settings ConfigMap only gains `activeRules: []`).
 
 **Why admission.** Kubernetes accepts the delete of a `CompositionDefinition`. core-provider sees it afterwards and, when it was the last definition
 of its kind, uninstalls every application of the kind and removes the generated CRD (measured on core-provider 2.13.187: the delete returned after
@@ -435,7 +435,7 @@ same engine as the rest of this chart) that lists them.
 
 **The rule, and its text.** One fixed sentence, with the number of applications and nothing else from the request:
 
-> A blueprint's definition can't be deleted while 2 applications of it exist. Delete the applications first, or keep another definition of the same kind. [rule 71]
+> A blueprint's definition can't be deleted while applications of it exist (2 left). Delete the applications first, or keep another definition of the same kind. [rule 71]
 
 If the definition has a generated kind in its history (the annotation `krateo.io/external-create-succeeded`) but its `status.kind` is gone, the
 applications cannot be looked up and the delete is refused with "The applications of this blueprint's definition could not be checked, so it can't be
@@ -461,7 +461,7 @@ with Kyverno **uninstalled** or stopped that way the delete is accepted (measure
 **The order a portal follows.** Switch the guard on only with a portal version that deletes a blueprint's applications before its definition; an older one
 shows the refusal. Measured: with one application still being deleted the definition's delete is refused (HTTP 400, reason from Kyverno's webhook, not
 403) with the text `admission webhook "vpol.validate.kyverno.svc-fail-finegrained-krateo-definition-delete-guard" denied the request: Policy
-krateo-definition-delete-guard failed: A blueprint's definition can't be deleted while 1 applications of it exist. Delete the applications first, or keep another definition of the same kind. [rule 71]`
+krateo-definition-delete-guard failed: A blueprint's definition can't be deleted while applications of it exist (1 left). Delete the applications first, or keep another definition of the same kind. [rule 71]`
 (the `message` of the Status; the status `code` is 400). An application created between the two steps is refused the same way. Once every application is gone the delete
 goes through, the generated CRD goes with the definition, and nothing of the applications is left.
 
@@ -470,6 +470,10 @@ objects (same UIDs, their release objects untouched), labelled to the second def
 
 **Open limit.** Two definitions of one kind deleted at the same moment could each count the other as its successor. Measured once (one with applications, one
 without, deleted in parallel): the one with applications was refused. The window exists only while both requests are admitted before either is marked as being deleted.
+
+**Telling a page that it is on.** The read-only settings ConfigMap (`blueprint-rollout-settings`) has the key `activeRules`, a JSON array of numbers in
+ascending order, built from the same value as the policy: it contains 71 exactly when `definitionGuard.enabled` is true (`[]` otherwise). It lists only rules that a
+switch turns on; always-on rules are not in it.
 
 **Rights.** One read-only ClusterRole `krateo-definition-delete-guard`, aggregated into Kyverno's admission controller by the label
 `rbac.kyverno.io/aggregate-to-admission-controller: "true"`: `list` on every resource of the group `composition.krateo.io` (the kinds are generated, so
