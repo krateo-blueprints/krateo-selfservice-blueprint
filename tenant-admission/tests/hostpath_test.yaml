@@ -36,6 +36,8 @@ tests:
       - equal:
           path: spec.validations[0].message
           value: hostPath volumes are not allowed in tenant namespaces
+      - notExists:
+          path: spec.validations[0].messageExpression
       - matchRegex:
           path: spec.validations[0].expression
           pattern: "has\\(v\\.hostPath\\)"
