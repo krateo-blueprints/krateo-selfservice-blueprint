@@ -1637,6 +1637,15 @@ stringData:
 {{- /* The trial facts the child's portal shows (countdown card), as DATA: synced into the child by the static fromHost mapping above, never
        part of the vcluster config. Only on a trial; a tenant that is not on one has no object and the child has no card. */}}
 {{- if $trialExpires }}
+{{- /* tearDown: whether an expired trial is really torn down, from the trial-reaper's own ConfigMap trial-reaper-state (a COLLECTION read,
+       filtered by name here, like the other lookups: see the note at the placement floor). Unknown (no such ConfigMap, a CI render) is
+       "false": the card then says the trial ends, never that its data is deleted. */}}
+{{- $tearDown := "false" -}}
+{{- range (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "").items | default list -}}
+{{-   if and (eq .metadata.name "trial-reaper-state") (eq ((.data | default dict).tearDown | default "") "true") -}}
+{{-     $tearDown = "true" -}}
+{{-   end -}}
+{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -1648,6 +1657,7 @@ metadata:
 data:
   expiresAt: {{ $trialExpires | quote }}
   plan: {{ $plan | quote }}
+  tearDown: {{ $tearDown | quote }}
 {{- end }}
 {{- if $tagPropsKeys }}
 ---
