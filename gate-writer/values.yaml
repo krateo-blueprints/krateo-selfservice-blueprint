@@ -10,7 +10,7 @@ image:
 imagePullSecrets: []
 
 # The number of slots. Each slot is one policy and one binding with a fixed name (krateo-bp-gate-slot-01 ...); a gate takes the lowest free one.
-# When all are taken a new gate is not written: the program reports it (an event, the status ConfigMap) (status ConfigMap).
+# When all are taken a new gate is not written: the program reports it (an event, the status ConfigMap).
 # Lowering this number never deletes a slot (the slots are kept on uninstall and on a lower count): a gate in a slot above the number is not
 # read any more, so lower it only after emptying them.
 slots: 20
