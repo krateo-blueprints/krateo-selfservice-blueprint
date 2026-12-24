@@ -11,7 +11,7 @@ controller creates while the grant is Active.
 > hop (0.8.20), the hop writes one log line per request **without the caller's identity**, writes **no audit records** and records
 > **no sessions**. Keep the hop disabled on any cluster where privileged sessions are expected to be audited or recorded, until the
 > gateway chart ships audit records and session recording for it. Break-glass grants themselves (the request, the approval by a
-> second admin and the expiry) are audited independently of the hop.
+> second admin and the expiry) emit their own audit records, separate from the hop.
 
 This chart owns:
 
@@ -234,7 +234,7 @@ every attribute key (a key set to null is left off every record). The actions, `
 `krateo.audit.acted_by.` and `krateo.audit.grant.` are planned for audit v0.32.0; until then `auditschema check -writer controller` reports
 them. A change of name is a change of that file only.
 
-**Nothing is lost by a restart or by several steps between two passes.** The steps are read from the grant's stored state on every pass,
+**A restart, or several steps between two passes, doesn't skip a step.** The steps are read from the grant's stored state on every pass,
 never from what one process saw happen. The grant itself remembers, in `status.audit.recorded`, which steps the collector accepted (an
 answer 200 whose body is a JSON object with `partialSuccess.rejectedLogRecords` absent or 0; an empty body, an HTML page or any other
 JSON is not an acceptance). A step not marked is sent again on the next pass, with the same request id. That is **at least once**: a record

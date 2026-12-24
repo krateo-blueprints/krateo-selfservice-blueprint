@@ -67,6 +67,10 @@ for needle in '/acme-tag-properties' 'RepoCustomPropertyValue' 'github-provider-
   grep -q "$needle" "$A" || fail "side a has no '$needle': the wiring is not rendered for an installer at or above the floor, the comparison would be vacuous"
 done
 echo "no list -> list published: identical"
+echo "== arm 1d: the parent also publishes the display names, the config must not change"
+Ff="$(render "$tmp/chart" f)"
+diff <(strip "$A") <(strip "$Ff") > "$tmp/diff.txt" || { cat "$tmp/diff.txt" >&2; fail "the vcluster config differs when the display names are published"; }
+echo "no list -> list and names published: identical"
 
 echo "== arm 2: detection, an ordinary spec field changes the config"
 cp -R "$tmp/chart" "$tmp/detect"; sed -i.bak 's/childAdmin.username: a$/childAdmin.username: changed-admin/' "$tmp/detect/tests/vcluster_config_determinism_a_test.yaml"; rm -f "$tmp/detect/tests/"*.bak

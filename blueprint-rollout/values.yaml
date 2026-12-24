@@ -24,6 +24,13 @@ recordNamespace: krateo-blueprint-records
 # Render the recordNamespace Namespace (kept on uninstall). Turn off when the installer pre-creates it.
 createRecordNamespace: true
 
+# The namespace the typed sandbox test values live in (ConfigMap blueprint-sandbox-values-<name>, blueprint-sandbox chart, valuesGuard), a namespace
+# of its own, so that the record namespace holds records only. Rendered only with valuesGuard.enabled. Must match the blueprint-sandbox chart's valuesNamespace.
+valuesNamespace: krateo-blueprint-sandbox-values
+
+# Render the valuesNamespace Namespace (kept on uninstall), only with valuesGuard.enabled. Turn off when the installer pre-creates it.
+createValuesNamespace: true
+
 # Names a blueprint record may NOT take (CREATE of <recordPrefix><name> is refused): the platform installer
 # supplies the names of its own components here, so a blueprint cannot shadow one.
 reservedNames: []

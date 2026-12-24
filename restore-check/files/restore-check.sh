@@ -592,7 +592,7 @@ ch_newest_backup() {
   return 0
 }
 
-# ch_seal_chain <set> <cfg>: the tamper-evidence chain of the RESTORED audit tables, checked with krateo-audit-worm's own verify.sh. Its scripts
+# ch_seal_chain <set> <cfg>: the seal chain of the RESTORED audit tables, checked with krateo-audit-worm's own verify.sh. Its scripts
 # (verify.sh, lib.sh, verify-chain.sql) are read at run time from the ConfigMap that chart made (`ksc`: get of that one ConfigMap), written into the
 # throwaway pod, run there against the restored server, and the one JSON line verify.sh prints goes to a FILE in the pod, never to this
 # script's output: the platform's log collectors would read it as a live "audit trail unprotected" incident. Only PASS or FAIL is printed.

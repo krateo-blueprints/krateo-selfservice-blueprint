@@ -158,9 +158,37 @@ GONE under vcluster's syncer.
 {{-   $tagPropsWiring = false -}}
 {{- end -}}
 {{- $tagPropsKeys := "" -}}
+{{- $tagPropsNames := "" -}}
+{{- $tagPropsSkipped := list -}}
 {{- if $tagPropsWiring -}}
 {{-   with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "cmp-tag-properties") -}}
 {{-     $tagPropsKeys = (.data | default dict).keys | default "" | trim -}}
+{{-     $tagPropsNames = (.data | default dict).names | default "" | trim -}}
+{{- /* A published key that breaks the rule (letters, digits, - and _, 1 to 63 characters, a letter or digit at both ends: no dot, no slash) is
+            left out of the copy and the others are copied in their order; the render never fails for it. The position of each left-out key is
+            written to the annotation krateo.io/tag-keys-skipped of the host copy (positions only, never a key). The writer chart refuses such a
+            key, so this only meets a hand-edited ConfigMap. */ -}}
+{{-     $kept := list -}}
+{{-     range $tagIdx, $tagKey := (regexSplit "[,\\s]+" $tagPropsKeys -1 | compact) -}}
+{{-       if regexMatch "^[A-Za-z0-9]([-A-Za-z0-9_]{0,61}[A-Za-z0-9])?$" $tagKey -}}
+{{-         $kept = append $kept $tagKey -}}
+{{-       else -}}
+{{-         $tagPropsSkipped = append $tagPropsSkipped (add1 $tagIdx | toString) -}}
+{{-       end -}}
+{{-     end -}}
+{{-     $tagPropsKeys = join "," $kept -}}
+{{-     if and $tagPropsNames $tagPropsSkipped -}}
+{{-       $parsed := fromJson $tagPropsNames -}}
+{{-       if or (hasKey $parsed "Error") (not (kindIs "map" $parsed)) -}}
+{{-         $tagPropsNames = "" -}}
+{{-       else -}}
+{{-         $left := dict -}}
+{{-         range $tagNameKey, $tagNameVal := $parsed -}}
+{{-           if has $tagNameKey $kept -}}{{- $_ := set $left $tagNameKey $tagNameVal -}}{{- end -}}
+{{-         end -}}
+{{-         $tagPropsNames = ternary (toJson $left) "" (gt (len $left) 0) -}}
+{{-       end -}}
+{{-     end -}}
 {{-   end -}}
 {{- end -}}
 {{- $tagPropsKind := "" -}}
@@ -1700,10 +1728,19 @@ kind: ConfigMap
 metadata:
   name: {{ include "selfservice-krateo.clusterName" . }}-tag-properties
   namespace: {{ .Release.Namespace }}
+  {{- if $tagPropsSkipped }}
+  annotations:
+    krateo.io/tag-keys-skipped: {{ join "," $tagPropsSkipped | quote }}
+  {{- end }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 data:
   keys: {{ $tagPropsKeys | quote }}
+  {{- /* The display names of the keys (JSON text, key -> {en, it}), copied as they are when the parent publishes them. Data only: the
+         vcluster configuration never reads it. Nothing else of the parent's ConfigMap is copied. */}}
+  {{- if $tagPropsNames }}
+  names: {{ $tagPropsNames | quote }}
+  {{- end }}
 {{- end }}
 {{- if $coreAgents }}
 {{- /* One accepted-key Secret per hash: one in steady state, two while a key rotation is under way (selfservice-krateo.llmKeyRotation,

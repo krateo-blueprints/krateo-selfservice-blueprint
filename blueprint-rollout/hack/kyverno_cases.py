@@ -67,6 +67,18 @@ MSG = {
     "platform-only": "blueprint-rollout: last-test, tested-digest and tested-contract are written by the platform only.",
     "approvers": "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.",
 }
+# The rule number each record-guard message ends with ("[rule 18b]") is READ from the rendered policy, never written here: every violation
+# is `["<number>\u0001blueprint-rollout: " + variables.name + ": <text>"]`, and the text of RMSG is looked up by what follows the name.
+RNUM = []  # (compiled pattern of the text after the name, rule number); a variable part of a message (" + variables.x + ") matches any text
+for _m in re.finditer(r'\["(\d+[a-z]?)\\u0001blueprint-rollout: " \+ variables\.name \+ ": (.*?)"\] : \[\]', open(rec_native).read()):
+    _parts = re.split(r'" \+ [^"]*? \+ "', _m.group(2))
+    RNUM.append((re.compile("^" + "(?:.+)".join(re.escape(x.replace('\\"', '"')) for x in _parts) + "$", re.S), _m.group(1)))
+def rule_suffix(expected, name):
+    prefix = "blueprint-rollout: %s: " % name
+    if not expected.startswith(prefix):
+        return None
+    nums = {n for rx, n in RNUM if rx.match(expected[len(prefix):])}
+    return " [rule %s]" % next(iter(nums)) if len(nums) == 1 else None
 # The record guard's messages, likewise copied.
 RMSG = {
     "same-version": "blueprint-rollout: {name}: a version that was approved keeps its digest; a different build needs a new chart.version.",
@@ -122,6 +134,7 @@ RMSG = {
     "app-gate-shape": "blueprint-rollout: {name}: approved.gate, approved.groups and approved.resource must have the shapes of chart.gate, chart.groups and chart.resource.",
     "app-gate-alone": "blueprint-rollout: {name}: approved.gate, approved.groups and approved.resource change only together with an approval.",
     "app-gate": "blueprint-rollout: {name}: approved.gate, approved.groups and approved.resource must be those of the version approved (absent means none).",
+    "sub-other": "blueprint-rollout: {name}: this version is waiting for a decision and was submitted by someone else, and an undecided submission is changed by its submitter. Reject it first, with a reason, then submit the new version.",
     "ins-create": "blueprint-rollout: {name}: a record starts with no install decision; install.* are written later, on a record that exists.",
     "ins-never": "blueprint-rollout: {name}: this account never writes install.*; installing and removing a blueprint is a person's decision.",
     "ins-approver": "blueprint-rollout: {name}: only rollout approvers, acting in their own name and not through a delegated credential, can change install.*.",
@@ -188,7 +201,7 @@ for c in spec["cases"]:
         if "rollout" in c:
             ctx.append(cm(NAME, NS, c["rollout"]))
         if "typed" in c:  # the typed sandbox values of the blueprint (blueprint-sandbox valuesGuard)
-            ctx.append(cm("blueprint-sandbox-values-web", defaults["recordNamespace"], {"values.yaml": c["typed"]}))
+            ctx.append(cm("blueprint-sandbox-values-web", defaults.get("valuesNamespace", "krateo-blueprint-sandbox-values"), {"values.yaml": c["typed"]}))
         if previous_mode:
             ctx.append(cm("previous-record", defaults["recordNamespace"], c["old"]))
     elif previous_mode:
@@ -215,6 +228,12 @@ for c in spec["cases"]:
     message = cells[-1] if cells else None
     if "msg" in c:
         expected = (RMSG if is_rec else MSG)[c["msg"]["kind"]].format(**c["msg"]["args"])
+        if is_rec:  # every refusal of the record guard ends with the number of the rule that refused
+            suffix = rule_suffix(expected, c["msg"]["args"].get("name", ""))
+            if suffix is None:
+                problems.append("no single rule number found in the policy for this message: %r" % expected)
+            else:
+                expected += suffix
         if message != expected:
             problems.append("message\n   want: %r\n   got:  %r" % (expected, message))
         if message and "planted-" in message:  # a refusal names the field and the reason, never the value that was entered

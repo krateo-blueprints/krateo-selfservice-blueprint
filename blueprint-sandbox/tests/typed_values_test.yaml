@@ -50,7 +50,7 @@ tests:
     set: {runner.mode: real}
     asserts:
       - lengthEqual: {path: spec.validations, count: 2}
-  - it: no ConfigMap right is added to Kyverno, and no Role in the record namespace, when off
+  - it: no ConfigMap right is added to Kyverno, and no Role in the values namespace, when off
     template: templates/rbac.yaml
     set: {runner.mode: real}
     asserts:
@@ -65,7 +65,7 @@ tests:
     asserts:
       - matchRegex:
           path: 'spec.variables[?(@.name == "typedObject")].expression'
-          pattern: 'resource\.Get\("v1", "configmaps", "krateo-blueprint-records", "blueprint-sandbox-values-" \+ variables\.blueprint\)'
+          pattern: 'resource\.Get\("v1", "configmaps", "krateo-blueprint-sandbox-values", "blueprint-sandbox-values-" \+ variables\.blueprint\)'
       - equal:
           path: spec.variables[?(@.name == "typedHash")].expression
           value: 'variables.typedDoc == "" ? "none" : hash.sha256(variables.typedDoc)'
@@ -133,7 +133,7 @@ tests:
     asserts:
       - lengthEqual: {path: spec.validations, count: 3}
       - equal: {path: 'spec.validations[2].message', value: 'blueprint-sandbox: the typed values hash of a run namespace is fixed when it is created.'}
-  - it: Kyverno's background controller may only GET configmaps, in the record namespace, and gets no ConfigMap right cluster-wide
+  - it: Kyverno's background controller may only GET configmaps, in the values namespace, and gets no ConfigMap right cluster-wide
     template: templates/rbac.yaml
     set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g, rolloutRules: assumed}}
     asserts:
@@ -144,7 +144,7 @@ tests:
       - hasDocuments: {count: 8}
       - equal: {path: kind, value: Role}
         documentIndex: 6
-      - equal: {path: metadata.namespace, value: krateo-blueprint-records}
+      - equal: {path: metadata.namespace, value: krateo-blueprint-sandbox-values}
         documentIndex: 6
       - equal: {path: rules, value: [{apiGroups: [""], resources: [configmaps], verbs: [get]}]}
         documentIndex: 6
@@ -154,7 +154,7 @@ tests:
           path: subjects
           content: {kind: ServiceAccount, name: kyverno-background-controller, namespace: kyverno}
         documentIndex: 7
-  - it: the Role in the record namespace is not rendered when nothing shows the namespace exists (auto, no lookup)
+  - it: the Role in the values namespace is not rendered when nothing shows the namespace exists (auto, no lookup)
     template: templates/rbac.yaml
     set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g}}
     asserts:
