@@ -53,7 +53,7 @@ HP='{name: v, hostPath: {path: /var/log}}'
 ED='{name: v, emptyDir: {}}'
 
 out=$(pod bad "$HP" | "${K[@]}" -n "$T" apply --dry-run=server -f - 2>&1 || true)
-if grep -qF "$MSG" <<<"$out"; then ok "hostPath pod refused in the tenant namespace: $(grep -oF "$MSG (volume v)" <<<"$out" | head -1)"; else bad "hostPath pod in tenant ns: $out"; fi
+if grep -qF "$MSG" <<<"$out"; then ok "hostPath pod refused in the tenant namespace: $(grep -oF "$MSG" <<<"$out" | head -1)"; else bad "hostPath pod in tenant ns: $out"; fi
 
 out=$(pod bad "$HP" | "${K[@]}" -n "$U" apply --dry-run=server -f - 2>&1 || true)
 if grep -q "created" <<<"$out" && ! grep -qF "$MSG" <<<"$out"; then ok "same pod admitted in the unlabelled namespace (control)"; else bad "control: $out"; fi

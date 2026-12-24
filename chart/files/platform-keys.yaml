@@ -14,11 +14,15 @@ keys:
   llm-gateway-url: {type: url}
   llm-gateway-service-names: {type: string}
   llm-cost-sources: {type: json}
+  llm-credit-notices: {type: boolean}
   llm-key-refresh-interval: {type: string}
   llm-key-grace-window: {type: string}
   agents-enabled: {type: boolean}
   agents-tenants: {type: string}
   openstack-sso-tenants: {type: string}
+  llm-external-models-tenants: {type: string}
+  llm-external-speech-tenants: {type: string}
+  llm-permissions-namespace: {type: string}
   sso-federation: {type: boolean}
   os-interface: {type: string}
   underlay-mtu: {type: integer}
@@ -31,6 +35,7 @@ keys:
   etcd-snapshot-class: {type: object-name}
   parent-sso-enabled: {type: boolean}
   parent-sso-issuer: {type: url}
+  parent-sso-membership-by-id: {type: string}
   parent-sso-realm: {type: string}
   parent-sso-step-up: {type: boolean}
   parent-sso-client-configuration: {type: object-name}

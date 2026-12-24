@@ -70,13 +70,19 @@ if verb == "get" and kind == "pods":
 if kind.startswith("selfservicekrateoes"):
     if verb == "get":
         items = [i for i in st.get("ssk", []) if ns is None or i["metadata"]["namespace"] == ns]
+        if name:
+            one = [i for i in items if i["metadata"]["name"] == name]
+            if not one:
+                sys.stderr.write('Error from server (NotFound): selfservicekrateoes "%s" not found\n' % name); sys.exit(1)
+            print(json.dumps(one[0])); sys.exit(0)
         if out == "json":
             print(json.dumps({"items": items}))
         elif items:
             print("\n".join(i["metadata"]["name"] for i in items))
         sys.exit(0)
     if verb == "delete":
-        log("delete ssk %s/%s" % (ns, name)); sys.exit(0)
+        st["ssk"] = [i for i in st.get("ssk", []) if not (i["metadata"]["name"] == name and i["metadata"]["namespace"] == ns)]; save()
+        log("delete ssk %s/%s via %s" % (ns, name, kind)); sys.exit(0)
 if kind == "secret":
     key = "%s/%s" % (ns, name)
     if verb == "get":

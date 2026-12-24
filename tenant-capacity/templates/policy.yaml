@@ -44,6 +44,9 @@ metadata:
 spec:
   validationActions: [Deny]
   failurePolicy: Fail
+  # An own timeout gives this policy its own webhook, so that its refusal text reaches the person.
+  webhookConfiguration:
+    timeoutSeconds: {{ .Values.webhook.timeoutSeconds }}
   evaluation:
     admission:
       enabled: true
@@ -90,7 +93,7 @@ spec:
         is not a positive integer, so no new Krateo instance can be created. Ask a platform
         admin to fix it.
     - expression: "!variables.capped || variables.count < variables.limit"
-      messageExpression: >-
-        "the platform is at capacity: " + string(variables.count) + " of "
-        + string(variables.limit) + " Krateo instances are running. Ask a platform admin for
-        room, or delete one of yours."
+      message: >-
+        the platform has reached the number of Krateo instances it allows, so no new one can
+        be created now. Ask a platform admin to raise the limit (key {{ $c.key }} of
+        {{ $c.namespace }}/{{ $c.name }}, see docs/tenant-capacity.md), or delete one of yours.

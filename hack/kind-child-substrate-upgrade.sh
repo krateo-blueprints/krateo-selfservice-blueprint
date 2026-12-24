@@ -228,6 +228,10 @@ etcd_ver="$(K -n "$ns" exec probe -- curl -fsS "http://$etcd_ip:2381/metrics" | 
 [ "$(K -n "$ns" exec probe -- curl -fsS "http://$etcd_ip:2381/health" | jq -r .health || true)" = true ] || die "etcd /health is not true"
 pass "etcd $etcd_ver is healthy (was $img_old_etcd)"
 # CoreDNS: the pinned image, rolled out, and a pod in the child resolves service names through it.
+# vcluster applies the new CoreDNS image to the child's Deployment some seconds after the control plane is back, and `rollout status` of the
+# old, finished rollout returns at once: wait (bounded) for the Deployment to name the pinned image, then for its rollout.
+dns_is_pinned() { [ "$(KC -n kube-system get deploy coredns -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null)" = "$coredns_img" ]; }
+poll 100 dns_is_pinned || true
 KC -n kube-system rollout status deploy/coredns --timeout=300s >/dev/null || die "child coredns did not roll out"
 dns_img="$(KC -n kube-system get deploy coredns -o jsonpath='{.spec.template.spec.containers[0].image}')"
 [ "$dns_img" = "$coredns_img" ] || die "child coredns runs $dns_img, wanted $coredns_img"

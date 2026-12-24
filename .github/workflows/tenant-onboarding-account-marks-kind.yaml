@@ -1,0 +1,47 @@
+name: tenant-onboarding-account-marks-kind
+
+# Proof that the owner's membership is bound to the account's id on the tenant-onboarding side: a sign-in records the account's issuer and id
+# on the tenant namespace once, never overwrites a different pair (it marks the conflict), records nothing for a session Secret without a
+# usable claim, and only Kyverno's background controller may write the marks (a customer, a customer's ServiceAccount, a portal
+# administrator and the cluster administrator are refused). Throw-away kind cluster, Kyverno chart 3.9.2 (app v1.19.2).
+# tenant-onboarding/hack/account-marks-e2e.sh.
+on:
+  pull_request:
+    paths:
+      - "tenant-onboarding/**"
+      - ".github/workflows/tenant-onboarding-account-marks-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels that pull request's older in-progress runs of this workflow. Every other run (push to main, tag,
+# schedule, manual) has its own group keyed on the run id, so it never waits behind or cancels another run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  kind:
+    name: kind (account marks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: onb-account-marks
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Account marks (tenant-onboarding/hack/account-marks-e2e.sh)
+        run: |
+          kind export kubeconfig --name onb-account-marks --kubeconfig "$RUNNER_TEMP/kc"
+          KUBECONFIG="$RUNNER_TEMP/kc" bash tenant-onboarding/hack/account-marks-e2e.sh

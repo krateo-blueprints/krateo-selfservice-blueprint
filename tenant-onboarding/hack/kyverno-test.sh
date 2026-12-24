@@ -46,6 +46,29 @@ helm template tenant-onboarding "$work/chart" --show-only templates/policy.yaml 
 kv="$(kyverno version)"; echo "${kv%%$'\n'*}"
 suite(){ cp -R "$here/tests/$1" "$work/$1"; cp "$work/${2:-policy.yaml}" "$work/$1/policy.yaml"; kyverno test "$work/$1" --detailed-results; }
 suite kyverno
+# The account marks: a claim stamps the namespace once, a different pair is never written (tests/kyverno-account-marks).
+# The expected objects are not kept here: each is tests/kyverno/generated/example-user.yaml with the name replaced and the marks of
+# tests/kyverno-account-marks/marks.tsv added to the namespace, built into the working copy before the CLI runs.
+cp -R "$here/tests/kyverno-account-marks" "$work/kyverno-account-marks"; cp "$work/policy.yaml" "$work/kyverno-account-marks/policy.yaml"
+rm -rf "$work/kyverno-account-marks/generated"; mkdir -p "$work/kyverno-account-marks/generated"
+python3 - "$here/tests/kyverno/generated/example-user.yaml" "$here/tests/kyverno-account-marks/marks.tsv" "$work/kyverno-account-marks/generated" <<'PY'
+import sys
+base, marks, out = sys.argv[1:4]
+text = open(base).read()
+for line in open(marks):
+    if line.startswith("#") or not line.strip():
+        continue
+    user, issuer, ident, conflict = (line.rstrip("\n").split("\t") + ["", "", ""])[:4]
+    lines = text.replace("example-user", user).split("\n")
+    at = next(i for i, l in enumerate(lines) if l.strip().startswith("krateo.io/tenant-username:"))
+    add = []
+    if issuer: add.append("    krateo.io/tenant-account-issuer: " + issuer)
+    if ident: add.append("    krateo.io/tenant-account-id: " + ident)
+    if conflict: add.append("    krateo.io/tenant-account-conflict: 'true'")
+    lines[at + 1:at + 1] = add
+    open(out + "/" + user + ".yaml", "w").write("\n".join(lines))
+PY
+kyverno test "$work/kyverno-account-marks" --detailed-results
 # Rounding, measured at values the default cap would hide: see tests/kyverno-rounding/context.yaml.
 helm template tenant-onboarding "$work/chart" --set-string resourceQuota.etcdSurge.max.cpu=64 --show-only templates/policy.yaml > "$work/policy-rounding.yaml"
 suite kyverno-rounding policy-rounding.yaml

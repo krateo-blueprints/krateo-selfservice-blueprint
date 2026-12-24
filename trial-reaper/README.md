@@ -30,16 +30,18 @@ uninstalled (without it no trial ends, and selfservice-krateo would take the pla
 **What would end.** The clock starts when the namespace is created, so a length that is new or shorter ends every trial tenant
 older than it at the next pass. A render that would START to end tenants stops unless `trial.acceptEndingAtHours` equals
 `trial.durationHours`: that is the first setting while tenant namespaces exist, a shorter length, a change from `standard` to
-`trial`, and `dryRun` turned off while the running reaper is dry. The message gives the number of tenant namespaces (a count: it
+`trial`, and tearing down turned on (`tearDownExpired: true`, or `dryRun` false with the switches unset) while the running reaper is in practice mode for it. The message gives the number of tenant namespaces (a count: it
 includes machines and platform admins, which the reaper skips) and the preview command. The consent names its length, so a consent
-left in the values cannot approve a later, shorter one. It is not needed while `dryRun` is on, because nothing is deleted then; that
-makes the order: upgrade with `dryRun=true`, read the preview, upgrade with `dryRun=false` and the consent.
+left in the values cannot approve a later, shorter one. It is not needed while tearing down is in practice mode, because nothing is deleted then; that
+makes the order: upgrade in practice mode, read the preview, then turn tearing down on with the consent. Blocking customers over their USD
+allowance (`blockOverLimit`) needs no consent, since it ends nothing; read the `SUMMARY` line of the credit pass first
+([docs/llm-credits.md](../docs/llm-credits.md#two-switches-blocking-and-tearing-down)).
 
 **A render that cannot see the cluster.** The count comes from the Namespaces the render can list. When it lists none (`helm template`, a
 GitOps renderer without the right to list Namespaces) the tenants are unknown, not zero: the render then behaves as if tenants exist and
-asks for the same consent whenever the platform would start to end tenants with `dryRun` off. The message says it could not see the cluster.
+asks for the same consent whenever the platform would start to end tenants (tearing down not in practice mode). The message says it could not see the cluster.
 Both kinds of blindness count: no cluster at all (`helm template`, and core-provider's extra render that fills `status.chartImages`) and a cluster
-without the right to list Namespaces. The image render has no cluster by design; it refuses only with a length set, `dryRun` false and no consent, and
+without the right to list Namespaces. The image render has no cluster by design; it refuses only with a length set, tearing down live and no consent, and
 then the image list may stay empty (the condition `ChartImagesRecorded` stays Unknown, which core-provider treats as harmless).
 
 **Preview.** The reaper's own pass, once, read-only, for a length that is not configured yet:
@@ -49,7 +51,7 @@ kubectl -n krateo-system exec deploy/trial-reaper -- env ONESHOT=1 DRY_RUN=1 TRI
 ```
 
 It reads everything the loop reads, replaces the two `tenant-onboarding` values for that pass, and prints the same
-`ns/<name>: EXPIRED ... DRY_RUN (would tear down)` lines. It refuses unless `DRY_RUN=1`, uses a work directory of its own (the
+`ns/<name>: EXPIRED ... DRY_RUN (would tear down)` lines. It refuses unless `DRY_RUN=1` (that value is the master: it puts both switches in practice mode, also on a reaper whose switches are live), uses a work directory of its own (the
 running loop in the same pod never sees it) and writes nothing: no teardown, no ledger entry, no credit state, no Secret.
 The Deployment of an older chart version does not know it; upgrade with `dryRun=true` first.
 

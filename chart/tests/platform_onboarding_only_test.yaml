@@ -81,7 +81,7 @@ tests:
     asserts:
       - equal:
           path: data
-          value: {expiresAt: "2026-11-02T00:00:00Z", plan: "basic"}
+          value: {expiresAt: "2026-11-02T00:00:00Z", plan: "basic", tearDown: "false"}
       - equal:
           path: metadata.namespace
           value: tenant-acme

@@ -27,6 +27,18 @@
       "type": "boolean",
       "description": "Fail the render while ClusterPolicy tenant-namespace-on-login exists."
     },
+    "accountMarks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "writers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1},
+          "description": "Accounts allowed to set, change or remove the account marks on a tenant namespace (templates/account-marks.yaml)."
+        }
+      }
+    },
     "tenantGroups": {
       "type": "array",
       "description": "authn groups whose members are onboarded as tenants.",
