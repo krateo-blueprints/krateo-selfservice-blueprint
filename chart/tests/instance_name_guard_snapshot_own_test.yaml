@@ -1,0 +1,64 @@
+# The instance name guard (selfservice-krateo.instanceNameGuard) on the snapshot Alert.
+suite: "instance name guard: snapshot Alert, own"
+templates:
+  - templates/etcd-snapshots.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  datastore: etcd
+kubernetesProvider:
+  scheme:
+    "observability.krateo.io/v1alpha1/Alert":
+      gvr: {group: observability.krateo.io, version: v1alpha1, resource: alerts}
+      namespaced: true
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "snapshot.storage.k8s.io/v1/VolumeSnapshotClass":
+      gvr: {group: snapshot.storage.k8s.io, version: v1, resource: volumesnapshotclasses}
+      namespaced: false
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "storage.k8s.io/v1/StorageClass":
+      gvr: {group: storage.k8s.io, version: v1, resource: storageclasses}
+      namespaced: false
+  objects:
+    - apiVersion: storage.k8s.io/v1
+      kind: StorageClass
+      metadata:
+        name: standard-rwo
+        annotations: {storageclass.kubernetes.io/is-default-class: "true"}
+      provisioner: pd.csi.storage.gke.io
+    - apiVersion: storage.k8s.io/v1
+      kind: StorageClass
+      metadata: {name: standard}
+      provisioner: kubernetes.io/gce-pd
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: acme-etcd, namespace: tenant-acme}
+    - apiVersion: snapshot.storage.k8s.io/v1
+      kind: VolumeSnapshotClass
+      metadata: {name: etcd-delete}
+      driver: pd.csi.storage.gke.io
+      deletionPolicy: Delete
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: { etcd-snapshot-class: etcd-delete }
+    - apiVersion: observability.krateo.io/v1alpha1
+      kind: Alert
+      metadata:
+        name: acme-etcd-snapshot
+        namespace: krateo-system
+        annotations: {meta.helm.sh/release-name: acme, meta.helm.sh/release-namespace: tenant-acme}
+      spec: {displayName: x}
+tests:
+  - it: renders as before
+    documentSelector: {path: metadata.name, value: acme-etcd-snapshot}
+    asserts:
+      - equal: {path: kind, value: Alert}

@@ -1,0 +1,19 @@
+{{- /*
+The platform's claim on its name. One ConfigMap in the broker namespace, named from the shortened, lower-cased instance name (the same form the
+other objects use), rendered on a platform only (a standalone install has no neighbours). It holds a fixed purpose label and no data: whose it is
+lives only in Helm's own release marks. The render reads it first (selfservice-krateo.instanceNameGuard) and stops when another release holds it.
+It goes with the release, so deleting the platform frees the name (docs/instance-name.md).
+*/ -}}
+{{- if include "selfservice-krateo.onPlatform" . -}}
+{{- $claim := printf "%s-instance-claim" (include "selfservice-krateo.clusterName" .) -}}
+{{- $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
+{{- include "selfservice-krateo.instanceNameGuard" (list . "v1" "ConfigMap" $brokerNs $claim) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $claim }}
+  namespace: {{ $brokerNs }}
+  labels:
+    krateo.io/purpose: instance-claim
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+{{- end }}

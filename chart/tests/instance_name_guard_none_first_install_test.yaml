@@ -1,0 +1,53 @@
+# no Secret yet, a first install
+# The instance name guard (selfservice-krateo.instanceNameGuard): a name that another release uses is refused.
+suite: "instance name guard: no Secret yet, a first install"
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+  upgrade: false
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        agents-enabled: "true"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data: {default-llm-plan: trial}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        uid: uid-tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: acme-llm-client, namespace: tenant-acme}
+      data: {apiKey: a2V5LW9uZS0wMTIzNDU2Nzg5LTAxMjM0NTY3ODktMDEyMzQ1Njc4OS1hYg==}
+tests:
+  - it: renders, the accepted-key Secret is rendered as before
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - equal: {path: kind, value: Secret}
+      - equal: {path: metadata.namespace, value: krateo-system}
