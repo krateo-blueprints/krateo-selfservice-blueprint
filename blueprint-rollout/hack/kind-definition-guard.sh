@@ -13,7 +13,7 @@
 # Needs kind, kubectl, helm, docker, python3 and curl on PATH. It reads no Secret and touches no other cluster: every call names its own kubeconfig.
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 cpv="${CORE_PROVIDER_VERSION:-2.13.187}"
 kyverno_chart="${KYVERNO_CHART:-3.9.2}"
 SCALE="${SCALE-1 50 500}"
