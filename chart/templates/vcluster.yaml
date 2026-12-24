@@ -1698,7 +1698,25 @@ stringData:
     {{- /* USD credit suspension: {"suspended":"<reason>"[,"suspended_until":...]} while the trial-reaper's
            llm-credit-state says this tenant is suspended, nothing otherwise (see the helper). */}}
     {{- /* Every hash of one tenant carries the SAME metadata (tenant, owner, plan, suspension): the gateway meters both keys in one bucket. */}}
-    {{ dict "keyHash" $h.hash "metadata" (merge (dict "tenant" $.Values.instanceName "plan" $plan) (include "selfservice-krateo.creditSuspension" $ | fromJson) (include "selfservice-krateo.keyOwner" $ | fromJson)) | toJson }}
+    {{ dict "keyHash" $h.hash "metadata" (merge (dict "tenant" $.Values.instanceName "plan" $plan) (include "selfservice-krateo.creditSuspension" $ | fromJson) (include "selfservice-krateo.keyOwner" $ | fromJson) (include "selfservice-krateo.llmPermissions" $ | fromJson)) | toJson }}
+{{- end }}
+{{- $permNs := include "selfservice-krateo.llmPermissionsNamespace" . -}}
+{{- if $permNs }}
+---
+{{- /* The same permissions as the key's metadata above (one helper), for the gateway's reader: one ConfigMap per customer in the namespace the platform names.
+       Matched by tenantUid; owner is information. The name carries the customer's namespace, so it is unique whatever the instance names are. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-%s-llm-permissions" .Release.Namespace (include "selfservice-krateo.clusterName" .) }}
+  namespace: {{ $permNs }}
+  labels:
+    krateo.io/llm-permissions: "true"
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+data:
+  {{- range $k, $v := (merge (dict) (include "selfservice-krateo.keyOwner" $ | fromJson) (include "selfservice-krateo.llmPermissions" $ | fromJson)) }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
 {{- end }}
 {{- if $agents._clientKeyManaged }}
 ---

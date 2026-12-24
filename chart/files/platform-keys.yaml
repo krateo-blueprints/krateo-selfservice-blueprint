@@ -20,6 +20,9 @@ keys:
   agents-enabled: {type: boolean}
   agents-tenants: {type: string}
   openstack-sso-tenants: {type: string}
+  llm-external-models-tenants: {type: string}
+  llm-external-speech-tenants: {type: string}
+  llm-permissions-namespace: {type: string}
   sso-federation: {type: boolean}
   os-interface: {type: string}
   underlay-mtu: {type: integer}
