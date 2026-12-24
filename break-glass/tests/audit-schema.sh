@@ -35,7 +35,13 @@ for f in "$T"/sent/*.json; do
   # a request the collector refused on purpose (a mode of the suite) is still a record the controller wrote: all must pass
   jq -r --arg k "$action_key" '[.. | objects | select(.key? == $k) | .value.stringValue] | .[]' "$f" >> "$T/actions.txt"
   out=$("$CHECK" check -writer controller "$f" 2>&1); rc=$?
-  if [ "$rc" -ne 0 ]; then bad "$(basename "$f") breaks the schema (exit $rc): $(head -c 400 <<<"$out")"; fi
+  if [ "$rc" -ne 0 ]; then
+    bad "$(basename "$f") breaks the schema (exit $rc): $(head -c 400 <<<"$out")"
+    # which records of the request: the action, and the names (never the values) of the acted_by and grant keys each carries
+    jq -c '[.resourceLogs[]?.scopeLogs[]?.logRecords[]? | {action: ([.attributes[]? | select(.key == "krateo.action") | .value.stringValue] | first), has: [.attributes[]?.key | select(startswith("krateo.audit.acted_by.") or startswith("krateo.audit.grant."))] }]' "$f" 2>&1 | head -c 700
+    echo
+    mkdir -p "${RESULTS:-/tmp/results}/failing-records" && cp "$f" "${RESULTS:-/tmp/results}/failing-records/"
+  fi
 done
 [ "$fails" -eq 0 ] && ok "every record passes auditschema check -writer controller ($(wc -l < "$T/actions.txt" | tr -d ' ') records)"
 
