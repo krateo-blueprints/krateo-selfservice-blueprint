@@ -10,13 +10,13 @@ trap 'rm -rf "$tmp"' EXIT
 # The pin lives in the ChildPlatformProfile (child-platform-profile/values.yaml), not in the blueprint's values.
 ver="$(profile_value childKrateo.installer.version)"
 echo "child installer pin: $ver"
-tok="$(curl -fsS "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
+tok="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
 auth=(-H "Authorization: Bearer $tok")
-digest="$(curl -fsS "${auth[@]}" -H "Accept: application/vnd.oci.image.manifest.v1+json" \
+digest="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "${auth[@]}" -H "Accept: application/vnd.oci.image.manifest.v1+json" \
   "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$ver" \
   | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["layers"][0]["digest"])')"
 mkdir "$tmp/installer"
-curl -fsSL "${auth[@]}" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$digest" -o "$tmp/installer.tgz"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "${auth[@]}" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$digest" -o "$tmp/installer.tgz"
 tar -xzf "$tmp/installer.tgz" -C "$tmp/installer"
 schema="$tmp/installer/installer/values.schema.json"
 
@@ -75,9 +75,9 @@ python3 -I "$(dirname "$0")/check-child-installer-schema.py" "$schema" "$tmp"/*.
 # below the gate must carry no key and take the path out (componentValuesUnset), the first at the gate must carry the key and no such entry. Kept out of the glob above, which is the pinned version's.
 schema_of() { # schema_of VERSION: prints the path of that installer chart's values.schema.json
   local v="$1" d
-  d="$(curl -fsS "${auth[@]}" -H "Accept: application/vnd.oci.image.manifest.v1+json" "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$v" \
+  d="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "${auth[@]}" -H "Accept: application/vnd.oci.image.manifest.v1+json" "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$v" \
     | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["layers"][0]["digest"])')"
-  mkdir -p "$tmp/inst-$v"; curl -fsSL "${auth[@]}" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$d" -o "$tmp/inst-$v.tgz"
+  mkdir -p "$tmp/inst-$v"; curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "${auth[@]}" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$d" -o "$tmp/inst-$v.tgz"
   tar -xzf "$tmp/inst-$v.tgz" -C "$tmp/inst-$v"; echo "$tmp/inst-$v/installer/values.schema.json"
 }
 mkdir -p "$tmp/cr"

@@ -125,7 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           f="helm-${HELM_VERSION}-linux-amd64.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/$f" "https://get.helm.sh/$f"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o "$RUNNER_TEMP/$f" "https://get.helm.sh/$f"
           echo "${HELM_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/helm-bin"
           tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/helm-bin" --strip-components=1 linux-amd64/helm
@@ -169,7 +169,7 @@ jobs:
         run: |
           set -euo pipefail
           f="helm-${HELM_VERSION}-linux-amd64.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/$f" "https://get.helm.sh/$f"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o "$RUNNER_TEMP/$f" "https://get.helm.sh/$f"
           echo "${HELM_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/helm-bin"
           tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/helm-bin" --strip-components=1 linux-amd64/helm
@@ -572,8 +572,8 @@ jobs:
           set -euo pipefail
           f="kyverno-cli_${KYVERNO_CLI_VERSION}_linux_x86_64.tar.gz"
           base="https://github.com/kyverno/kyverno/releases/download/${KYVERNO_CLI_VERSION}"
-          curl -fsSLO "${base}/${f}"
-          curl -fsSL "${base}/checksums.txt" | grep " ${f}\$" | sha256sum -c -
+          curl -fsSLO --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "${base}/${f}"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "${base}/checksums.txt" | grep " ${f}\$" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/kyverno" && tar -xzf "$f" -C "$RUNNER_TEMP/kyverno" kyverno
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash tenant-onboarding/hack/kyverno-test.sh
       # Authoritative. trial-reaper's re-login ValidatingPolicy, as rendered, against the same kyverno CLI: a ledgered

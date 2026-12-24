@@ -10,11 +10,11 @@ trap 'rm -rf "$tmp"' EXIT
 
 pull() { # repository path, tag, destination directory
   local tok digest
-  tok="$(curl -fsS "https://ghcr.io/token?scope=repository:$1:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
-  digest="$(curl -fsS -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.manifest.v1+json" \
+  tok="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "https://ghcr.io/token?scope=repository:$1:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
+  digest="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.manifest.v1+json" \
     "https://ghcr.io/v2/$1/manifests/$2" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["layers"][0]["digest"])')"
   mkdir -p "$3"
-  curl -fsSL -H "Authorization: Bearer $tok" "https://ghcr.io/v2/$1/blobs/$digest" | tar -xz -C "$3"
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -H "Authorization: Bearer $tok" "https://ghcr.io/v2/$1/blobs/$digest" -o "$3.tgz" && tar -xzf "$3.tgz" -C "$3" && rm -f "$3.tgz"
 }
 
 inst="$(helm show values child-platform-profile | python3 -I -c 'import sys,yaml;print(yaml.safe_load(sys.stdin)["childKrateo"]["installer"]["version"])')"

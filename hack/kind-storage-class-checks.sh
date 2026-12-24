@@ -5,7 +5,7 @@
 #
 #   A  two classes on one cluster: a new platform takes the class the key names (control store claim and StatefulSet template); a platform
 #      that exists keeps its class when the key is changed or removed (the release stays deployed, the StatefulSet is the same one);
-#      a class the cluster does not have refuses a new platform and names it; a new platform after the key moved takes the other class.
+#      a class the cluster does not have refuses a new platform with the sentence that the cluster does not have it; a new platform after the key moved takes the other class.
 #   B  the synced claim carries vcluster's managed-by label (the label the leftover-claim refusal selects on).
 #   C  the operator's own volume defaults, read from a StatefulSet it created: data-volume 10G and logs-volume 2G, ReadWriteOnce; and the
 #      list this chart writes (taken from the rendered child installer values) produces the same names, sizes and access modes, with the class.
@@ -227,13 +227,13 @@ profile_install ""
 poll "the status shows the key removed (a render ran after the change)" 900 asked_none || echo "NOTE: no render observed after the change"
 assert A2_KEY_REMOVED "key removed: the existing platform still keeps second, release deployed" a2_kept
 
-log "A3. a class the cluster does not have refuses a NEW platform and names it"
+log "A3. a class the cluster does not have refuses a NEW platform (the sentence says the cluster has no such class)"
 profile_install nosuchclass
 new_platform sc3
 a3_refused() { local m; m="$(K -n tenant-sc3 get "$parent_res" sc3 -o json | jq -r '[.status.conditions[]? | .message // ""] | join(" | ")')"; echo "messages: ${m:0:500}"
-  [[ "$m" == *nosuchclass* ]] && ! K -n tenant-sc3 get vclusters.composition.krateo.io sc3 >/dev/null 2>&1; }
-poll "sc3 is refused with the class named" 300 a3_refused || true
-assert A3_UNKNOWN_CLASS "the new platform is refused, the class is named, and no Vcluster exists" a3_refused
+  [[ "$m" == *"names a StorageClass that the cluster does not have"* ]] && ! K -n tenant-sc3 get vclusters.composition.krateo.io sc3 >/dev/null 2>&1; }
+poll "sc3 is refused with the sentence" 300 a3_refused || true
+assert A3_UNKNOWN_CLASS "the new platform is refused with the sentence, and no Vcluster exists" a3_refused
 
 log "A4. the key moved to standard: a new platform takes standard, the first one still second (two classes, one cluster)"
 profile_install standard

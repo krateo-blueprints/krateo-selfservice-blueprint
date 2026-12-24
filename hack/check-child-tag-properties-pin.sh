@@ -41,11 +41,11 @@ floor="$(sed -n 's/^{{- \$minInstallerTagProps := "\(.*\)" -}}$/\1/p' "$here/cha
 if [ -z "${floor+x}" ] || ! grep -q 'minInstallerTagProps :=' "$here/chart/templates/vcluster.yaml"; then echo "::error::the constant \$minInstallerTagProps is gone from vcluster.yaml"; exit 1; fi
 if [ -z "$floor" ]; then echo "tag properties closed (empty constant): nothing to prove"; exit 0; fi
 pinned="$(profile_value childKrateo.installer.version)"
-tok="$(curl -fsS "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
+tok="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 vers="$floor"; [ "$pinned" = "$floor" ] || vers="$floor $pinned"
 for ver in $vers; do
-  digest="$(curl -fsS -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.manifest.v1+json" "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$ver" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["layers"][0]["digest"])')"
-  mkdir "$tmp/$ver"; curl -fsSL -H "Authorization: Bearer $tok" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$digest" -o "$tmp/$ver.tgz"; tar -xzf "$tmp/$ver.tgz" -C "$tmp/$ver"
+  digest="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.manifest.v1+json" "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$ver" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["layers"][0]["digest"])')"
+  mkdir "$tmp/$ver"; curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -H "Authorization: Bearer $tok" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$digest" -o "$tmp/$ver.tgz"; tar -xzf "$tmp/$ver.tgz" -C "$tmp/$ver"
   python3 -I "$here/hack/check-child-tag-properties-pin.py" "$tmp/$ver/installer" "$ver"
 done
