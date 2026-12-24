@@ -254,7 +254,7 @@
                 "sidecar": {
                   "type": "object",
                   "additionalProperties": false,
-                  "properties": {"checksumsWhenRequired": {"type": "boolean"}}
+                  "properties": {"checksumsWhenRequired": {"type": "boolean"}, "maxAttempts": {"type": "integer", "minimum": 1, "maximum": 20}}
                 },
                 "endpointCA": {
                   "type": "object",
