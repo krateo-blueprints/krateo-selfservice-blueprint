@@ -5,7 +5,7 @@ Limits exactly the program's account on namespaces. RBAC cannot narrow "patch" t
   - only a tenant namespace, before and after;
   - nothing but labels changes (spec, annotations, finalizers, owner references stay);
   - no label whose key is reserved, and not the tenant label, is added, changed or removed.
-It is evaluated by the API server, so it holds when every other component is down. Whoever can delete this policy or its
+It is evaluated by the API server itself. Whoever can delete this policy or its
 binding can remove the limit: that is a cluster administrator, the same as for every other admission rule.
 */ -}}
 {{- $tl := .Values.tenantLabel | quote }}
