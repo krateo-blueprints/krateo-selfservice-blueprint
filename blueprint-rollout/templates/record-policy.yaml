@@ -124,6 +124,9 @@ Rules, in the order a violation is reported (the first wins):
   51  a version that was approved keeps its digest: with chart.version equal to approved.version, the pin must be approved.digest (a different build is a new version)
       An approval of a previous version stays in the record when a new version is submitted (rule 49), so a reader must compare approved.digest with
       chart.digest before it treats the approval as the current version's.
+  52-61  the install decision (install.*), see below and docs/blueprint-rollout.md
+  62  UPDATE: an undecided submission (its pin neither approved nor rejected) changes its package data (chart.version, the pin, metering, usage, gate, groups,
+      resource) only by its submitter, chart.by; anyone else rejects it first, then submits. A record with no submission yet is not protected
   50  chart.groups and approved.groups name no reserved group: the platform's own groups and the system components' (built in, extendable with
       extraReservedGroups, never reducible)
   26  contract.version, when present, is "v2" (checked on CREATE and when the value changes)
@@ -182,6 +185,7 @@ hold any character but a quote, a backslash, ";", a control character, DEL, U+20
 {{- $insDec := list "install.state" "install.upgradePolicy" "install.targets" }}
 {{- $targetsRe := `^\["[a-z0-9]([-a-z0-9]*[a-z0-9])?"(,"[a-z0-9]([-a-z0-9]*[a-z0-9])?")*\]$` }}
 {{- $stampRe := `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$` }}
+{{- $pkgKeys := list "chart.version" "chart.digest" "chart.archiveDigest" "chart.metering" "chart.usage" "chart.gate" "chart.groups" "chart.resource" }}
 {{- $rejKeys := list "rejected.by" "rejected.at" "rejected.version" "rejected.digest" "rejected.reason" }}
 {{- /* The groups no blueprint may claim to ship (rule 50): the platform's own API groups and the groups of the components every cluster runs. Built in, so a value can only
 add to them (extraReservedGroups). A provider blueprint's own group (for example github.krateo.io) is not here: it ships its kinds. */ -}}
@@ -565,6 +569,20 @@ spec:
     - name: insAutomaticAdded
       expression: >-
         variables.new["install.upgradePolicy"] == "Automatic" && variables.old["install.upgradePolicy"] != "Automatic"
+    # An undecided submission is changed by its submitter (rule 62): the package data of the version in the record (chart.version, the pin, metering, usage, gate,
+    # groups, resource). A submission is decided when its pin was approved or a rejection stands; a record with no submission yet has nothing to protect.
+    - name: pkgChanged
+      expression: >-
+        {{ $pkgKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
+    - name: pkgOldHasSubmission
+      expression: >-
+        variables.old["chart.digest"] != "" || variables.old["chart.archiveDigest"] != ""
+    - name: pkgOldPin
+      expression: >-
+        variables.old["chart.url"].startsWith("https://") ? variables.old["chart.archiveDigest"] : variables.old["chart.digest"]
+    - name: pkgOldDecided
+      expression: >-
+        (variables.old["approved.digest"] != "" && variables.old["approved.digest"] == variables.pkgOldPin) || variables.old["rejected.by"] != ""
     - name: violations
       expression: >-
         (
@@ -670,6 +688,8 @@ spec:
         ? ["60\u0001blueprint-rollout: " + variables.name + ": removing a blueprint, removing a target and moving every customer on each new approval (Automatic) need an approver other than the one who made it present, and Automatic only on a blueprint that is already present and never on the write that makes it present."] : [])
         + (variables.insChanged && variables.insNew && variables.new["install.state"] == "present" && variables.new["approved.digest"] == ""
         ? ["61\u0001blueprint-rollout: " + variables.name + ": only an approved version can be made present."] : [])
+        + (!variables.isCreate && variables.pkgChanged && variables.pkgOldHasSubmission && !variables.pkgOldDecided && variables.old["chart.by"] != variables.user
+        ? ["62\u0001blueprint-rollout: " + variables.name + ": this version is waiting for a decision and was submitted by someone else, and an undecided submission is changed by its submitter. Reject it first, with a reason, then submit the new version."] : [])
         + (variables.reservedHit != ""
         ? ["50\u0001blueprint-rollout: " + variables.name + ": chart.groups and approved.groups cannot name " + variables.reservedHit + ", a group of the platform or of a system component."] : [])
         + (variables.valChanged && variables.valMissing
@@ -707,4 +727,4 @@ spec:
   validations:
     - expression: "size(variables.violations) == 0"
       messageExpression: >-
-        variables.violations[0].split("\u0001", 2)[1]
+        variables.violations[0].split("\u0001", 2)[1] + " [rule " + variables.violations[0].split("\u0001", 2)[0] + "]"
