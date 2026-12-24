@@ -29,7 +29,18 @@ kind delete cluster --name "$CLUSTER" >/dev/null 2>&1
 kind create cluster --name "$CLUSTER" >/dev/null 2>&1 || { echo "kind create failed"; exit 2; }
 trap 'kind delete cluster --name "$CLUSTER" >/dev/null 2>&1' EXIT
 kubectl get --raw /apis/admissionregistration.k8s.io/v1 | jq -r '.resources[].name' | grep -qx mutatingadmissionpolicies || { echo "this cluster does not serve MutatingAdmissionPolicy v1"; exit 2; }
-docker build -q -t "$IMG" "$ROOT/platform-writers" >/dev/null || { echo "image build failed"; exit 2; }
+BD="$(mktemp -d)"; cp -R "$ROOT/platform-writers/." "$BD/"
+if [ -n "${E2E_PUBLIC_BASES:-}" ]; then
+  # a machine that cannot reach Google's registries or the Go module proxy: the same build from docker.io and straight from the sources
+  python3 - "$BD/Dockerfile" <<'P'
+import re,sys
+p=sys.argv[1]; s=open(p).read()
+s=re.sub(r'FROM --platform=\$BUILDPLATFORM \S+ AS build','FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27 AS build\nENV GOPROXY=direct GOSUMDB=off',s)
+s=re.sub(r'FROM gcr.io/distroless\S+','FROM scratch',s)
+open(p,'w').write(s)
+P
+fi
+docker build -t "$IMG" "$BD" > "$BD/build.log" 2>&1 || { tail -25 "$BD/build.log"; echo "image build failed"; exit 2; }
 kind load docker-image "$IMG" --name "$CLUSTER" >/dev/null
 for n in acme globex plain; do kubectl create ns "$n" >/dev/null; done
 kubectl label ns acme globex krateo.io/tenant=true >/dev/null
