@@ -155,7 +155,7 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
    throwaway pod (a `/scripts` emptyDir) and `verify.sh` runs there against the restored server. **Its JSON line is kept in a file in the pod and never
    printed**: the platform's log collectors would read it as a live "audit trail unprotected" incident. Only the verdict is logged. PASS needs all of:
    no problem seal, `checked_seals` above 0 and equal to the rows of the restored seal table, and a status of `ok`, `unprotected` (normal on restored
-   data: the copying view is not part of a backup), `stale` or `unsealed`. `tampered` (a changed row, a problem seal) is `chain_broken`; a restore with
+   data: the copying view is not part of a backup), `stale` or `unsealed`. `tampered` (a row that no longer matches its seal, or a seal that does not verify) is `chain_broken`; a restore with
    no seal at all is `verify_failed`; a ConfigMap or script that cannot be read or run is `verify_failed`. stderr names the seals and rules that failed
    (`2:segment`), and the line carries `chain_seals`. The table names inside those scripts are the audit-worm chart's values; give `sealTable` and `wormTable`
    the same names, in the database its scripts use (`default` on the platform). A backup is not one instant: list the seal table BEFORE the WORM
