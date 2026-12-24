@@ -18,10 +18,14 @@ tests:
     template: templates/slots.yaml
     asserts:
       - hasDocuments: {count: 6}
-      - equal: {path: metadata.name, value: krateo-bp-gate-slot-01, documentIndex: 0}
-      - equal: {path: metadata.name, value: krateo-bp-gate-slot-03, documentIndex: 4}
-      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep, documentIndex: 0}
-      - equal: {path: "spec.validationActions[0]", value: Deny, documentIndex: 1}
+      - equal: {path: metadata.name, value: krateo-bp-gate-slot-01}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: krateo-bp-gate-slot-03}
+        documentIndex: 4
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+        documentIndex: 0
+      - equal: {path: "spec.validationActions[0]", value: Deny}
+        documentIndex: 1
   - it: names exactly the slots in the cluster rule and grants only get and update
     set: {enabled: true, slots: 2}
     template: templates/rbac.yaml
@@ -33,11 +37,17 @@ tests:
   - it: the records namespace gets read only plus events
     set: {enabled: true}
     template: templates/rbac.yaml
-    documentSelector: {path: metadata.name, value: gate-writer-records, matchMany: false}
     asserts:
+      - equal: {path: metadata.name, value: gate-writer-records}
+        documentIndex: 3
+      - equal: {path: kind, value: Role}
+        documentIndex: 3
       - equal: {path: "rules[0].verbs", value: [get, list]}
-  - it: refuses an empty level map
-    set: {enabled: true, levels: {}}
+        documentIndex: 3
+      - equal: {path: "rules[1].verbs", value: [create]}
+        documentIndex: 3
+  - it: refuses a level whose acr holds a space
+    set: {enabled: true, levels: {"urn:bad": {acr: "a b", group: g}}}
     template: templates/deployment.yaml
     asserts:
       - failedTemplate: {}

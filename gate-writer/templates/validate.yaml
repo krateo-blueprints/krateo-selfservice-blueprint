@@ -7,7 +7,7 @@
 {{- end }}
 {{- range $k, $v := .Values.levels }}
 {{- if or (not $v.acr) (not $v.group) (regexMatch "['\"\\\\;\\s]" (printf "%s%s" $v.acr $v.group)) }}
-{{- fail (printf "gate-writer: level %q needs an acr and a group without quotes, backslash, semicolon or space" $k) }}
+{{- fail "gate-writer: every entry of levels needs an acr and a group, written without quotes, backslash, semicolon or space" }}
 {{- end }}
 {{- end }}
 {{- end }}
