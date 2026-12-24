@@ -309,7 +309,7 @@ run_set_keycloak() {
   fi
 
   # The copy holds password hashes, code-app seeds and signing keys: it never starts without its network rule (restore-check-keycloak, part
-  # of the chart's scratch namespace). Without the rule every pod in the cluster could open its database port.
+  # of the chart's scratch namespace). The copy is created only with its network rule.
   if [ "$(jq -r '(.networkPolicy.enabled // false) and (.networkPolicy.keycloak.enabled // false)' "$CONFIG")" = true ]; then
     if ! k get networkpolicies.networking.k8s.io restore-check-keycloak -o name >/dev/null 2>&1; then
       fail_set $set restore "the network rule restore-check-keycloak is not in the scratch namespace: the copy is not created without it"; return 1

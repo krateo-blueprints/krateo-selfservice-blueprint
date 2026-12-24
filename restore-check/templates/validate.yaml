@@ -107,11 +107,11 @@ Every refusal of the chart, in one place, so each reads the same: it names the f
 {{-     if not $port -}}{{ $port = ternary "443" "80" (hasPrefix "https://" ($u | lower)) }}{{- end -}}
 {{-     $private := or (regexMatch "^(10\\.|127\\.|192\\.168\\.|169\\.254\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.)" $host) (regexMatch "(^localhost$|\\.svc$|\\.svc\\.cluster\\.local$|\\.cluster\\.local$|^[^.]+$|^\\[)" $host) -}}
 {{-     if and $private (not .Values.networkPolicy.allowPrivate) -}}
-{{-       fail (printf "sets.keycloak.objectStore.endpointURL (%s) points at a private address or a name inside the cluster, but the keycloak rule allows only non-private addresses: set networkPolicy.allowPrivate: true (a store on a private address), or networkPolicy.keycloak.storePeers (a store inside the cluster: its namespace and pod selectors), or networkPolicy.keycloak.enabled: false" $u) -}}
+{{-       fail (printf "sets.keycloak.objectStore.endpointURL points at a private address or a name inside the cluster, but the keycloak rule allows only non-private addresses: set networkPolicy.allowPrivate: true (a store on a private address), or networkPolicy.keycloak.storePeers (a store inside the cluster: its namespace and pod selectors), or networkPolicy.keycloak.enabled: false") -}}
 {{-     end -}}
 {{-     $ports := list -}}{{- range .Values.networkPolicy.storePorts -}}{{ $ports = append $ports (toString .) }}{{- end -}}
 {{-     if not (has $port $ports) -}}
-{{-       fail (printf "sets.keycloak.objectStore.endpointURL (%s) uses port %s, but networkPolicy.storePorts allows only %s: add the port to networkPolicy.storePorts" $u $port (join "," $ports)) -}}
+{{-       fail (printf "sets.keycloak.objectStore.endpointURL uses port %s, but networkPolicy.storePorts allows only %s: add the port to networkPolicy.storePorts" $port (join "," $ports)) -}}
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
