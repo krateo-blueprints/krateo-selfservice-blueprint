@@ -208,18 +208,32 @@ if [ -n "$SCALE" ] && [ "${PLANT:-}" != 1 ]; then
   done
 fi
 
-# ---------- 5. Kyverno's admission controller down (policy still installed): only deletes of definitions are blocked
+# ---------- 5. Kyverno's admission controller crashed (policy and its webhook still in place): only deletes of definitions are blocked
+# A graceful stop is not an outage: scaled to 0, Kyverno deletes its own webhook configurations and every policy fails open (measured: the delete of a
+# definition was accepted). A crash or a lost node leaves the configurations in place, so they are saved, the pods scaled to 0, and the saved
+# configurations applied again (the same method as hack/kind-scope.sh).
 if [ "${PLANT:-}" != 1 ]; then
   mkchart bp-out; mkdef ou do bp-out || die "definition do"
+  K get validatingwebhookconfiguration -o json | python3 -c '
+import json, sys
+o = json.load(sys.stdin)
+items = [i for i in o["items"] if i["metadata"]["name"].startswith("kyverno-")]
+for i in items:
+    for f in ("uid", "resourceVersion", "creationTimestamp", "generation", "managedFields", "ownerReferences"):
+        i["metadata"].pop(f, None)
+json.dump({"apiVersion": "v1", "kind": "List", "items": items}, sys.stdout)' > "$work/vwc.json"
   K -n kyverno scale deployment kyverno-admission-controller --replicas=0 >/dev/null
   poll 180 sh -c "! kubectl --kubeconfig $kc --context kind-$cluster -n kyverno get pods -o name | grep -q admission-controller" || die "the Kyverno admission pod did not go away"
-  t0=$(now_ms); out="$(K -n ou delete compositiondefinitions.core.krateo.io do --dry-run=server 2>&1)"; rc=$?; t1=$(now_ms)
+  K apply -f "$work/vwc.json" >/dev/null || die "could not re-apply the saved webhook configurations"
+  down() { out="$(K -n ou delete compositiondefinitions.core.krateo.io do --dry-run=server 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && [[ "$out" == *"failed calling webhook"* ]]; }
+  t0=$(now_ms); poll 90 down; t1=$(now_ms)
   echo "delete of a definition while Kyverno is down: rc=$rc after $((t1-t0)) ms: $out" | tee "$work/out/kyverno-down.txt"
-  [ "$rc" -ne 0 ] && ok "Kyverno down: the delete of a definition is refused (fail closed)" || bad "Kyverno down: the delete was accepted"
+  [ "$rc" -ne 0 ] && ok "Kyverno down: the delete of a definition is refused (fail closed)" || bad "Kyverno down: the delete was accepted: $out"
   out="$(K -n ou create configmap unrelated --dry-run=server -o name 2>&1)"; rc=$?
   [ "$rc" = 0 ] && ok "Kyverno down: an unrelated write is unaffected" || bad "Kyverno down blocks other writes: $out"
   K -n kyverno scale deployment kyverno-admission-controller --replicas=1 >/dev/null
   K -n kyverno rollout status deployment kyverno-admission-controller --timeout=180s >/dev/null 2>&1
+  poll 180 sh -c "[ -n \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n kyverno get endpointslices -l kubernetes.io/service-name=kyverno-svc -o jsonpath='{.items[*].endpoints[*].conditions.ready}' | grep true)\" ]" || bad "Kyverno did not come back"
 fi
 # ---------- 6. Kyverno removed: what a delete does then
 if [ "${PLANT:-}" != 1 ]; then
