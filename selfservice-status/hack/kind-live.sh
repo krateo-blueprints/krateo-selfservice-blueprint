@@ -413,12 +413,12 @@ spec:
 EOF
 K -n "$ns" rollout status deploy/fixture-repo --timeout=3m
 
-log "fixture CompositionDefinition: apiRef selfservice-status, and all ten statusDataTemplate entries exactly as the component entry file gives them"
+log "fixture CompositionDefinition: apiRef selfservice-status, and all eleven statusDataTemplate entries exactly as the component entry file gives them"
 # The entries are lifted from the component entry file the installer carries, not retyped: all ten, so the live run is what the installer
 # registers. Only statusDataTemplate is taken; the fixture's apiRef names the RESTAction installed in its own namespace.
 yq '{"statusDataTemplate": .statusDataTemplate}' \
   "$here/component-entry/selfservice-krateo.component-entry.yaml" > "$work/entry.yaml"
-[ "$(yq '.statusDataTemplate | length' "$work/entry.yaml")" = 10 ] || fail "selfservice-status/component-entry/selfservice-krateo.component-entry.yaml does not hold ten statusDataTemplate entries"
+[ "$(yq '.statusDataTemplate | length' "$work/entry.yaml")" = 11 ] || fail "selfservice-status/component-entry/selfservice-krateo.component-entry.yaml does not hold eleven statusDataTemplate entries"
 yq -o=json '.' "$work/entry.yaml" > "$work/entry.json"
 jq -n --argjson e "$(cat "$work/entry.json")" --arg ns "$ns" '{
   apiVersion: "core.krateo.io/v1alpha1", kind: "CompositionDefinition",

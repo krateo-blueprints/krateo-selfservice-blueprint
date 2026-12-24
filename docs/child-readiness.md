@@ -46,7 +46,7 @@ deadline.
 ## The entry the installer carries
 
 The `health` entry is one of ten `statusDataTemplate` entries of the component entry the platform installer registers
-SelfserviceKrateo with. The whole entry (`apiRef`, `upgradePolicy` and the ten entries, expressions and schemas) is one file,
+SelfserviceKrateo with. The whole entry (`apiRef`, `upgradePolicy` and the eleven entries, expressions and schemas) is one file,
 `selfservice-status/component-entry/selfservice-krateo.component-entry.yaml`
 (tested by `selfservice-status/tests/component-entry.sh`, attached to every release as `selfservice-krateo.component-entry.yaml`). This
 chart does not render the CompositionDefinition and the installer does not write the entry: **the installer must carry the file

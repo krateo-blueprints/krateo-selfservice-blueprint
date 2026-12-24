@@ -152,3 +152,16 @@ statusDataTemplate:
       version:
         type: string
     type: object
+- forPath: console
+  expression: '${ if (.api.vcluster.console | type) == "object" then .api.vcluster.console else empty end }'
+  schema:
+    properties:
+      clientId:
+        type: string
+      confirmed:
+        type: string
+      found:
+        type: string
+      written:
+        type: string
+    type: object

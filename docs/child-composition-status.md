@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Child composition status (a child is just another composition: its images and health, read from the pods it syncs to the host)
-description: How the SelfserviceKrateo composition carries status.runningImages, status.runningImagesByComposition and status.childPlatform, all read from the pods vcluster syncs into the composition's own host namespace; the ten statusDataTemplate entries as one component entry file the installer must carry, the RBAC identity and grant, the 403 a tenant gets for another namespace, and what the host cannot see. Replaces the reader-kubeconfig design.
+description: How the SelfserviceKrateo composition carries status.runningImages, status.runningImagesByComposition and status.childPlatform, all read from the pods vcluster syncs into the composition's own host namespace; the eleven statusDataTemplate entries as one component entry file the installer must carry, the RBAC identity and grant, the 403 a tenant gets for another namespace, and what the host cannot see. Replaces the reader-kubeconfig design.
 tags: [status, restaction, statusDataTemplate, images, health, vcluster, rbac]
 timestamp: 2026-12-13T00:00:00Z
 ---
