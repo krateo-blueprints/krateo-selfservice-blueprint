@@ -86,7 +86,7 @@ def active($now): (try ((.spec.startsAt | ts) <= $now and $now < (.spec.endsAt |
 {{- $g := default .Values.adminGroups .Values.portal.adminGroups -}}
 {{- range $g -}}
 {{- if or (hasPrefix "system:" .) (contains "*" .) -}}
-{{- fail (printf "portal.adminGroups: %q is refused (system:* groups and * are never granted the admin page)" .) -}}
+{{- fail "portal.adminGroups: an entry is refused (system:* groups and * are never granted the admin page). Remove it from the list" -}}
 {{- end -}}
 {{- end -}}
 {{- toJson $g -}}
@@ -99,7 +99,7 @@ as well as by the schema, so a render with --skip-schema-validation refuses it t
 {{- define "announcements.word" -}}
 {{- $w := ((.Values.tenancy | default dict).word | default "tenant") -}}
 {{- if not (has $w (list "tenant" "organization")) -}}
-{{- fail (printf "tenancy.word must be \"tenant\" or \"organization\", got %q" $w) -}}
+{{- fail "tenancy.word must be \"tenant\" or \"organization\"" -}}
 {{- end -}}
 {{- $w -}}
 {{- end -}}
