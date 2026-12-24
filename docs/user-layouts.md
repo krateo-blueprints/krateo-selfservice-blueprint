@@ -162,7 +162,7 @@ controller restart deleted the removed person's objects within 21 seconds; in an
 resumed within 130 seconds of the grant coming back, so the behaviour is not deterministic. Detect a stopped
 schedule: `kubectl get deletingpolicy krateo-user-layouts-gc -o jsonpath='{.status.lastExecutionTime}'` older
 than a few `gc.schedule` intervals. Recover: `kubectl -n kyverno rollout restart
-deploy/kyverno-cleanup-controller` (it sweeps at once). The clean-up policy's health is shown by `status.lastExecutionTime`; an empty value counts from the policy's creation time.
+deploy/kyverno-cleanup-controller` (it sweeps at once).
 
 **Grant to the cleanup controller** (`kyvernoRbac.cleanupControllerServiceAccount`, default
 `kyverno/kyverno-cleanup-controller`), namespaced Roles, and the one cluster-scoped read below:
