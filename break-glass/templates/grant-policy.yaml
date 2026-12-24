@@ -56,6 +56,16 @@ spec:
     - {name: o_reason, expression: {{ include "break-glass.oldField" "reason" | quote }}}
     - {name: n_srs, expression: 'object.?status.?scopeReadsSecrets.orValue(false)'}
     - {name: o_srs, expression: 'variables.op == "UPDATE" ? oldObject.?status.?scopeReadsSecrets.orValue(false) : false'}
+    # status.audit is the controller's too: which steps the collector accepted, and the times it saw them. Anybody else writing it could mark a
+    # step recorded that never was, or move its time.
+    - {name: n_arec, expression: 'object.?status.?audit.?recorded.orValue([])'}
+    - {name: o_arec, expression: 'variables.op == "UPDATE" ? oldObject.?status.?audit.?recorded.orValue([]) : []'}
+{{- range list "approved" "denied" "revoked" "expired" }}
+    - {name: n_at_{{ . }}, expression: 'object.?status.?audit.?times.?{{ . }}.orValue("")'}
+    - {name: o_at_{{ . }}, expression: 'variables.op == "UPDATE" ? oldObject.?status.?audit.?times.?{{ . }}.orValue("") : ""'}
+{{- end }}
+    - name: auditSame
+      expression: 'variables.n_arec == variables.o_arec && variables.n_at_approved == variables.o_at_approved && variables.n_at_denied == variables.o_at_denied && variables.n_at_revoked == variables.o_at_revoked && variables.n_at_expired == variables.o_at_expired'
     - {name: isApprove, expression: 'variables.op == "UPDATE" && variables.raw1 == "Approved" && variables.raw0 != "Approved"'}
     - {name: isDeny, expression: 'variables.op == "UPDATE" && variables.raw1 == "Denied" && variables.raw0 != "Denied"'}
     - {name: isRevoke, expression: 'variables.op == "UPDATE" && variables.raw1 == "Revoked" && variables.raw0 != "Revoked"'}
@@ -146,6 +156,9 @@ spec:
     # --- the controller's own fields: whatever else a write does (approve, revoke, ...), nobody but the controller changes them
     - expression: 'variables.isController || (variables.n_reason == variables.o_reason && variables.n_srs == variables.o_srs)'
       message: "status.reason and status.scopeReadsSecrets are written by the break-glass controller only"
+      reason: Forbidden
+    - expression: 'variables.isController || variables.auditSame'
+      message: "status.audit is written by the break-glass controller only"
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

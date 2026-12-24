@@ -54,7 +54,8 @@ def files(dirs):
     for d in dirs:
         for r, _, fs in os.walk(d):
             for f in sorted(fs):
-                if f.endswith((".yaml", ".tpl")):
+                # "._name" files are macOS metadata (AppleDouble) that a tar made on a Mac carries along: not chart files
+                if f.endswith((".yaml", ".tpl")) and not f.startswith("._"):
                     yield os.path.join(r, f)
 
 
@@ -72,7 +73,11 @@ def main(argv):
     n = 0
     problems = []
     for f in files(dirs):
-        text = open(f).read()
+        try:
+            text = open(f, encoding="utf-8").read()
+        except UnicodeDecodeError as e:
+            problems.append(f"{f}: not UTF-8 text ({e.reason} at byte {e.start}); the check cannot read it")
+            continue
         n += len(re.findall(r"^\s*vcluster\.loft\.sh/managed-by:\s*\S", text, re.M))
         problems += scan(text, f)
     for p in problems:

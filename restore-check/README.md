@@ -72,6 +72,32 @@ The result is **one JSON object per set per run on stdout**, closed-set values o
 - A field that is not known is **omitted**, never 0 or -1: no `rto_seconds` when the copy never became Ready, no `rpo_seconds` and no `newest` when the recovered point could not be shown, no `backup_id` when the source's Backup could not be read.
 - Everything else (progress, the RPO source, the counts, diagnostics, the cleanup outcome, what the sweeper deleted) is free text on **stderr**, for people.
 
+## What `rpoTargetSeconds` means, and what it does not measure
+
+`rpoTargetSeconds.<set>` is a number of seconds (an integer, at least 60) per backup set: the **greatest age the newest complete backup of
+that set may have**. At the end of a check the chart works out the age of that backup (`now` minus the backup's end time; for the
+`keycloak` set, minus the later of the end time and the last transaction found in the restored copy) and prints it as `rpo_seconds` in the
+result line. If the age is **greater than** the target, the result is `failed` with reason `rpo_exceeded`, the job fails and the set's
+Alert fires; an age equal to or under it passes (a backup 25 h old passes a 26 h target, one 27 h old fails).
+
+What it is: a **staleness limit for the backup chain**, nothing more. It belongs to the backup's schedule, which this chart cannot read: set
+it to the interval between two backups plus a margin (a nightly backup: 24 h + 2 h = 93600). Too small, and a healthy chain fails every
+day; too large, and a stopped backup goes unnoticed for that long. For that reason the ClickHouse sets (`audit`, `billing`) have no default
+and an enabled set without a value is refused; `keycloak` defaults to 93600 for a nightly copy.
+
+What it does **not** measure:
+
+- **Not a promise about data loss.** `rpo_seconds` is the age of a backup, not how much data would be lost in a disaster: writes made since
+  the last backup are in no backup, whatever the target says.
+- **Not how long a restore takes.** That is `rto_seconds`, a separate field, with its own limit (`readyTimeoutSeconds`).
+- **Not the age of the data's last write.** It is taken against the backup chain, so an idle database does not age it, and a backup of an
+  unchanged database counts as fresh.
+- **Not continuous archiving.** For the `keycloak` set, WAL archiving that stops while nightly backups carry on is not seen by this check.
+- **Not that the data is intact.** Integrity is judged by the separate checks in a run (the complete read, the counts, the comparison with
+  the backup copy); a backup can be young and still fail them, and the reverse.
+- **Not continuous.** It is evaluated when a check runs: the weekly restore (`schedule`, default Sunday 03:20 UTC) and, for the ClickHouse
+  sets, the daily light check (`probe`, default 04:40 UTC). A backup that stops is found at the next of those, not at once.
+
 ## The ClickHouse sets (`audit`, `billing`)
 
 Two more sets, each off by default (`sets.audit.enabled`, `sets.billing.enabled`), for ClickHouse tables backed up with

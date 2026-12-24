@@ -736,6 +736,12 @@ componentValues:
 {{- $minInstallerClosedReason := "0.3.980" -}}
 {{- if not (semverCompare (printf "<%s" $minInstallerClosedReason) $ck.installer.version) -}}
 {{-   $installerValues = replace "      createNamespace: false" "      createNamespace: false\n    closedReason:\n      writers:\n        - system:serviceaccount:krateo-system:krateo-alert-provider" $installerValues -}}
+{{- else -}}
+{{/*  Below it the key is taken OUT: the installer applies componentValues as a merge patch, so a key that is left out keeps its old
+      value, and a customer whose installer went 0.3.980 -> older (a roll back) would keep closedReason for good, which the older installer's
+      closed schema then refuses. The installer's own componentValuesUnset writes an explicit null (0.3.973 and later knows it); a path whose parent is
+      absent is a no-op there, so a customer that never had the key is not touched in any way that matters. */}}
+{{-   $installerValues = include "selfservice-krateo.addUnsetPath" (list $installerValues "incident-provider.closedReason") -}}
 {{- end -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
      non-empty ingress.domain: with no external domain there are no browser-facing

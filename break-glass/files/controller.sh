@@ -16,8 +16,14 @@
 # the loop; kubectl's own --request-timeout is NOT used: with it set, kubectl 1.37 skips the in-cluster configuration and talks to localhost:8080), every path that does not act on an Active grant says why, every pass touches HEARTBEAT_FILE (the Deployment's
 # liveness probe fails when passes stop), and a one-line summary "pass N: G grants, A active, B bound, E errors" is logged when it
 # changes and at least every HEARTBEAT_EVERY passes.
+# Audit records (only when AUDIT_ENDPOINT is set; off, nothing below runs and no audit field is written): after every grant of the pass was
+# reconciled, one OTLP log record per step of a grant (requested, approved, denied, revoked, expired) is sent to the collector; see audit_pass.
 # Env: GROUP_PREFIX (certGroupPrefix, required), INTERVAL (s), CREDENTIALS_NS, SCOPES_FILE (JSON list of {name, clusterRole | role:{namespace,name}}), ONESHOT=1 runs one pass,
-#      REQUEST_TIMEOUT (seconds per kubectl call, default 20), HEARTBEAT_FILE (default /tmp/heartbeat), HEARTBEAT_EVERY (passes, default 20).
+#      REQUEST_TIMEOUT (seconds per kubectl call, default 20), HEARTBEAT_FILE (default /tmp/heartbeat), HEARTBEAT_EVERY (passes, default 20),
+#      AUDIT_ENDPOINT (OTLP/HTTP base URL, empty = off), AUDIT_TIMEOUT (seconds per send, default 3), AUDIT_MAX_RECORDS (per send, default 100),
+#      AUDIT_MAX_GRANTS (grants recorded per pass, default 25), AUDIT_OBSERVE_WITHIN (seconds, default 120), AUDIT_BACKOFF_MAX (seconds, default 300),
+#      AUDIT_ACTOR (the controller's username),
+#      AUDIT_NAMES (/config/audit-names.json), AUDIT_JQ (/config/audit-records.jq), AUDIT_DIR (default /tmp/audit).
 set -uo pipefail
 REQUEST_TIMEOUT="${REQUEST_TIMEOUT:-20}"
 HEARTBEAT_FILE="${HEARTBEAT_FILE:-/tmp/heartbeat}"
@@ -219,6 +225,248 @@ patch_status() { # patch_status <grant> <resourceVersion> <status json>: a failu
   rm -f "$perr"; return $prc
 }
 
+# ---- Audit records of the steps of a grant (README, "Audit records") ----
+# Derived from the Grant's STORED state on every pass, never from what this process saw happen, so several steps between two passes and a
+# restart lose nothing. status.audit.recorded remembers ON THE GRANT the steps the collector accepted; a step not in it is sent again, with the same
+# request id, phase and action: at least once, never marked before the collector answered 200 with an OTLP object rejecting no record. status.audit.times holds the
+# time of a step the grant does not time itself, written before any record of it, so every repeat carries the same time.
+# Runs AFTER every grant of the pass was reconciled and the orphans swept: a record that cannot be written never delays a revocation or an
+# expiry. Each send is bounded by AUDIT_TIMEOUT; a failed send stops the sends of that pass (one wait per pass at most). Only the controller may
+# write status.audit (the grant policy's last rule).
+AUDIT_ENDPOINT="${AUDIT_ENDPOINT:-}"
+AUDIT_URL="${AUDIT_ENDPOINT%/}/v1/logs"
+AUDIT_TIMEOUT="${AUDIT_TIMEOUT:-3}"
+AUDIT_MAX_RECORDS="${AUDIT_MAX_RECORDS:-100}"
+AUDIT_MAX_GRANTS="${AUDIT_MAX_GRANTS:-25}"
+AUDIT_OBSERVE_WITHIN="${AUDIT_OBSERVE_WITHIN:-120}"
+AUDIT_ACTOR="${AUDIT_ACTOR:-}"
+AUDIT_NAMES="${AUDIT_NAMES:-/config/audit-names.json}"
+AUDIT_JQ="${AUDIT_JQ:-/config/audit-records.jq}"
+AUDIT_DIR="${AUDIT_DIR:-/tmp/audit}"
+AUDIT_BACKOFF_MAX="${AUDIT_BACKOFF_MAX:-300}"
+AUDIT_UNSENT=0 AUDIT_BROKEN="" AUDIT_NOTE="" AUDIT_LAST_ERR="" AUDIT_LAST_KEY="" AUDIT_FAILS=0 AUDIT_NEXT=0
+declare -A AUDIT_RJ_NEXT=() AUDIT_RJ_FAILS=()
+audit_on() { [ -n "$AUDIT_ENDPOINT" ]; }
+# with_end <status json>: an end the controller writes (phase Expired) carries its own time, in the same write, when the records are on.
+with_end() { if audit_on; then jq -c --arg t "$(iso "$(now)")" '. + {audit:{times:{expired:$t}}}' <<<"$1"; else echo "$1"; fi; }
+# audit_note <key> <message>: one line per CHANGE of the state of the sends (a collector that stays down is not logged every pass; the count is).
+audit_note() { [ "$AUDIT_NOTE" = "$1" ] || { AUDIT_NOTE="$1"; log "$2"; }; }
+
+# audit_rid <uid>: krateo.audit.request_id of every record of that grant: the first 16 bytes of SHA-256("grant:" + uid), base64url without
+# padding (22 characters). Shared by all its steps; a step is told apart by its action.
+declare -A AUDIT_RID=()
+audit_rid() {
+  local h
+  h=$(printf '%s%s' "$(jq -r .requestIdPrefix "$AUDIT_NAMES")" "$1" | sha256sum | cut -c1-32) || return 1
+  [ ${#h} = 32 ] || return 1
+  printf '%b' "$(sed 's/../\\x&/g' <<<"$h")" | base64 | tr '+/' '-_' | tr -d '=\n'
+}
+# audit_rids <plan json>: {<uid>: request id} for every grant of the plan that has something to send, into AUDIT_DIR/rids.json (each computed
+# once per process: call it in THIS shell, not in $(...), or the cache is lost). audit_fill <plan json>: the plan with those ids on its records.
+audit_rids() {
+  local uid lines=""
+  while read -r uid; do
+    [ -n "$uid" ] || continue
+    [ -n "${AUDIT_RID[$uid]:-}" ] || AUDIT_RID[$uid]=$(audit_rid "$uid") || return 1
+    lines+="$uid"$'\t'"${AUDIT_RID[$uid]}"$'\n'
+  done < <(jq -r '.grants[].uid' <<<"$1")
+  printf '%s' "$lines" | jq -R -n -c '[inputs | split("\t") | select((.[1] // "") != "") | {(.[0]): .[1]}] | add // {}' > "$AUDIT_DIR/rids.json"
+}
+audit_fill() {
+  jq -c --slurpfile rid "$AUDIT_DIR/rids.json" --arg k "$(jq -r .keys.recordId "$AUDIT_NAMES")" \
+    '.grants |= map(.uid as $u | .records |= map(.step as $s | .record.attributes |= map(if .key == $k then .value.stringValue = ($rid[0][$u] // "") else . end)))' <<<"$1"
+}
+
+# audit_plan <memory file> <t0> <now>: the plan (files/audit-records.jq) from the grant list on stdin (request ids from AUDIT_DIR/rids.json).
+audit_plan() {
+  jq -c --slurpfile n "$AUDIT_NAMES" --slurpfile sc "$SCOPES_FILE" --slurpfile m "$1" --slurpfile rid "$AUDIT_DIR/rids.json" \
+     --argjson t0 "$2" --argjson now "$3" --argjson within "$AUDIT_OBSERVE_WITHIN" --arg actor "$AUDIT_ACTOR" -f "$AUDIT_JQ"
+}
+
+# audit_send <records json array, on stdin>: ONE OTLP/HTTP export request. rc 0 only when the collector answered 200 with a JSON object that
+# rejects no record (partialSuccess.rejectedLogRecords absent or 0). Bounded: curl -m AUDIT_TIMEOUT, and a KILL two seconds later should curl itself hang.
+audit_send() {
+  local code rc rej resp="$AUDIT_DIR/response" cerr="$AUDIT_DIR/curl.err" body="$AUDIT_DIR/request.json"
+  rm -f "$resp"
+  jq -c --slurpfile n "$AUDIT_NAMES" '{resourceLogs:[{resource:{attributes:[{key:"service.name",value:{stringValue:$n[0].serviceName}}]},scopeLogs:[{scope:{name:$n[0].scope},logRecords:.}]}]}' > "$body" \
+    || { AUDIT_LAST_KEY="body"; AUDIT_LAST_ERR="the request could not be built"; return 1; }
+  code=$(timeout -s KILL $((AUDIT_TIMEOUT + 2)) curl -sS -m "$AUDIT_TIMEOUT" -o "$resp" -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @"$body" "$AUDIT_URL" 2>"$cerr")
+  rc=$?
+  if [ $rc -ne 0 ]; then AUDIT_LAST_KEY="curl $rc"; AUDIT_LAST_ERR="no answer accepted (curl rc=$rc: $(head -c 160 "$cerr" 2>/dev/null | tr '\n' ' '))"; return 1; fi
+  if [ "$code" != 200 ]; then AUDIT_LAST_KEY="http $code"; AUDIT_LAST_ERR="HTTP $code"; return 1; fi
+  # an OTLP answer is a JSON object; anything else (an empty body, an HTML page from a proxy, a JSON array) is not an acceptance
+  rej=$(jq -r 'if type == "object" then ((.partialSuccess.rejectedLogRecords // 0) | (tonumber? // "unreadable")) else "not-otlp" end' "$resp" 2>/dev/null | head -1)
+  rej=${rej:-not-otlp}
+  [ "$rej" = 0 ] && return 0
+  if [[ "$rej" =~ ^[0-9]+$ ]]; then AUDIT_LAST_KEY="rejected"; AUDIT_LAST_ERR="HTTP 200 with $rej record(s) rejected: $(jq -r '.partialSuccess.errorMessage // ""' "$resp" | head -c 120)"
+  elif [ "$rej" = unreadable ]; then AUDIT_LAST_KEY="not-otlp"; AUDIT_LAST_ERR="HTTP 200 with an unreadable rejectedLogRecords"
+  else AUDIT_LAST_KEY="not-otlp"; AUDIT_LAST_ERR="HTTP 200 without an OTLP answer ($(head -c 80 "$resp" 2>/dev/null | tr '\n' ' '))"; fi
+  return 1
+}
+
+# audit_mark <grant> <uid> <rv> <recorded json> <accepted steps json>: status.audit.recorded := recorded + accepted, on the resourceVersion read.
+# On a refusal (a conflict) the grant is read again (the same uid only) and the union written once more. A mark that fails leaves the steps
+# unmarked: they are sent again next pass, with the same request id, phase and action.
+audit_mark() {
+  local g=$1 uid=$2 rv=$3 rec=$4 acc=$5 live i
+  for i in 1 2; do
+    patch_status "$g" "$rv" "$(jq -nc --argjson a "$rec" --argjson b "$acc" '{audit:{recorded:(($a + $b) | unique)}}')" && return 0
+    [ "$i" = 1 ] || break
+    live=$(kubectl get "$G" "$g" -o json 2>/dev/null) || return 1
+    [ "$(jq -r .metadata.uid <<<"$live")" = "$uid" ] || return 1
+    rv=$(jq -r .metadata.resourceVersion <<<"$live"); rec=$(jq -c '.status.audit.recorded // []' <<<"$live")
+  done
+  return 1
+}
+
+# audit_pass: the audit stage of one pass. Reads ONE live list of the grants, then:
+#   1. writes the time of each step the grant does not time itself and the controller can bound (files/audit-records.jq), each on the
+#      resourceVersion listed (a write that lost a race is skipped; its record waits for the next pass);
+#   2. sends the records not yet accepted: first those of grants deleted before their records were accepted (kept in AUDIT_DIR from the last
+#      pass, the only copy), then those of at most AUDIT_MAX_GRANTS grants, newest first, AUDIT_MAX_RECORDS per request, a grant's records
+#      always in one request; a send that fails ends the sends of the pass;
+#   3. marks each grant's accepted steps (audit_mark) and keeps what is left in AUDIT_DIR (pending.json, orphans.json; an emptyDir: a container
+#      restart keeps it, a new pod does not).
+# AUDIT_UNSENT is then the number of records still not accepted (the pass summary shows it).
+audit_pass() {
+  local t0 t1 list err plan name rv times out stamped=0 units alone chunks nchunks i u n rc t one chunk pass_failed=0 acc_orphans='[]' acc_grants='[]' orphan uid rec steps
+  # the controller's own username is the actor of every record: without it (or without curl) no record is sent, and the pass line says why
+  AUDIT_BROKEN=""
+  [ -n "$AUDIT_ACTOR" ] || AUDIT_BROKEN="AUDIT_ACTOR (the controller's own username) is empty"
+  command -v curl >/dev/null || AUDIT_BROKEN="curl is not in the image"
+  if [ -n "$AUDIT_BROKEN" ]; then audit_note broken "ERROR audit: $AUDIT_BROKEN: no record is sent"; return 0; fi
+  mkdir -p "$AUDIT_DIR" || { log "ERROR audit: cannot create $AUDIT_DIR, no record this pass"; return 0; }
+  [ -s "$AUDIT_DIR/memory.json" ] || echo null > "$AUDIT_DIR/memory.json"
+  [ -s "$AUDIT_DIR/orphans.json" ] || echo '[]' > "$AUDIT_DIR/orphans.json"
+  [ -s "$AUDIT_DIR/rids.json" ] || echo '{}' > "$AUDIT_DIR/rids.json"
+  err=$(mktemp) || { log "ERROR audit: mktemp failed, no record this pass"; return 0; }
+  t0=$(now)
+  if ! list=$(kubectl get "$G" -o json 2>"$err"); then
+    log "ERROR audit: listing the grants failed, no record this pass: $(head -c 200 "$err" | tr '\n' ' ')"; rm -f "$err"; return 0
+  fi
+  t1=$(now)
+  plan=$(audit_plan "$AUDIT_DIR/memory.json" "$t0" "$t1" <<<"$list") || { log "ERROR audit: the plan could not be computed, no record this pass"; rm -f "$err"; return 0; }
+  # 1. step times, before any record of those steps
+  while IFS=$'\t' read -r name rv times; do
+    [ -n "$name" ] || continue
+    if out=$(kubectl patch "$G" "$name" --subresource=status --type=merge -o json \
+               -p "$(jq -nc --arg rv "$rv" --argjson t "$times" '{metadata:{resourceVersion:$rv},status:{audit:{times:$t}}}')" 2>"$err"); then
+      list=$(jq -c --argjson o "$out" '.items |= map(if .metadata.uid == $o.metadata.uid then $o else . end)' <<<"$list"); stamped=1
+      log "grant $name: step time written $(jq -c . <<<"$times")"
+    else log "ERROR grant $name: the time of a step could not be written, no record of it this pass: $(head -c 200 "$err" | tr '\n' ' ')"; fi
+  done < <(jq -r '.stamps[] | [.name, .rv, (.times | tojson)] | @tsv' <<<"$plan")
+  rm -f "$err"
+  jq -c .memory <<<"$plan" > "$AUDIT_DIR/memory.json.new" && mv "$AUDIT_DIR/memory.json.new" "$AUDIT_DIR/memory.json"
+  if [ "$stamped" = 1 ]; then
+    # the plan again on the written grants (the memory just written decides every step exactly as the one before it did)
+    plan=$(audit_plan "$AUDIT_DIR/memory.json" "$t0" "$t1" <<<"$list") || return 0
+  fi
+  audit_rids "$plan" && plan=$(audit_fill "$plan") || { log "ERROR audit: the request ids could not be computed, no record this pass"; return 0; }
+  # grants that were pending at the end of the last pass and are gone now: their records are kept (orphans.json) until the collector accepts them
+  if [ -s "$AUDIT_DIR/pending.json" ]; then
+    jq -c --slurpfile p "$AUDIT_DIR/pending.json" '[.items[].metadata.uid] as $live | [$p[0][] | select(.uid as $u | $live | any(.[]; . == $u) | not)]' <<<"$list" \
+      > "$AUDIT_DIR/gone.json" 2>/dev/null || echo '[]' > "$AUDIT_DIR/gone.json"
+    while IFS=$'\t' read -r name uid n; do
+      log "ERROR grant $name ($uid) is gone with $n step(s) not yet recorded: they are sent from the controller's own copy (lost if the pod is replaced first)"
+    done < <(jq -r '.[] | [.name, .uid, (.records | length)] | @tsv' "$AUDIT_DIR/gone.json")
+    jq -c --slurpfile g "$AUDIT_DIR/gone.json" '(. + $g[0]) | unique_by(.uid)' "$AUDIT_DIR/orphans.json" > "$AUDIT_DIR/orphans.json.new" \
+      && mv "$AUDIT_DIR/orphans.json.new" "$AUDIT_DIR/orphans.json"
+  fi
+  # 2. and 3. send, then mark. Nothing is sent while the collector is in its back-off (repeated failures, AUDIT_NEXT); grants whose records the
+  # collector rejected are sent alone, each on its own back-off (AUDIT_RJ_NEXT), so one bad record neither blocks the others nor has them
+  # stored again on every pass.
+  if [ "$(now)" -lt "$AUDIT_NEXT" ]; then
+    audit_keep; return 0
+  fi
+  units=$(jq -c --slurpfile o "$AUDIT_DIR/orphans.json" --argjson max "$AUDIT_MAX_GRANTS" '[($o[0][] | .orphan = true)] + .grants[:$max]' <<<"$plan")
+  alone=$(jq -c --argjson rj "$(audit_rj_json)" '[.[] | select(.uid as $u | $rj | has($u))]' <<<"$units")
+  units=$(jq -c --argjson rj "$(audit_rj_json)" '[.[] | select(.uid as $u | $rj | has($u) | not)]' <<<"$units")
+  chunks=$(jq -c --argjson max "$AUDIT_MAX_RECORDS" '
+    reduce .[] as $u ([[]]; if (.[-1] | length) > 0 and ((.[-1] | map(.records | length) | add) + ($u.records | length)) > $max then . + [[$u]] else .[-1] += [$u] end)
+    | map(select(length > 0))' <<<"$units")
+  nchunks=$(jq length <<<"$chunks")
+  for ((i = 0; i < nchunks; i++)); do
+    chunk=$(jq -c ".[$i]" <<<"$chunks")
+    audit_try "$chunk"; rc=$?
+    if [ $rc = 0 ]; then audit_accepted "$chunk"
+    elif [ $rc = 1 ]; then
+      # part of the request was rejected: the grants one by one, so that only the one with a bad record stays unsent
+      n=$(jq length <<<"$chunk")
+      for ((u = 0; u < n; u++)); do
+        one=$(jq -c "[.[$u]]" <<<"$chunk")
+        audit_try "$one"; rc=$?
+        if [ $rc = 0 ]; then audit_accepted "$one"
+        elif [ $rc = 1 ]; then audit_rejected "$one"
+        else audit_failed "$one"; break 2; fi
+      done
+    else audit_failed "$chunk"; break; fi
+  done
+  if [ "$pass_failed" = 0 ]; then
+    t=$(now)
+    while read -r one; do
+      [ -n "$one" ] || continue
+      [ "$t" -ge "${AUDIT_RJ_NEXT[$(jq -r '.[0].uid' <<<"$one")]:-0}" ] || continue
+      audit_try "$one"; rc=$?
+      if [ $rc = 0 ]; then audit_accepted "$one"
+      elif [ $rc = 1 ]; then audit_rejected "$one"
+      else audit_failed "$one"; break; fi
+    done < <(jq -c '.[] | [.]' <<<"$alone")
+  fi
+  audit_keep
+}
+
+# audit_try <units json>: ONE request with all records of these units. rc 0 accepted, 1 the collector rejected part of it (a record it will
+# never take), 2 any other failure (no answer, time limit, HTTP status, an answer that is not OTLP).
+audit_try() {
+  # audit_send in THIS shell (not the right side of a pipe): it reports why a send failed in AUDIT_LAST_ERR
+  audit_send < <(jq -c '[.[].records[].record]' <<<"$1") && return 0
+  [ "$AUDIT_LAST_KEY" = rejected ] && return 1
+  return 2
+}
+# audit_accepted <units json>: the collector took them: mark each grant (or drop each orphan), clear its rejection back-off, and the collector's.
+audit_accepted() {
+  local orphan name uid rv rec steps
+  AUDIT_FAILS=0 AUDIT_NEXT=0
+  audit_note ok "audit: the collector accepts records"
+  while IFS=$'\t' read -r orphan name uid rv rec steps; do
+    unset "AUDIT_RJ_NEXT[$uid]" "AUDIT_RJ_FAILS[$uid]"
+    if [ "$orphan" = true ]; then acc_orphans=$(jq -c --arg u "$uid" '. + [$u]' <<<"$acc_orphans"); log "grant $name ($uid, gone): steps recorded $steps"
+    else
+      acc_grants=$(jq -c --arg u "$uid" '. + [$u]' <<<"$acc_grants")
+      if audit_mark "$name" "$uid" "$rv" "$rec" "$steps"; then log "grant $name: steps recorded $steps"
+      else log "ERROR grant $name: steps $steps were accepted by the collector but could not be marked on the grant; they will be sent again (same request id, phase and action)"; fi
+    fi
+  done < <(jq -r '.[] | [(.orphan // false), .name, .uid, (.rv // "-"), ((.recorded // []) | tojson), ([.records[].step] | tojson)] | @tsv' <<<"$1")
+}
+# audit_backoff <consecutive failures>: seconds to wait before the next try: none after one failure, then INTERVAL doubled per failure, at most
+# AUDIT_BACKOFF_MAX.
+audit_backoff() { local n=$1 d=0; if [ "$n" -ge 2 ]; then d=$INTERVAL; while [ "$n" -gt 2 ] && [ "$d" -lt "$AUDIT_BACKOFF_MAX" ]; do d=$((d * 2)); n=$((n - 1)); done; fi; [ "$d" -le "$AUDIT_BACKOFF_MAX" ] || d=$AUDIT_BACKOFF_MAX; echo "$d"; }
+# audit_rejected <one unit json>: the collector rejects a record of this grant: it is sent alone from now on, each try later than the last.
+audit_rejected() {
+  local uid name f d
+  uid=$(jq -r '.[0].uid' <<<"$1"); name=$(jq -r '.[0].name' <<<"$1")
+  f=$(( ${AUDIT_RJ_FAILS[$uid]:-0} + 1 )); AUDIT_RJ_FAILS[$uid]=$f
+  d=$(audit_backoff $((f + 1))); AUDIT_RJ_NEXT[$uid]=$(( $(now) + d ))
+  log "ERROR grant $name: the collector rejects its records ($AUDIT_LAST_ERR); sent alone from now on, next try in ${d}s"
+}
+# audit_failed <units json>: the collector did not answer as it should: nothing more is sent this pass, and after repeated failures nothing for a while.
+audit_failed() {
+  local n d
+  n=$(jq '[.[].records[]] | length' <<<"$1")
+  pass_failed=1
+  AUDIT_FAILS=$((AUDIT_FAILS + 1)); d=$(audit_backoff "$AUDIT_FAILS"); AUDIT_NEXT=$(( $(now) + d ))
+  audit_note "fail $AUDIT_LAST_KEY" "ERROR audit: the collector at $AUDIT_URL did not accept $n record(s): $AUDIT_LAST_ERR; they stay unsent and are sent again later"
+  [ "$d" = 0 ] || log "audit: $AUDIT_FAILS failures in a row, next send in ${d}s"
+}
+audit_rj_json() { local u out='{}'; for u in "${!AUDIT_RJ_NEXT[@]}"; do out=$(jq -c --arg u "$u" '. + {($u): true}' <<<"$out"); done; echo "$out"; }
+# audit_keep: what is left unsent goes to AUDIT_DIR, and AUDIT_UNSENT counts it.
+audit_keep() {
+  jq -c --argjson a "$acc_orphans" '[.[] | select(.uid as $u | $a | any(.[]; . == $u) | not)]' "$AUDIT_DIR/orphans.json" > "$AUDIT_DIR/orphans.json.new" \
+    && mv "$AUDIT_DIR/orphans.json.new" "$AUDIT_DIR/orphans.json"
+  jq -c --argjson a "$acc_grants" '[.grants[] | select(.uid as $u | $a | any(.[]; . == $u) | not) | {name, uid, records}]' <<<"$plan" > "$AUDIT_DIR/pending.json"
+  AUDIT_UNSENT=$(jq -s '[.[][].records[]] | length' "$AUDIT_DIR/pending.json" "$AUDIT_DIR/orphans.json")
+}
+
 # refresh_declared <grant> <rv> <scope json> <live grant>: keeps status.scopeReadsSecrets equal to the scope's declaration NOW while the grant is
 # Requested or Approved (the approver decides by it). rc 0 when it wrote.
 refresh_declared() {
@@ -266,14 +514,14 @@ reconcile() {
         log "ERROR grant $g: expiresAt '$rawexp' is missing or not an RFC 3339 time; left Active, not torn down"; PH_ERR=$((PH_ERR+1))
       elif [ "$(now)" -ge "$exp" ]; then branch=expire
         decide "$g" "Active|$rawexp|$pexp|$branch" "phase=Active expiresAt='$rawexp' exp=$pexp now=$(now) branch=$branch"
-        if teardown "$g" "$sc"; then patch_status "$g" "$rv" '{"phase":"Expired"}' && log "grant $g: Expired, binding and Secret removed"; else log "ERROR grant $g: teardown failed, rc=$?, grant left Active"; fi
+        if teardown "$g" "$sc"; then patch_status "$g" "$rv" "$(with_end '{"phase":"Expired"}')" && log "grant $g: Expired, binding and Secret removed"; else log "ERROR grant $g: teardown failed, rc=$?, grant left Active"; fi
       else branch=bind
         decide "$g" "Active|$rawexp|$pexp|$branch" "phase=Active expiresAt='$rawexp' exp=$pexp now=$(now) branch=$branch scope=$scope"
         PH_ACTIVE=$((PH_ACTIVE+1))
         if [ -z "$sc" ]; then
           # The scope is gone from the values: the grant ends at once, whatever binding it holds (teardown finds bindings of either kind by label).
           if teardown "$g" ""; then
-            patch_status "$g" "$rv" "$(jq -nc --arg r "ScopeRemoved: the scope $scope is no longer declared" '{phase:"Expired",reason:$r}')" && log "grant $g: ended at once, the scope $scope is no longer declared"
+            patch_status "$g" "$rv" "$(with_end "$(jq -nc --arg r "ScopeRemoved: the scope $scope is no longer declared" '{phase:"Expired",reason:$r}')")" && log "grant $g: ended at once, the scope $scope is no longer declared"
           else log "ERROR grant $g: scope $scope is not declared and the teardown failed, rc=$?, grant left Active"; PH_ERR=$((PH_ERR+1)); fi
         elif ! scope_check "$sc"; then
           # EVERY pass: a role can widen after the grant was made (an aggregated role gains a rule). Reaching Secrets undeclared, or a role that is gone,
@@ -281,7 +529,7 @@ reconcile() {
           # binding and leaves the existing one: a failed read is not a finding, and the grant ends by itself at expiresAt.
           if [ "$SCOPE_KIND" = error ]; then log "ERROR grant $g: $SCOPE_REASON; no binding made this pass"; PH_ERR=$((PH_ERR+1))
           elif teardown "$g" "$sc"; then
-            patch_status "$g" "$rv" "$(jq -nc --arg r "$SCOPE_REASON" '{phase:"Expired",reason:$r}')" && log "grant $g: ended at once, bindings and Secret removed: $SCOPE_REASON"
+            patch_status "$g" "$rv" "$(with_end "$(jq -nc --arg r "$SCOPE_REASON" '{phase:"Expired",reason:$r}')")" && log "grant $g: ended at once, bindings and Secret removed: $SCOPE_REASON"
           else log "ERROR grant $g: teardown failed, rc=$?, grant left Active: $SCOPE_REASON"; PH_ERR=$((PH_ERR+1)); fi
         else
           chg=$(binding_changed "$g" "$uid" "$sc"); crc=$?
@@ -290,7 +538,7 @@ reconcile() {
             # The scope was re-declared (another role, or the other kind of binding) after this grant was bound: it is not moved, it ends and every
             # binding of the grant goes, of either kind; a new grant is filed.
             if teardown "$g" "$sc"; then
-              patch_status "$g" "$rv" "$(jq -nc --arg r "ScopeChanged: the scope $scope now binds $(jq -r '.clusterRole // .role.name' <<<"$sc"), this grant was bound to $chg; file a new grant" '{phase:"Expired",reason:$r}')" && log "grant $g: ended at once, the scope $scope changed ($chg -> $(jq -r '.clusterRole // .role.name' <<<"$sc"))"
+              patch_status "$g" "$rv" "$(with_end "$(jq -nc --arg r "ScopeChanged: the scope $scope now binds $(jq -r '.clusterRole // .role.name' <<<"$sc"), this grant was bound to $chg; file a new grant" '{phase:"Expired",reason:$r}')")" && log "grant $g: ended at once, the scope $scope changed ($chg -> $(jq -r '.clusterRole // .role.name' <<<"$sc"))"
             else log "ERROR grant $g: teardown failed, rc=$?, grant left Active"; PH_ERR=$((PH_ERR+1)); fi
           elif ensure_binding "$g" "$uid" "$sc"; then PH_BOUND=$((PH_BOUND+1))
           else PH_ERR=$((PH_ERR+1)); fi
@@ -316,12 +564,20 @@ pass() {
     sweep_orphans "$pairs"
   fi
   touch "$HEARTBEAT_FILE"
+  # the records, LAST: every revocation and expiry of this pass is already done
+  if audit_on; then audit_pass; touch "$HEARTBEAT_FILE"; fi
   summary="$n grants, $PH_ACTIVE active, $PH_BOUND bound, $PH_ERR errors"
+  if audit_on; then if [ -n "$AUDIT_BROKEN" ]; then summary="$summary, audit records not sent: $AUDIT_BROKEN"; else summary="$summary, $AUDIT_UNSENT audit records unsent"; fi; fi
   if [ "$summary" != "$LAST_SUMMARY" ] || [ $((PASSES % HEARTBEAT_EVERY)) -eq 0 ]; then log "pass $PASSES: $summary"; LAST_SUMMARY="$summary"; fi
 }
 
 [ "${CONTROLLER_LIB:-0}" = 1 ] && return 0   # sourced by tests/reconcile.sh: functions only
 log "break-glass controller started (interval ${INTERVAL}s, credentials namespace $CRED_NS)"
+if audit_on; then
+  log "audit records on: $AUDIT_URL, ${AUDIT_TIMEOUT}s per send, at most $AUDIT_MAX_RECORDS records per send and $AUDIT_MAX_GRANTS grants per pass"
+  command -v curl >/dev/null || log "ERROR audit: curl is not in the image: no record is sent"
+  [ -n "$AUDIT_ACTOR" ] || log "ERROR audit: AUDIT_ACTOR (the controller's own username, the actor of every record) is empty: no record is sent"
+fi
 touch "$HEARTBEAT_FILE"
 while :; do
   pass

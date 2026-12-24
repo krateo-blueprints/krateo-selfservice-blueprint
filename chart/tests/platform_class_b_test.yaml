@@ -11,6 +11,7 @@ templates:
   - templates/vcluster.yaml
   - templates/ingress.yaml
   - templates/networkpolicy.yaml
+  - templates/networkpolicy-assistants.yaml
 release:
   name: acme
   namespace: tenant-acme
@@ -125,8 +126,10 @@ tests:
       # sha256("evil-key")
       - notMatchRegex: {path: stringData.acme, pattern: 'dd12ebf3356523968de9ec8f6ef6cbd82400014ebe9d2ebef53b8c442fc8b95a'}
 
+  # This suite has the assistants on, so the every-pod policy's egress half is the policy <cluster>-tenant-isolation-egress
+  # (networkpolicy-assistants.yaml, document 0), the same rules. See docs/child-assistants-network.md.
   - it: opens edge egress for the platform's domain
-    template: templates/networkpolicy.yaml
+    template: templates/networkpolicy-assistants.yaml
     documentIndex: 0
     asserts:
       - contains:
