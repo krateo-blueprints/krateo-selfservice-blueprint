@@ -131,8 +131,8 @@ background scan (`generateExisting` is on), not instantly.
 - **Edited by hand**: a Role or RoleBinding edit is no longer put back at once. It is put back at the next sign-in or scan (the policies
   apply server-side and own those fields). A person cannot edit them: the person's grant is `get`, `update`, `patch` on their one
   ConfigMap, nothing on Roles or RoleBindings (checked by `tests/kind/removal.sh`, section E).
-- **On an update of a running platform** (from the previous chart): once this chart is applied, a RoleBinding deleted by hand stays
-  deleted for a person with no access, without a restart of the Kyverno background controller (checked by `tests/kind/removal.sh`, section U).
+- **On an update from the previous chart** the objects, their identity and the rights of the people who stay are unchanged (checked by
+  `tests/kind/removal.sh`, section U).
 
 **The DeletingPolicy is also the backstop** for objects generated before the access policy existed and for orphans of people
 removed earlier. It selects the three kinds in the layouts namespace that carry `generate.kyverno.io/policy-name` of either policy
@@ -162,7 +162,7 @@ controller restart deleted the removed person's objects within 21 seconds; in an
 resumed within 130 seconds of the grant coming back, so the behaviour is not deterministic. Detect a stopped
 schedule: `kubectl get deletingpolicy krateo-user-layouts-gc -o jsonpath='{.status.lastExecutionTime}'` older
 than a few `gc.schedule` intervals. Recover: `kubectl -n kyverno rollout restart
-deploy/kyverno-cleanup-controller` (it sweeps at once).
+deploy/kyverno-cleanup-controller` (it sweeps at once). The clean-up policy's health is shown by `status.lastExecutionTime`; an empty value counts from the policy's creation time.
 
 **Grant to the cleanup controller** (`kyvernoRbac.cleanupControllerServiceAccount`, default
 `kyverno/kyverno-cleanup-controller`), namespaced Roles, and the one cluster-scoped read below:
@@ -217,8 +217,8 @@ deploy/kyverno-cleanup-controller` (it sweeps at once).
   of the RoleBinding stays until the next sign-in, which puts it back; the RoleBinding subject is the exact username; a recreated
   Secret regenerates all three; with the cleanup controller's Secret read removed nothing is deleted (two denied sweeps) and all
   three are deleted once the read is back; a planted control (no DeletingPolicy) where the RoleBinding survives; a live user untouched.
-- `user-layouts/tests/kind/removal.sh`: the removal rule. U: the update from the previous chart (synchronizing access policy), a
-  deletion holds right away. N: the access mark and the ledger entry (administrator exempt) remove Role and RoleBinding within one
-  sweep interval and they stay gone for 5 minutes and across new sign-ins, a RoleBinding deleted by hand stays gone, a control keeps
+- `user-layouts/tests/kind/removal.sh`: the removal rule. U: the update from the previous chart: the people who stay keep their
+  objects, identity and content, and access that is removed stays removed. N: the access mark and the ledger entry (administrator exempt) remove Role and RoleBinding within one
+  sweep interval and the access stays removed for 5 minutes and across new sign-ins, a control keeps
   everything, a deleted Secret removes all three, access back plus a sign-in brings both back, every saved layout is byte-identical.
   E: who may edit. L: a missing ledger is "no entry". F: fail closed, an unreadable ledger deletes nothing even with the mark.

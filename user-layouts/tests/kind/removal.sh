@@ -5,10 +5,9 @@
 #
 # One mechanism creates (the two GeneratingPolicies, synchronize OFF), one removes (the DeletingPolicy). What this proves:
 #   U  an UPDATE of a running platform from the previous chart:
-#      once the new chart is applied, a person with no access whose RoleBinding is deleted by hand does not get it back
-#      (right away, without a restart of the background controller), and the Role goes at the next sweep
+#      once the new chart is applied, access that is removed stays removed across the update, and the Role goes at the next sweep
 #   N  a person with the access mark, or a ledger entry (administrators exempt): Role and RoleBinding gone within one sweep interval and
-#      gone for 5 minutes, also across a new sign-in; a RoleBinding deleted by hand under the mark stays gone; an administrator with a
+#      gone for 5 minutes, also across a new sign-in; access removed by hand under the mark stays removed; an administrator with a
 #      ledger entry and a control person keep everything; a deleted session Secret removes all three; access back plus a new sign-in
 #      brings both back; every saved layout is byte-identical, and the layout ConfigMap of a person with no access is never deleted
 #   G  the people who stay: a watch of every Role and RoleBinding event (with UIDs) from before the update until 10 minutes after it:
@@ -16,7 +15,7 @@
 #   P  the mark (or a ledger entry) is set FIRST, the session Secret is created afterwards and updated: no Role, RoleBinding or
 #      ConfigMap event for that person at any moment (watched); the control with the same Secret and no mark gets both
 #   R  Kyverno's background controller restarted with the mark set, and once with a Secret update right after the restart:
-#      nothing comes back, the people who stay keep their UIDs
+#      access that is removed stays removed, the people who stay keep their UIDs
 #   E  who may edit the Role, the RoleBinding and the ConfigMap: not the person
 #   L  a missing ledger is "no entry"
 #   F  fail closed: with the ledger unreadable for the cleanup controller nothing is deleted, also not for a person who carries the mark
@@ -167,18 +166,18 @@ while [ $((SECONDS - t0)) -lt 150 ]; do
   if K -n "$NS" get rolebinding "$H1" >/dev/null 2>&1; then back=yes; break; fi; sleep 1
 done
 if [ "$back" = no ]; then
-  ok "U: after the update, with the mark set, a RoleBinding deleted by hand stays gone for 150 s, no restart of the background controller needed"
+  ok "U: after the update, access removed under the mark stays removed for 150 s"
 else
-  fact "U: the RoleBinding came back after $((SECONDS - t0)) s under the NEW policy without a restart"
+  fact "U: the RoleBinding was present again after $((SECONDS - t0)) s"
   restart_deploy kyverno-background-controller
   K -n "$NS" delete rolebinding "$H1" >/dev/null; sleep 60
-  K -n "$NS" get rolebinding "$H1" >/dev/null 2>&1 && fact "U: also after a restart of the background controller the RoleBinding is back" || fact "U: after a restart of the background controller a deletion holds"
-  die "U: a deletion does not hold right away after the update (see the FACT lines)"
+  K -n "$NS" get rolebinding "$H1" >/dev/null 2>&1 && fact "U: also after a restart of the background controller the RoleBinding is present" || fact "U: after a restart of the background controller the access stays removed"
+  die "U: removed access did not stay removed after the update (see the FACT lines)"
 fi
 wait_access "$H1" 0 $((sweep_s * 3)) || die "U: u1's Role was not removed by the sweep ($(access_count "$H1") left)"
-ok "U: u1 (mark): the Role goes at the next sweep, the RoleBinding stays gone"
+ok "U: u1 (mark): the Role goes at the next sweep, the access stays removed"
 mark u3
-wait_access "$H3" 0 $((sweep_s * 3)) || die "U: u3 (mark, nothing deleted by hand) kept $(access_count "$H3") of Role and RoleBinding after 3 sweeps"
+wait_access "$H3" 0 $((sweep_s * 3)) || die "U: u3 (mark) kept $(access_count "$H3") of Role and RoleBinding after 3 sweeps"
 ok "U: u3 (mark): Role and RoleBinding removed by the sweep"
 stays_gone 90 "U" "$H1" "$H3"
 [ "$(access_count "$H2")" = 2 ] && [ "$(cm_there "$H2")" = 1 ] && [ "$(data_hash "$H2")" = "$d2" ] || die "U: the control person lost something"
@@ -238,7 +237,7 @@ ok "G: the three people who stay (u2, u4, u5): no DELETED event and one UID per 
 }
 step_N() {
 # ================= N: the new chart, every source and every control =================
-# m1 mark; h1 mark + RoleBinding deleted by hand; l1 ledger entry; a1 administrator with a ledger entry; c1 control;
+# m1 mark; h1 mark + RoleBinding removed by hand; l1 ledger entry; a1 administrator with a ledger entry; c1 control;
 # s1 Secret deleted; r1 mark, then access back and a new sign-in
 for u in m1 h1 l1 c1 s1 r1; do mkns "$u"; trigger "$u"; done
 trigger a1 "/admins"
@@ -256,7 +255,7 @@ wait_count "$(hex s1)" 0 $((sweep_s * 3)) || die "N: s1's objects ($(count "$(he
 ok "N: s1 (Secret deleted): Role, RoleBinding and ConfigMap all gone"
 [ "$(count "$(hex a1)")" = 3 ] && [ "$(count "$(hex c1)")" = 3 ] || die "N: the administrator with a ledger entry, or the control, lost an object"
 ok "N: a1 (administrator with a ledger entry) and c1 (control) keep all three objects"
-# a new sign-in must create nothing for a person with no access; a RoleBinding deleted by hand stays gone
+# a new sign-in must create nothing for a person with no access; access removed by hand stays removed
 signin m1; signin h1; signin l1
 T1=$SECONDS
 while [ $((SECONDS - T1)) -lt 300 ]; do
@@ -264,7 +263,7 @@ while [ $((SECONDS - T1)) -lt 300 ]; do
   for u in m1 h1 l1 r1; do [ "$(access_count "$(hex $u)")" = 0 ] || die "N: $u has its Role or RoleBinding back"; done
   sleep 5
 done
-ok "N: gone for 5 minutes and across two new sign-ins each (m1 and l1, and h1 whose RoleBinding was deleted by hand)"
+ok "N: gone for 5 minutes and across two new sign-ins each (m1 and l1, and h1 whose RoleBinding was removed by hand)"
 for u in m1 h1 l1 r1; do [ "$(cm_there "$(hex $u)")" = 1 ] && [ "$(data_hash "$(hex $u)")" = "${dh[$u]}" ] || die "N: $u's layout ConfigMap was deleted or changed"; done
 for u in c1 a1; do [ "$(data_hash "$(hex $u)")" = "${dh[$u]}" ] || die "N: $u's layout changed"; done
 ok "N: every saved layout is byte-identical and the ConfigMaps of the people with no access still exist"
@@ -306,7 +305,7 @@ restart_deploy kyverno-background-controller; signin m1; signin p1; signin h1
 sleep 90
 for u in m1 h1 p1 p2; do [ "$(access_count "$(hex $u)")" = 0 ] || die "R: $u has Role or RoleBinding after a restart with a Secret update right after it"; done
 for u in c1 a1; do [ "$(K -n "$NS" get role "$(hex $u)" -o jsonpath='{.metadata.uid}') $(K -n "$NS" get rolebinding "$(hex $u)" -o jsonpath='{.metadata.uid}')" = "${ruid[$u]}" ] || die "R: $u (who stays) lost or changed a Role or RoleBinding"; done
-ok "R: two restarts of the background controller with the mark and the ledger entry set, the second with a Secret update right after it: nothing comes back; the people who stay (c1, a1) keep the same Role and RoleBinding UIDs"
+ok "R: two restarts of the background controller with the mark and the ledger entry set, the second with a Secret update right after it: access that is removed stays removed; the people who stay (c1, a1) keep the same Role and RoleBinding UIDs"
 
 }
 step_E() {
