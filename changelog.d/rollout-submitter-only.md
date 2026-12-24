@@ -1,0 +1,2 @@
+### Changed
+- **A submission that nobody has decided on is changed only by its submitter.** Another approver who wants a different package first rejects the submission, with a reason, and then submits the new one, so a replacement always leaves a rejection in the record. After an approval or a rejection anyone may submit the next version, as before, and registering a new blueprint is unchanged. The refusal says what to do: reject it first, then submit.

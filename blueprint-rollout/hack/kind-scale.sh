@@ -132,7 +132,9 @@ usage = json.dumps([{"name": "m%03d" % i + "x" * 100, "unit": "u" * 32, "kind": 
 groups = json.dumps(sorted("g%03d.example.io/p" % i for i in range(100)), separators=(",", ":"))
 d = {"chart.url": "oci://ghcr.io/example/charts/web", "chart.version": "1.2.0", "chart.digest": D, "registered.by": "admin-a", "registered.at": "2026-12-01T10:00:00Z",
      "validated.version": "1.2.0", "validated.digest": D, "validated.by": "admin-a", "validated.at": "2026-12-01T11:00:00Z", "chart.by": "admin-a", "chart.at": "2026-12-01T10:00:00Z",
-     "chart.usage": usage, "chart.groups": groups}
+     "chart.usage": usage, "chart.groups": groups,
+     "install.state": "present", "install.by": "admin-a", "install.at": "2026-12-20T10:00:00Z", "install.presentBy": "admin-a", "install.presentAt": "2026-12-20T10:00:00Z",
+     "install.upgradePolicy": "Manual", "install.targets": json.dumps(["c%02d" % i + "x" * 59 for i in range(64)], separators=(",", ":"))}
 json.dump({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "blueprint-record-big", "namespace": ns}, "data": d}, sys.stdout)
 PY
 K apply -f "$work/big.json" >/dev/null
@@ -155,6 +157,13 @@ PY
 echo "SCALE record: chart.usage $(wc -c <<<"$usage" | tr -d ' ') bytes (200 entries), chart.groups 100 names"
 tm "record: an approval of the largest record" ADM -n "$ns" patch configmap blueprint-record-big --type merge --patch-file "$work/approve.json"
 tm "record: an ordinary extra key on it (administrator)" ADM -n "$ns" patch configmap blueprint-record-big --type merge -p '{"data":{"note":"x"}}'
+# The install decision on the largest record: 64 targets of 63 characters, one removed and Automatic set by an approver other than presentBy (rules 52 to 62 all evaluate).
+python3 - > "$work/install.json" <<'PY'
+import json, sys
+t = json.dumps(["c%02d" % i + "x" * 59 for i in range(63)], separators=(",", ":"))
+json.dump({"data": {"install.targets": t, "install.upgradePolicy": "Automatic", "install.by": "admin-b", "install.at": "2026-12-24T10:00:00Z"}}, sys.stdout)
+PY
+tm "record: an install write on it (64 -> 63 targets, Automatic)" ADM -n "$ns" patch configmap blueprint-record-big --type merge --patch-file "$work/install.json"
 # SCALE_STRICT=<cap>: the run is a test. Every write must be admitted, except the one that changes cap+1 blueprints, which must be refused
 # by the cap's own message (never by the evaluator's cost limit).
 if [ -n "${SCALE_STRICT:-}" ]; then

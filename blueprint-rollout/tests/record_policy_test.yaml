@@ -2,6 +2,12 @@ suite: blueprint-rollout record guard
 templates:
   - templates/record-policy.yaml
 tests:
+  - it: every refusal ends with the number of the rule that refused, added in one place
+    asserts:
+      - equal:
+          path: spec.validations[0].messageExpression
+          value: variables.violations[0].split("\u0001", 2)[1] + " [rule " + variables.violations[0].split("\u0001", 2)[0] + "]"
+
   - it: renders one Kyverno ValidatingPolicy that denies, fails closed, and runs at admission only
     asserts:
       - hasDocuments: {count: 1}
