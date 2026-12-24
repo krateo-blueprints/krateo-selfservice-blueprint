@@ -71,10 +71,10 @@ The API server egress rule body (the lines of one egress item), shared by the ru
 {{- end -}}
 {{- else if eq $mode "address" -}}
 {{- if not $np.apiServerCIDRs -}}
-{{- fail (printf "blueprint-sandbox: runner.mode real needs networkPolicy.apiServerCIDRs (the API server's addresses): %s cannot work without them. Where the API server address cannot name it (it is on every node, so a NetworkPolicy ipBlock never selects it), set networkPolicy.apiServerEgress to port and networkPolicy.apiServerPorts to the API server's own port, without 443" $.who) -}}
+{{- fail "blueprint-sandbox: runner.mode real needs networkPolicy.apiServerCIDRs (the API server's addresses): the runner and the verdict Job cannot work without them. Where the API server address cannot name it (it is on every node, so a NetworkPolicy ipBlock never selects it), set networkPolicy.apiServerEgress to port and networkPolicy.apiServerPorts to the API server's own port, without 443" -}}
 {{- end -}}
 {{- else -}}
-{{- fail (printf "blueprint-sandbox: networkPolicy.apiServerEgress is %q: it is address or port" $mode) -}}
+{{- fail "blueprint-sandbox: networkPolicy.apiServerEgress must be address or port" -}}
 {{- end -}}
 {{- if eq $mode "address" -}}
 to:
