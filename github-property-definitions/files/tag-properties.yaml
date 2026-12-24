@@ -17,3 +17,13 @@ properties:
   - dev
   - test
   - prod
+names:
+  cost-center:
+    en: Cost center
+    it: Centro di costo
+  owner:
+    en: Owner
+    it: Responsabile
+  environment:
+    en: Environment
+    it: Ambiente
