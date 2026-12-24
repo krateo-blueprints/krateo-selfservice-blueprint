@@ -48,7 +48,6 @@ tests:
         documentIndex: 3
   - it: refuses a level whose acr holds a space
     set: {enabled: true, levels: {"urn:bad": {acr: "a b", group: g}}}
-    template: templates/deployment.yaml
     asserts:
       - failedTemplate: {}
   - it: passes the levels to the program
