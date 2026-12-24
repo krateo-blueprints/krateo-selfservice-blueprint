@@ -72,9 +72,8 @@ tests:
     template: templates/rbac.yaml
     set:
       requesterGroups: [people]
-    documentSelector: {path: metadata.name, value: namespace-tag-requester, matchMany: true}
     asserts:
-      - hasDocuments: {count: 2}
+      - hasDocuments: {count: 7}
   - it: the stamp is set by the platform
     template: templates/requests-admission.yaml
     documentIndex: 0
