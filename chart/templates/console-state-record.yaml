@@ -1,0 +1,28 @@
+{{- include "selfservice-krateo.applyPlatform" . -}}
+{{- /*
+The OpenStack console's client state, as an object of its own for the one read that needs it (the gate check, docs/gate-writer.md): one ConfigMap per
+customer in the broker namespace, fixed name <customer namespace>-<cluster>-console-state, label krateo.io/purpose=console-state, and nothing in it but
+the four strings of selfservice-krateo.consoleState (clientId, found, written, confirmed). The same four strings ride as an annotation on the Vcluster
+object for the composition status; the reader of THIS object needs no right on the Vcluster kind, whose spec is operator-influenced and may one day hold a
+value that must not be read. Rendered on a platform only (a standalone install has no neighbours), and only for a tenant with OpenStack sign-in through
+the platform's Keycloak: any other tenant has no object, and an absent object means not measured, never ok. It goes with the release.
+*/ -}}
+{{- $console := include "selfservice-krateo.consoleState" . -}}
+{{- if and $console (include "selfservice-krateo.onPlatform" .) -}}
+{{- $s := $console | fromJson -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-%s-console-state" .Release.Namespace (include "selfservice-krateo.clusterName" .) }}
+  namespace: {{ include "selfservice-krateo.brokerNamespace" . }}
+  labels:
+    krateo.io/purpose: console-state
+    selfservice.krateo.io/customer-namespace: {{ .Release.Namespace | quote }}
+    selfservice.krateo.io/cluster: {{ include "selfservice-krateo.clusterName" . | quote }}
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+data:
+  clientId: {{ $s.clientId | toString | quote }}
+  found: {{ $s.found | toString | quote }}
+  written: {{ $s.written | toString | quote }}
+  confirmed: {{ $s.confirmed | toString | quote }}
+{{- end }}

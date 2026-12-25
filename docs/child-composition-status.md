@@ -127,3 +127,13 @@ with another composition's id); the platform reads them as such.
 The `composition-images` RESTAction and the apiRef that catalog blueprints in the child declare stay: they give each
 composition inside the child its own `status.runningImages`, readable by the tenant in its own child, and by the child
 platform status page. They no longer feed anything on the parent.
+
+## The console state (`status.console`) and its object
+
+The four strings of the OpenStack console's client (`clientId`, `found`, `written`, `confirmed`; the chart's `selfservice-krateo.consoleState`) are written twice,
+from the same render: as the annotation `selfservice.krateo.io/console` on the Vcluster object (the status reads it there) and, on a platform, as a ConfigMap
+per customer in the broker namespace named `<customer namespace>-<cluster>-console-state`, label `krateo.io/purpose=console-state`, whose data holds those
+four keys and nothing else. Anything that reads the state outside the status reads the ConfigMap: it needs a read on ConfigMaps of one namespace and no right
+on the Vcluster kind, whose spec carries operator-supplied values. `chart/tests/vcluster_no_secret_value_test.yaml` fails when a value read from a Secret
+reaches the Vcluster object. An absent object means not measured, never ok. Changing the annotation or the object does not restart the customer's control
+plane and adds no inner Helm revision (measured: docs of the gate check, run with the real core-provider).
