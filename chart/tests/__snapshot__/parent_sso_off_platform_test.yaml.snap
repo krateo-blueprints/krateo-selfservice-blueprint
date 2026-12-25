@@ -141,7 +141,7 @@ renders the Vcluster as before:
                     - name: otel-collector-daemonset
                     - name: openstack
                       kind: Openstack
-                      version: "0.3.77"
+                      version: "0.3.82"
                       tier: catalog
                       registerOnly: true
                       repo: oci://ghcr.io/krateo-blueprints/charts
@@ -179,6 +179,9 @@ renders the Vcluster as before:
                           . == "" then "Open the console" else . end) else null end }
                         forPath: urlLabel
                         preserveUnknownFields: true
+                      - expression: ${ (.spec.blueprintContract.ticketing.routing.queue // "") | if . ==
+                          "" then "openstack-support" else . end }
+                        forPath: ticketing.queue
                     - name: krateo-auth-basic
                       kind: KrateoAuthBasic
                       version: "0.1.4"
@@ -529,7 +532,7 @@ renders the Vcluster as before:
                     username: "a"
                     adminGroup: "dev-admins"
                   openstack:
-                    compositionVersion: "0.3.77"
+                    compositionVersion: "0.3.82"
                     project: "dev"
                     osInterface: "internal"
                     underlayMTU: 1460
