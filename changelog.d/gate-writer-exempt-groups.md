@@ -1,0 +1,2 @@
+### Changed
+- **The groups the gate-writer exempts are a setting.** New value `exemptGroups` in the `gate-writer` chart (default `[system:masters]`, which renders the same rule as before); the program reads it from `GATE_EXEMPT_GROUPS`. An explicit empty list exempts no group. Users whose name starts with `system:` stay exempt. `docs/gate-writer.md` no longer says the platform's own gated actions have the same exemption.
