@@ -78,4 +78,4 @@ tests:
       childKrateo.keycloak.definitionHandover.enabled: true
       childKrateo.keycloak.definitionHandover.installerRelease: rel-one
     asserts:
-      - failedTemplate: {errorPattern: "not open"}
+      - failedTemplate: {errorPattern: "does not say open"}
