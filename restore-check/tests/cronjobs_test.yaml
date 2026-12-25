@@ -88,10 +88,19 @@ tests:
           content: {name: SRC_PREFIX, value: example-prefix/example-keycloak-db}
       - contains:
           path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
-          content: {name: SRC_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: restore-check-s3-reader, key: ACCESS_KEY_ID}}}
+          content: {name: SRC_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: restore-check-s3-reader, key: ACCESS_KEY_ID, optional: true}}}
       - contains:
           path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
-          content: {name: SRC_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: restore-check-s3-reader, key: ACCESS_SECRET_KEY}}}
+          content: {name: SRC_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: restore-check-s3-reader, key: ACCESS_SECRET_KEY, optional: true}}}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
+          content: {name: SRC_CREDENTIAL_SECRET, value: restore-check-s3-reader}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
+          content: {name: SRC_CREDENTIAL_NAMESPACE, value: restore-check-system}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
+          content: {name: SRC_CREDENTIAL_KEYS, value: ACCESS_KEY_ID and ACCESS_SECRET_KEY}
   - it: the inventory step carries no value of the credential and the main container only reads its result
     documentIndex: 0
     asserts:

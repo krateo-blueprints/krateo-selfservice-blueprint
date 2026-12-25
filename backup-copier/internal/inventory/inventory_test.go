@@ -205,3 +205,32 @@ func TestMainConfigErrorsNeverPrintACredential(t *testing.T) {
 		t.Fatal("a secret is in the error")
 	}
 }
+
+func TestMainNamesTheSecretWhenTheKeyIsEmpty(t *testing.T) {
+	base := map[string]string{"LAYOUT": "barman", "SRC_ENDPOINT": "http://s.ns:9000", "SRC_BUCKET": "b",
+		"SRC_CREDENTIAL_SECRET": "restore-check-s3-reader", "SRC_CREDENTIAL_NAMESPACE": "krateo-system", "SRC_CREDENTIAL_KEYS": "ACCESS_KEY_ID and ACCESS_SECRET_KEY"}
+	for name, set := range map[string]map[string]string{
+		"both empty (the Secret is not there)": {},
+		"one key missing":                      {"SRC_ACCESS_KEY_ID": "id"},
+	} {
+		var out, errb bytes.Buffer
+		env := map[string]string{}
+		for k, v := range base {
+			env[k] = v
+		}
+		for k, v := range set {
+			env[k] = v
+		}
+		rc := Main(func(k string) string { return env[k] }, &out, &errb)
+		want := "the read-only key is empty: the Secret restore-check-s3-reader is not in the namespace krateo-system, or it lacks the keys ACCESS_KEY_ID and ACCESS_SECRET_KEY\n"
+		if rc != 2 || out.Len() != 0 || errb.String() != want {
+			t.Errorf("%s: rc=%d out=%q err=%q", name, rc, out.String(), errb.String())
+		}
+	}
+	// without the names (any other caller) the old message stays
+	var out, errb bytes.Buffer
+	rc := Main(func(k string) string { return map[string]string{"LAYOUT": "barman"}[k] }, &out, &errb)
+	if rc != 2 || !strings.Contains(errb.String(), "SRC_ACCESS_KEY_ID is not set") {
+		t.Errorf("rc=%d err=%q", rc, errb.String())
+	}
+}
