@@ -47,9 +47,31 @@ rules:
   - apiGroups: ["postgresql.cnpg.io"]
     resources: ["clusters"]
     verbs: ["get"]
+---
+# A CustomResourceDefinition is cluster-scoped: a namespaced Role cannot grant its read. The one read the script makes is the Keycloak kind's
+# CRD, by name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: keycloak-definition-handover
+rules:
   - apiGroups: ["apiextensions.k8s.io"]
     resources: ["customresourcedefinitions"]
+    resourceNames: ["keycloaks.composition.krateo.io"]
     verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: keycloak-definition-handover
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: keycloak-definition-handover
+subjects:
+  - kind: ServiceAccount
+    name: keycloak-definition-handover
+    namespace: {{ $ns }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -122,6 +122,9 @@ tests:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'resources: \["compositiondefinitions"\]\n    verbs: \["get", "list", "patch"\]'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: keycloak-definition-handover\n  namespace: [^\n]*\nrules:\n(?: [^\n]*\n)* [^\n]*patch'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: keycloak-definition-handover\n  namespace: [^\n]*\nrules:\n(?: [^\n]*\n)* [^\n]*delete'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: ClusterRole\nmetadata:\n  name: keycloak-definition-handover\nrules:\n  - apiGroups: \["apiextensions.k8s.io"\]\n    resources: \["customresourcedefinitions"\]\n    resourceNames: \["keycloaks.composition.krateo.io"\]\n    verbs: \["get"\]\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: ClusterRoleBinding\nmetadata:\n  name: keycloak-definition-handover\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: Role\nmetadata:\n  name: keycloak-definition-handover\n  namespace: [^\n]*\nrules:\n(?: [^\n]*\n)* [^\n]*customresourcedefinitions'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'ClusterRole\nmetadata:\n  name: keycloak-definition-handover'}
   - it: the federation chart below the marker floor is refused, with a sentence
     profile:
