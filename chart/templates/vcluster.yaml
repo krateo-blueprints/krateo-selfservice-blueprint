@@ -984,6 +984,11 @@ openstack:
 {{-     fail "childKrateo.ssoFederation.chart.version is below 0.2.0, the first child-sso-federation that takes openstack.osInterface and openstack.underlayMTU as required keys; an older release would ignore osInterface and keep internal whatever the platform key os-interface says" -}}
 {{-   end -}}
 {{-   $ssoValues = printf "%s  osInterface: %s\n  underlayMTU: %s\n" $ssoValues (include "selfservice-krateo.osInterface" . | quote) (include "selfservice-krateo.underlayMTU" .) -}}
+{{-   if semverCompare ">=0.5.0" $ck.ssoFederation.chart.version -}}
+{{/*  child-sso-federation 0.5.0 requires keycloakDatabase.imageName (no default) for the database of its own Keycloak: the platform's one
+      PostgreSQL image (key postgres-image), refused at render when missing. Older releases do not read it and are not given it. */}}
+{{-     $ssoValues = printf "%skeycloakDatabase:\n  imageName: %s\n" $ssoValues (include "selfservice-krateo.postgresImage" . | quote) -}}
+{{-   end -}}
 {{/*  keystone.backchannelLogout.enabled: OIDC Back-Channel Logout, so signing out of the platform ends the user's Horizon and
       Keystone sessions (child-sso-federation >= 0.1.25). Passed only when true, so a child that leaves it off keeps
       byte-identical release values. It is a top-level key of the federation chart, not under `openstack:`. */}}
@@ -1117,8 +1122,13 @@ metadata:
      tools image is the settle image: kubectl, helm and jq, already in this chart's image set. With source profile and
      childKrateo.keycloak.revertHandover set, the same Job runs in revert mode (it refuses once the Keycloak server is migrated). */}}
 {{- $kcJobCfg := dict "cluster" ($kcSrc.clusterName | default "keycloak-db") "dumpSize" ($kcSrc.dumpSize | default "1Gi") -}}
+{{/*  The platform's PostgreSQL image (key postgres-image) goes to the handover Job when the federation chart takes it (0.5.0 and later): the Job
+      compares it with the image the live database runs (same major version, same or newer patch) before anything moves. */}}
 {{- if $kcInstaller -}}
 {{-   $_ := set $kcJobCfg "mode" "handover" -}}
+{{-   if semverCompare ">=0.5.0" $ck.ssoFederation.chart.version -}}
+{{-     $_ := set $kcJobCfg "targetImage" (include "selfservice-krateo.postgresImage" .) -}}
+{{-   end -}}
 {{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.keycloakHandover" (list $ $childNs $kcTools $kcJobCfg)) -}}
 {{- else if and $kcCfg.revertHandover $ck.ssoFederation.enabled $ck.ingress.domain (not $osSso) -}}
 {{-   $_ := set $kcJobCfg "mode" "revert" -}}

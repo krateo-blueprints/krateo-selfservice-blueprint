@@ -27,7 +27,7 @@ denial text the portal matches: `krateo:step-up-required acr=<acr> capability=<c
 - A new gate takes the lowest free slot; the slot carries the annotation `krateo.io/gate-owner: <record>/<capability>`. A gate is rewritten when its
   declaration changes, and a slot that somebody changed by hand is put back (and reported).
 - The rule it writes refuses create, update/patch, delete/deletecollection or connect on the named resources unless the caller carries the level's
-  group. Service accounts (`system:` users) and `system:masters` are exempt, as in the platform's own gated actions.
+  group. Users whose name starts with `system:` (service accounts and other machines) and members of the groups in the chart value `exemptGroups` are exempt; the default is `system:masters`. Every group in the list passes every gate without the confirmation, so the list names the groups for which that is acceptable; an explicit empty list (`[]`) exempts no group and only the `system:` users pass. It is a different list from those that decide who owns or administers something. The list is read at start (`GATE_EXEMPT_GROUPS`, a JSON array); changing it rewrites the rule of every gate in the next round. The platform's own gated actions (installer chart) have no such exemption: they ask every caller for the level group.
 
 ## What lifts a gate, and what does not
 

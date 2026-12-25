@@ -26,6 +26,13 @@ levels:
     acr: gold
     group: krateo:loa:2
 
+# The groups whose members the gate lets through WITHOUT the confirmation (the level group), besides every user whose name starts with "system:"
+# (machines). Every group listed here passes every gate unconfirmed. Default: system:masters. An explicit empty list ([]) exempts no group: only the
+# "system:" users pass. This is a different list from the ones that decide who owns or administers something. No quote, backslash, space or * in a name.
+# Changing the list rewrites the rule of every gate in the next round.
+exemptGroups:
+  - system:masters
+
 # How often the program reads every record again. Nothing is cached.
 interval: 30s
 

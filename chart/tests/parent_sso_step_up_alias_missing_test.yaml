@@ -1,0 +1,68 @@
+# Parent SSO (gate 1) ON: the platform's selfservice-platform ConfigMap turns it on for tenant-acme's
+# instance dev. lookup is faked (kubernetesProvider), as in the other platform suites: a plain
+# render has no cluster, so the switch could never be on.
+#
+# The identity-lifecycle hook Secret named here (identity-lifecycle-idp, key clientSecret) is a
+# placeholder name: the fixture holds no Secret and the chart never reads one.
+suite: parent SSO step-up on and the alias key missing
+templates:
+  - templates/parent-sso.yaml
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+# The suite sets the chart version itself, so the pin assertion holds whoever stamps the chart
+# (CI stamps 0.0.0-ci, the local runner 0.0.0).
+chart:
+  version: 9.8.7
+# No childAdmin.password: with parent SSO on the render refuses one (parent_sso_child_admin_test.yaml).
+# The username stays so the sso-identity entry, and with it every index below, is unchanged.
+set:
+  instanceName: dev
+  childAdmin.username: a
+kubernetesProvider:
+  scheme:
+    "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+    "identity.krateo.io/v1alpha1/GroupMembership": {gvr: {group: identity.krateo.io, version: v1alpha1, resource: groupmemberships}, namespaced: true}
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    # The owner's membership exists already (an existing owner): it is kept as it is (selfservice-krateo.ownerMembership).
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata: {name: groupmemberships.identity.krateo.io}
+      spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {type: object, properties: {spec: {type: object, properties: {username: {type: string}, group: {type: string}, expectedUserId: {type: string}}}}}}}]}
+    - apiVersion: identity.krateo.io/v1alpha1
+      kind: GroupMembership
+      metadata: {name: "child-acme.dev-member", namespace: tenant-acme, labels: {identity.krateo.io/user: acme}}
+      spec: {username: acme, group: "child:acme.dev:member"}
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: step-up on by default and no alias key stops the render and names both ways out
+    template: templates/vcluster.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'has step-up on and no parent-sso-step-up-flow-alias: write the key .* or decide against step-up knowingly with parent-sso-step-up set to "false"$'

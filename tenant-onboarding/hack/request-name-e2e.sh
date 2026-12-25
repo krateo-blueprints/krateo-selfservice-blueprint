@@ -78,6 +78,8 @@ step "0. Kyverno 3.9.2 with the platform values from saas, the identity CRDs, th
 git clone -q --depth 1 --branch "${SAAS_TAG:-v0.7.18}" https://github.com/krateo-platformops/saas "$WORK/saas" 2>/dev/null || { echo "FAIL clone saas"; exit 2; }
 helm upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno/ --version 3.9.2 -n kyverno --create-namespace \
   -f "$WORK/saas/policies/kyverno/kyverno-values.yaml" --wait --timeout 10m >"$WORK/kyverno.log" 2>&1 || { tail -20 "$WORK/kyverno.log"; exit 2; }
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl || exit 1
 k create namespace krateo-system >/dev/null; k create namespace $RNS >/dev/null
 for c in accessrequests groupmemberships; do
   if [ -n "${IDENTITY_CRDS:-}" ]; then k apply -f "$IDENTITY_CRDS/identity.krateo.io_$c.yaml" >/dev/null || exit 2

@@ -130,6 +130,29 @@ example. The value that keeps the behaviour of earlier versions is os-interface:
 {{- end -}}
 
 {{/*
+The PostgreSQL image of every CloudNativePG cluster the platform's own services create in a child: ONE platform key, postgres-image of
+krateo-system/selfservice-platform (read through selfservice-krateo.platformKey, declared in files/platform-keys.yaml), shape
+name:tag@sha256:<64 hex>. The federation chart (0.5.0 and later) requires it as keycloakDatabase.imageName and writes it to the Keycloak
+database cluster; with no default there is no image to pick by accident. Called only where the federation release has its own Keycloak
+(own sign-in) and its chart takes the key. An existing database keeps its data only if this image is the one it runs or a newer patch of the
+same major version: a render cannot prove that, the handover Job checks it against the running cluster (files/keycloak-handover.sh).
+*/}}
+{{- define "selfservice-krateo.postgresImage" -}}
+{{- $p := dict -}}
+{{- $ns := include "selfservice-krateo.brokerNamespace" . -}}
+{{- with (lookup "v1" "ConfigMap" $ns "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $v := include "selfservice-krateo.platformKey" (list $ $p "postgres-image") | trim -}}
+{{- /* The image render (render-values.yaml, no cluster) has no ConfigMap to read; the value changes no image the chart pulls. */ -}}
+{{- if and (not $v) (eq (.Values.renderPreview | default false) true) -}}{{- $v = (.Files.Get "files/postgres-image.preview") | trim -}}{{- end -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9._-]*(:[0-9]+)?(/[a-z0-9._-]+)+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$" $v) -}}
+{{-   fail "The child's sign-in has its own Keycloak and the federation chart is 0.5.0 or later, so the ConfigMap selfservice-platform (in krateo-system on a platform) must carry the key postgres-image: the PostgreSQL image of the Keycloak database, with a tag and a digest, name:tag@sha256:<64 hex digits>. For a platform that already runs this database set the image it runs now, or a newer patch of the same major version; never another major version. Example: postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:<digest>" -}}
+{{- end -}}
+{{- $v -}}
+{{- end -}}
+
+{{/*
 The tenant edge's names, in ONE place: ingress.yaml renders the Gateway and the portal route from them, vcluster.yaml pins the
 child frontend's URLs on the host, and the voice feature (childKrateo.voiceUi) attaches its route to the same Gateway on the
 same host. Both read childKrateo.ingress.domain, so call them after applyPlatform.
@@ -665,7 +688,9 @@ an issuer of their choosing. Keys:
                                    full.path of the client's groups mapper.
   parent-sso-step-up-flow-alias    OPTIONAL. Alias of the parent realm's step-up (acr ladder) browser flow,
                                    bound to every child's sign-in client so a child user asking for acr=gold gets
-                                   the OTP level. Default krateo-portal-stepup (the platform realm's ladder).
+                                   the OTP level. No default: with step-up on and no alias the render stops (the installer writes it from 0.3.1023 on);
+                                   with parent-sso-step-up "false" and no alias the flow binding is not rendered.
+                                   The flow is called krateo-portal-stepup-levels when the realm chart's stepUpLadder.realmFlow is on and krateo-portal-stepup when it is off; the wrong name never gets Ready, so whoever switches realmFlow changes this key in the same step.
 All other keys are required once the switch is on: nothing here falls back to a chart default.
 
 Names. owner is the host namespace without its tenant- prefix: the namespace is the only tenant
@@ -735,8 +760,11 @@ Used by parent-sso.yaml (parent side) and vcluster.yaml (the child's OIDCConfig)
 {{-   if not (has $stepUp (list "true" "false")) -}}
 {{-     fail "krateo-system/selfservice-platform parent-sso-step-up must be \"true\" or \"false\"" -}}
 {{-   end -}}
-{{-   $flow := include "selfservice-krateo.platformKey" (list $ $p "parent-sso-step-up-flow-alias") | default "krateo-portal-stepup" | toString -}}
-{{-   if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._-]*$" $flow) -}}
+{{-   $flow := include "selfservice-krateo.platformKey" (list $ $p "parent-sso-step-up-flow-alias") | toString -}}
+{{-   if and (not $flow) (eq $stepUp "true") -}}
+{{-     fail "krateo-system/selfservice-platform has step-up on and no parent-sso-step-up-flow-alias: write the key with the alias of the parent realm's step-up browser flow (the installer writes it from 0.3.1023 on), or decide against step-up knowingly with parent-sso-step-up set to \"false\"" -}}
+{{-   end -}}
+{{-   if and $flow (not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._-]*$" $flow)) -}}
 {{-     fail "krateo-system/selfservice-platform parent-sso-step-up-flow-alias may contain only letters, digits, ., _ and - (and start with a letter or digit)" -}}
 {{-   end -}}
 {{-   $portal := printf "https://%s.%s" $instance $domain -}}

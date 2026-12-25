@@ -154,7 +154,17 @@ verdict:
   #     namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
   #     podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}   # clickhouse.com/role: clickhouse-server is stable too
   #     port: 8123
-  clickhouse: {}
+  #     ports: [8123]      # optional, beside `port`: every entry is allowed too
+  clickhouse:
+    # Encrypt the Job's calls to ClickHouse. Off: the calls are as before and nothing of this is rendered. On: the Job gets the CA
+    # (key ca.crt of the ConfigMap caConfigMap, in the verdict namespace, provisioned there by its owner) mounted at mountPath, the
+    # server-url in the endpoint Secret must be an https address, and the NetworkPolicy allows `port` and this port together. A missing
+    # or wrong CA, or an http address, stops the Job with an error that names the certificate; it never falls back to an open connection.
+    tls:
+      enabled: false
+      port: 8443
+      mountPath: /etc/clickhouse-ca
+      caConfigMap: krateo-internal-ca
   # One call to /sandbox-verdict is cut after callTimeoutSeconds; `attempts` calls are made, retrySeconds apart.
   callTimeoutSeconds: 15
   attempts: 3
@@ -174,6 +184,15 @@ verdict:
 #                            API server's own port WITHOUT 443 (the default ports include 443, so they must be set explicitly),
 #                            and apiServerCIDRs must be empty: both at once is refused. 443 without an address would open every
 #                            HTTPS destination and is refused.
+#                   cilium   a CiliumNetworkPolicy with toEntities kube-apiserver on apiServerPorts, next to the standard rules. The ports
+#                            must include the API server's own port, the one in the EndpointSlice of the kubernetes Service, not the
+#                            Service's 443: Cilium compares the port after the Service is translated (measured on an OVH managed
+#                            cluster: 443 alone is blocked, 6443 alone reaches the API server). The default [443, 6443] includes 6443,
+#                            and the rule selects the API server only, so a port that is not the API server's opens nothing else. apiServerCIDRs must be
+#                            empty; the render is refused when the cluster does not serve cilium.io/v2 CiliumNetworkPolicy.
+#                   With Cilium, `address` does not reach the API server (measured on kind and on one OVH managed cluster, Kubernetes
+#                   1.36). `port` reaches it and also opens that port to other pods. `cilium` reaches the API server and nothing
+#                   else. List only port 6443 with `port`: adding 443 also opens 443 to the internet.
 #   apiServerCIDRs  the API server's addresses (address mode): the runner and the verdict Job may reach them on apiServerPorts.
 #   egressDenyCIDRs the ranges the runner must NOT reach on TCP 443 (REQUIRED): the private ranges, link-local (which holds the
 #                   cloud metadata server) and the cluster's pod, service and node ranges. The runner may reach every

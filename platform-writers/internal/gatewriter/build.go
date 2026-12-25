@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	admv1 "k8s.io/api/admissionregistration/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -55,9 +56,23 @@ func verbOps(verbs []string) []admv1.OperationType {
 	return out
 }
 
-// exempt is the same exemption as the installer's gated actions have for machines, plus the certificate administrators: only a person who has not
-// reached the level is refused.
-const exempt = "!(request.userInfo.username.startsWith('system:') || (has(request.userInfo.groups) && request.userInfo.groups.exists(g, g == 'system:masters')))"
+// exempt builds the condition under which the gate applies: not for a "system:" user (a machine), and not for a member of one of the exempt groups
+// (by default system:masters; an empty list exempts no group). Only a person who is in none of them and has not reached the level is refused. The
+// names were checked by ParseExempt (no quote or backslash), so they stand between single quotes as they are; for the default the text is the one
+// this program has always written.
+func exempt(groups []string) string {
+	if groups == nil {
+		groups = DefaultExempt
+	}
+	if len(groups) == 0 {
+		return "!(request.userInfo.username.startsWith('system:'))"
+	}
+	conds := make([]string, len(groups))
+	for i, g := range groups {
+		conds[i] = "g == '" + g + "'"
+	}
+	return "!(request.userInfo.username.startsWith('system:') || (has(request.userInfo.groups) && request.userInfo.groups.exists(g, " + strings.Join(conds, " || ") + ")))"
+}
 
 // Spec is the part of a policy the writer owns.
 func SpecFor(l Level, c Capability) admv1.ValidatingAdmissionPolicySpec {
@@ -73,7 +88,7 @@ func SpecFor(l Level, c Capability) admv1.ValidatingAdmissionPolicySpec {
 	return admv1.ValidatingAdmissionPolicySpec{
 		FailurePolicy:    ptr.To(admv1.Fail),
 		MatchConstraints: &admv1.MatchResources{ResourceRules: rules},
-		MatchConditions:  []admv1.MatchCondition{{Name: "not-a-machine", Expression: exempt}},
+		MatchConditions:  []admv1.MatchCondition{{Name: "not-a-machine", Expression: exempt(l.Exempt)}},
 		Validations: []admv1.Validation{{
 			Expression: "has(request.userInfo.groups) && request.userInfo.groups.exists(g, g == '" + l.Group + "')",
 			Message:    Message(l, c),

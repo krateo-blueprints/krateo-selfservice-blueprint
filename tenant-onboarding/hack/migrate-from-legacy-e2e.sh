@@ -115,6 +115,8 @@ step "1. Kyverno chart $KYVERNO_CHART and the legacy-era grants"
 h upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno --version "$KYVERNO_CHART" -n kyverno \
   --create-namespace --set admissionController.replicas=1 --wait --timeout 10m > "$WORK/kyverno.log" 2>&1 \
   && pass "kyverno chart $KYVERNO_CHART installed" || { fail "kyverno install"; tail -20 "$WORK/kyverno.log"; exit 1; }
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl --kubeconfig "$KC" || exit 1
 k create namespace krateo-system >/dev/null
 k apply -f "$FIX/legacy-rbac.yaml" >/dev/null && pass "hand-applied legacy-era ClusterRoles applied"
 waitFor 90 sh -c "[ \"\$(kubectl --kubeconfig '$KC' auth can-i create namespaces --as system:serviceaccount:kyverno:kyverno-background-controller)\" = yes ]" \

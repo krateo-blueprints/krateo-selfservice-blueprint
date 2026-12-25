@@ -26,6 +26,7 @@ keys:
   sso-federation: {type: boolean}
   os-interface: {type: string}
   underlay-mtu: {type: integer}
+  postgres-image: {type: string}
   registry-pull-secret: {type: object-name}
   registry-pull-secret-key: {type: string}
   git-provider-token-store: {type: object-name}

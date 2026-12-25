@@ -49,3 +49,21 @@ tests:
       networkPolicy.apiServerPorts: []
     asserts:
       - failedTemplate: {}
+
+  - it: cilium mode on a cluster that does not serve the kind is refused for the runner, with the reason
+    template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: cilium
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs Cilium's CiliumNetworkPolicy CRD"
+
+  - it: cilium mode with addresses is refused for the runner, naming both keys
+    template: templates/runner-networkpolicy.yaml
+    capabilities: {apiVersions: [cilium.io/v2/CiliumNetworkPolicy]}
+    set:
+      networkPolicy.apiServerEgress: cilium
+      networkPolicy.apiServerCIDRs: [192.0.2.1/32]
+    asserts:
+      - failedTemplate:
+          errorPattern: "apiServerCIDRs must be empty with networkPolicy.apiServerEgress cilium"

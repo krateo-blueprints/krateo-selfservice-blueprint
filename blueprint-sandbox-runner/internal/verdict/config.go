@@ -36,6 +36,10 @@ type Config struct {
 	CredsDir    string
 	// EndpointSecret names the Secret mounted at CredsDir, for the message that says it is missing.
 	EndpointSecret string
+	// TLS: the calls to ClickHouse must be encrypted and verified against the CA in CAFile; there is no way back to an open connection.
+	TLS bool
+	// CAFile is the CA's PEM file (key ca.crt of the mounted ConfigMap CAConfigMap, named for the message that says it is missing).
+	CAFile, CAConfigMap string
 }
 
 // LoadConfig validates the environment returned by getenv.
@@ -80,6 +84,15 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		ResultTTL:       req("RESULT_TTL"),
 		CredsDir:        getenv("CREDENTIALS_DIR"),
 		EndpointSecret:  getenv("ENDPOINT_SECRET"),
+	}
+	switch t := getenv("TLS_ENABLED"); t {
+	case "true":
+		c.TLS = true
+		c.CAFile = req("CA_FILE")
+		c.CAConfigMap = getenv("CA_CONFIGMAP")
+	case "", "false":
+	default:
+		errs = append(errs, errors.New("TLS_ENABLED must be true or false"))
 	}
 	if c.EndpointSecret == "" {
 		c.EndpointSecret = "clickhouse-sandbox-endpoint"
