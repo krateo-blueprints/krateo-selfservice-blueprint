@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Child composition status (a child is just another composition: its images and health, read from the pods it syncs to the host)
-description: How the SelfserviceKrateo composition carries status.runningImages, status.runningImagesByComposition and status.childPlatform, all read from the pods vcluster syncs into the composition's own host namespace; the eleven statusDataTemplate entries as one component entry file the installer must carry, the RBAC identity and grant, the 403 a tenant gets for another namespace, and what the host cannot see. Replaces the reader-kubeconfig design.
+description: How the SelfserviceKrateo composition carries status.runningImages, status.runningImagesByComposition and status.childPlatform, all read from the pods vcluster syncs into the composition's own host namespace; the twelve statusDataTemplate entries as one component entry file the installer must carry, the RBAC identity and grant, the 403 a tenant gets for another namespace, and what the host cannot see. Replaces the reader-kubeconfig design.
 tags: [status, restaction, statusDataTemplate, images, health, vcluster, rbac]
 timestamp: 2026-12-13T00:00:00Z
 ---
@@ -74,8 +74,8 @@ The portal route `selfservice-status` already reads carries two more annotations
 The SelfserviceKrateo CompositionDefinition is owned by the platform installer (a Helm-managed object of the parent's
 installer release, with `krateo.io/tier: catalog`). This chart does not render it: `chart/compositiondefinition.yaml` is the release
 asset for registering the chart by hand and carries no `apiRef`. What the installer registers it with, `apiRef`
-(`selfservice-status`), `upgradePolicy` and all eleven `statusDataTemplate` entries (`url`, `plan`, `expiresAt`, `assistant`,
-`assistantReason`, `health`, `runningImages`, `runningImagesByComposition`, `childPlatform`, `childAccess`, `tenantIsolation`), is one file:
+(`selfservice-status`), `upgradePolicy` and all twelve `statusDataTemplate` entries (`url`, `plan`, `expiresAt`, `assistant`,
+`assistantReason`, `health`, `runningImages`, `runningImagesByComposition`, `childPlatform`, `childAccess`, `console`, `tenantIsolation`), is one file:
 `selfservice-status/component-entry/selfservice-krateo.component-entry.yaml`,
 attached to every release as `selfservice-krateo.component-entry.yaml`. **The installer must carry that file as it is.** Without it a
 new installation has no status block and the portal shows no address, plan or expiry for a tenant. Each `schema` in it is required
@@ -127,3 +127,13 @@ with another composition's id); the platform reads them as such.
 The `composition-images` RESTAction and the apiRef that catalog blueprints in the child declare stay: they give each
 composition inside the child its own `status.runningImages`, readable by the tenant in its own child, and by the child
 platform status page. They no longer feed anything on the parent.
+
+## The console state (`status.console`) and its object
+
+The four strings of the OpenStack console's client (`clientId`, `found`, `written`, `confirmed`; the chart's `selfservice-krateo.consoleState`) are written twice,
+from the same render: as the annotation `selfservice.krateo.io/console` on the Vcluster object (the status reads it there) and, on a platform, as a ConfigMap
+per customer in the broker namespace named `<customer namespace>-<cluster>-console-state`, label `krateo.io/purpose=console-state`, whose data holds those
+four keys and nothing else. Anything that reads the state outside the status reads the ConfigMap: it needs a read on ConfigMaps of one namespace and no right
+on the Vcluster kind. `chart/tests/vcluster_no_secret_value_test.yaml` fails when a value read from a Secret reaches the Vcluster object. An absent object
+means not measured, never ok. Both carry the state as of the customer's last render (the last reconcile of the customer's composition) and no time of
+their own. Changing the annotation or the object does not restart the customer's control plane and adds no inner Helm revision.

@@ -27,6 +27,22 @@
       "type": "boolean",
       "description": "Fail the render while ClusterPolicy tenant-namespace-on-login exists."
     },
+    "acceptedRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Stamp the request on a new tenant namespace. If the policy can't read the requests, no namespace is created until it can; the person's next sign-in creates it. The Role and the rule come with the same switch; Helm applies the Role first."},
+        "namespace": {"type": "string", "minLength": 1, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+        "backgroundControllerServiceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "namespace": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
     "accountMarks": {
       "type": "object",
       "additionalProperties": false,

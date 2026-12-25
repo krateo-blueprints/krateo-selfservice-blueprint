@@ -67,6 +67,10 @@ spec:
 The **host** cluster must be k8s ≥ 1.36 (the installer's `MutatingAdmissionPolicy`); the
 virtual control plane must be ≥ 1.34. Full prerequisites: [docs/usage.md](docs/usage.md).
 
+### After removal
+
+After removal one Lease named `<version>.<plural>.composition.krateo.io` stays in `krateo-system`; it is an expired lock without any function, and it is reused if the package is installed again (core-provider#1076).
+
 ## Configure
 
 The portal form fields (declared in `chart/values.schema.json`):

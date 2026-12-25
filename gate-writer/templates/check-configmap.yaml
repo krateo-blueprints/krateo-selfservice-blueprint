@@ -1,0 +1,14 @@
+{{- if .Values.check.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gate-check
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+data:
+  check.sh: |
+    {{- .Files.Get "files/check.sh" | nindent 4 }}
+  evaluate.jq: |
+    {{- .Files.Get "files/evaluate.jq" | nindent 4 }}
+{{- end }}

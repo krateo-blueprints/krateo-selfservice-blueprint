@@ -40,11 +40,24 @@ sources:
   - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
 annotations:
   # An outcome (krateo-blueprints/charts PUBLISHING.md rule 17): a working Krateo of its own from the install form alone, given the
-  # requirement below. krateo.io/creates is not written here: release-oci stamps it from the render (rule 20) and refuses a differing declaration.
+  # requirement below.
   krateo.io/kind: outcome
   krateo.io/category: environment
   krateo.io/maturity: alpha
   krateo.io/display-name: Self-Service Krateo
+  # What an install creates, in the form PUBLISHING.md rule 20 defines and the portal reads: `<count> <group>/<Kind>`, one per line, sorted by
+  # group/Kind, counted over the render with every optional input set (chart/render-values.yaml; hack/check-creates.sh holds it to that render).
+  krateo.io/creates: |-
+    1 cert-manager.io/Certificate
+    1 composition.krateo.io/Vcluster
+    1 core/ConfigMap
+    2 core/Secret
+    10 core/Service
+    2 external-secrets.io/ExternalSecret
+    1 gateway.networking.k8s.io/Gateway
+    10 gateway.networking.k8s.io/HTTPRoute
+    2 generators.external-secrets.io/Password
+    16 networking.k8s.io/NetworkPolicy
   # The chart renders a Vcluster (composition.krateo.io), whose CRD the `vcluster` CompositionDefinition must have generated first (rule 21).
   krateo.io/requires-crd: vclusters.composition.krateo.io
   krateoSupportedVersion: ">= 2.5.1"

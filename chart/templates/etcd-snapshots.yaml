@@ -1,5 +1,5 @@
 {{/*
-Daily snapshots of an etcd child's disk (docs/etcd-backup.md): a CronJob, run hourly, asks Kubernetes for a
+Snapshots of an etcd child's disk, about every 6 hours (docs/etcd-backup.md): a CronJob, run hourly, asks Kubernetes for a
 VolumeSnapshot when the newest ready one is older than etcdSnapshots.maxAgeHours, and keeps the newest ready ones.
 It runs hourly, not nightly, because the cluster may have no nodes at night: the first hour it is up after a gap
 takes the backup. An Alert (below) fires when no good snapshot has been seen for etcdSnapshots.alertAfterHours. Only for a child on etcd, and only when the platform
@@ -54,8 +54,8 @@ deleted, held by the snapshot controller's finalizer. So a mismatch, or no defau
 {{- $n := adler32sum .Release.Namespace | int64 -}}
 {{- $snap := .Values.etcdSnapshots -}}
 {{- $schedule := $snap.schedule | default (printf "%d * * * *" (mod $n 60)) -}}
-{{- $maxAge := $snap.maxAgeHours | default 24 | int -}}
-{{- $alertAfter := $snap.alertAfterHours | default 26 | int -}}
+{{- $maxAge := $snap.maxAgeHours | default 6 | int -}}
+{{- $alertAfter := $snap.alertAfterHours | default 8 | int -}}
 {{- if lt $alertAfter $maxAge -}}
 {{-   fail "etcdSnapshots.alertAfterHours must not be less than etcdSnapshots.maxAgeHours: the alert would fire on a healthy child" -}}
 {{- end -}}
@@ -151,7 +151,7 @@ spec:
                 - name: CLASS
                   value: {{ $class }}
                 - name: KEEP
-                  value: {{ .Values.etcdSnapshots.keep | quote }}
+                  value: {{ $snap.keep | default 28 | int | quote }}
                 - name: MAX_AGE_HOURS
                   value: {{ $maxAge | quote }}
                 - name: HOME

@@ -76,3 +76,21 @@ tests:
     set: {adminGroups: [system:authenticated]}
     asserts:
       - failedTemplate: {}
+
+  - it: gives the tenant capability a translation key beside its title, by default
+    documentSelector: {path: metadata.name, value: krateo-announcements-tenant-read}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/title"]', value: Read announcements}
+      - equal: {path: 'metadata.annotations["krateo.io/title-key"]', value: app.capabilities.titles.announcements-read}
+
+  - it: renders no title-key annotation when the key is emptied, and the title still shows
+    set: {tenantCapability: {aggregateTo: [tenant-reader], titleKey: ""}}
+    documentSelector: {path: metadata.name, value: krateo-announcements-tenant-read}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/title"]', value: Read announcements}
+      - notExists: {path: 'metadata.annotations["krateo.io/title-key"]'}
+
+  - it: refuses a title key that does not follow the scheme
+    set: {tenantCapability: {aggregateTo: [tenant-reader], titleKey: "Read announcements"}}
+    asserts:
+      - failedTemplate: {}

@@ -29,7 +29,7 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
   vcluster, the zero-Job seeding path, and the one-namespace-per-tenant rule.
 - [usage](./usage.md) — the prerequisites, how to register the `vcluster`
   CompositionDefinition, and how to create a `SelfserviceKrateo` CR.
-- [etcd-backup](./etcd-backup.md) — nightly snapshots of an etcd child's disk, and how to restore one
+- [etcd-backup](./etcd-backup.md) — snapshots, about every 6 hours, of an etcd child's disk, and how to restore one
 - [alerts-maintenance](./alerts-maintenance.md) — every Alert the charts render, its maintenancePolicy, and the alert-provider-crds version it needs
 - [backup-copy](./backup-copy.md) — the write-once S3 to S3 copier for barman-cloud backups and write-once objects: guarantees, checksum, result line, Alerts
 - [child-substrate-upgrade](./child-substrate-upgrade.md) — where a child's vcluster, Kubernetes, etcd and CoreDNS are pinned, and the upgrade order

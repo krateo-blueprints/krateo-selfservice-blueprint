@@ -7,6 +7,8 @@
 capability:
   id: selfservice-resources-read
   title: Read self-service resources
+  # The translation key of the title (annotation krateo.io/title-key), beside the literal title above. Empty: no annotation.
+  titleKey: app.capabilities.titles.selfservice-resources-read
   aggregateTo:
     - tenant-reader
   rules:

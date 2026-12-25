@@ -152,6 +152,19 @@ statusDataTemplate:
       version:
         type: string
     type: object
+- forPath: console
+  expression: '${ if (.api.vcluster.console | type) == "object" then .api.vcluster.console else empty end }'
+  schema:
+    properties:
+      clientId:
+        type: string
+      confirmed:
+        type: string
+      found:
+        type: string
+      written:
+        type: string
+    type: object
 # status.tenantIsolation: unknown = namespaces of the customer platform that are neither on the list nor carry the tenant label on all their pods (they are treated as tenants and
 # cut off: ok is false); a tenant is recognised by the label the syncer copies from its namespace onto ALL its host pods, never by name. closed = namespaces the PLATFORM made for tenant code, information only, never changes ok. It is empty and unused. A namespace that is not recognised shows as unknown.
 - forPath: tenantIsolation

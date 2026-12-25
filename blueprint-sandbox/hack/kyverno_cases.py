@@ -15,6 +15,20 @@ deleting policies "pass" = the resource would be deleted, "fail" = it would not 
 """
 import copy, json, os, re, subprocess, sys
 
+# Every call of the kyverno CLI has a time limit (seconds, KYVERNO_CALL_TIMEOUT, default 120). A call that does not answer ends the whole run at once with
+# exit code 3 and a message that names the case: no answer is no verdict, so it is neither a pass nor a failed case (a failing run is exit code 1), and
+# the controls must not read it as "the planted defect was caught".
+CALL_TIMEOUT = int(os.environ.get("KYVERNO_CALL_TIMEOUT", "120"))
+
+
+def kyverno(args, case):
+    try:
+        return subprocess.run(["kyverno"] + args, capture_output=True, text=True, timeout=CALL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        print("NO ANSWER: kyverno %s did not answer within %d s for the case %s, so there is no verdict" % (args[0], CALL_TIMEOUT, case), flush=True)
+        sys.exit(3)
+
+
 cases_file, rendered, work = sys.argv[1:4]
 spec = json.load(open(cases_file))
 
@@ -394,8 +408,8 @@ for c in spec["cases"]:
         dump(os.path.join(d, "userinfo.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c["user"]]})
         res["metadata"]["annotations"] = c.get("preset") or {}
         dump(os.path.join(d, "resource.yaml"), res)
-        out = subprocess.run(["kyverno", "apply", os.path.join(d, "policy.yaml"), "--resource", os.path.join(d, "resource.yaml"),
-                              "--userinfo", os.path.join(d, "userinfo.yaml")], capture_output=True, text=True)
+        out = kyverno(["apply", os.path.join(d, "policy.yaml"), "--resource", os.path.join(d, "resource.yaml"),
+                       "--userinfo", os.path.join(d, "userinfo.yaml")], c["name"])
         text = out.stdout + out.stderr
         got = dict(re.findall(r"^\s+(krateo\.io/values-[a-z0-9-]+): \"?([^\"\n]+)\"?$", text, re.M))
         want_sha = hashlib.sha256(values_doc(c).encode("utf-8")).hexdigest()
@@ -541,7 +555,7 @@ for c in spec["cases"]:
         test["results"] = [{"policy": "krateo-sandbox-teardown-pods", "isDeletingPolicy": True, "kind": "Pod", "resources": ["sandbox-runner-x"], "result": result}]
     dump(os.path.join(d, "context.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"}, "spec": {"resources": ctx}})
     dump(os.path.join(d, "kyverno-test.yaml"), test)
-    out = subprocess.run(["kyverno", "test", d, "--detailed-results", "--remove-color"], capture_output=True, text=True)
+    out = kyverno(["test", d, "--detailed-results", "--remove-color"], c["name"])
     text = out.stdout + out.stderr
     problems = []
     if out.returncode != 0 or re.search(r"[1-9][0-9]* tests failed", text) or "0 tests passed" in text:
@@ -551,8 +565,8 @@ for c in spec["cases"]:
         # (measured: a policy that never generates the copy passes). So the set of generated (kind, name) is compared here, both ways.
         outdir = os.path.join(d, "generated-out")
         os.makedirs(outdir)
-        ap = subprocess.run(["kyverno", "apply", os.path.join(d, "policy.yaml"), "--resource", os.path.join(d, "resource.yaml"),
-                             "--context-file", os.path.join(d, "context.yaml"), "-o", outdir], capture_output=True, text=True)
+        ap = kyverno(["apply", os.path.join(d, "policy.yaml"), "--resource", os.path.join(d, "resource.yaml"),
+                      "--context-file", os.path.join(d, "context.yaml"), "-o", outdir], c["name"])
         got = set()
         for f in os.listdir(outdir):
             for doc in re.split(r"^---\s*$", open(os.path.join(outdir, f)).read(), flags=re.M):
