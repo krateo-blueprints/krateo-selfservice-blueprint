@@ -1,0 +1,19 @@
+apiVersion: v2
+# gate-writer: fills a fixed number of admission-policy slots from the approved critical actions of blueprint records (docs/gate-writer.md).
+# The chart creates the slots (policy and binding, fixed names, empty = refuse nothing); the program only gets and updates exactly those names.
+# Released by this repo's release workflow (the image it runs is built by the same workflow); not indexed. OFF by default.
+name: gate-writer
+description: "Writes the approved critical actions of blueprint records into fixed admission-policy slots. Its rights name the slots one by one: it can neither create nor delete a policy, and cannot touch any other."
+type: application
+version: CHART_VERSION
+kubeVersion: ">=1.30.0-0"
+home: https://krateo.io
+keywords:
+  - krateo
+  - admission
+  - step-up
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
+annotations:
+  krateo.io/category: operations
+  krateo.io/maturity: alpha

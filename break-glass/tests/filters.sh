@@ -46,7 +46,7 @@ check "a grant with no phase yet is Requested" "$(jq -r '.rows[] | select(.name 
 check "the asked fields on a row" "$(jq -c '.rows[] | select(.name == "live") | del(.access)' <<<"$out")" \
   '{"name":"live","requester":"alice","scope":"cluster-admin","reason":"why live","duration":"1h","phase":"Active","approvedBy":"bob","expiresAt":"2026-12-02T12:00:00Z","readsSecrets":false}'
 check "only an Active grant carries the gateway-route line" "$(jq -c '[.rows[] | {name, access}]' <<<"$out")" \
-  '[{"name":"fresh","access":""},{"name":"live","access":"Through the PAM gateway route only"},{"name":"nope","access":""},{"name":"old","access":""}]'
+  '[{"name":"fresh","access":""},{"name":"live","access":"Through the access gateway only"},{"name":"nope","access":""},{"name":"old","access":""}]'
 check "no object internals survive (managedFields, created)" "$(jq -c '[.rows[] | keys] | add | unique' <<<"$out")" \
   '["access","approvedBy","duration","expiresAt","name","phase","readsSecrets","reason","requester","scope"]'
 # a scope that can read Secrets is shown, and the reason a grant ended or did not start replaces the route line
@@ -75,5 +75,21 @@ check "with no username no row draws an action" "$(cells '' | tr '\n' ';')" 'fre
 render --set portal.maxRows=2
 final=$(get '.spec.filter')
 check "the list is cut at portal.maxRows, after sorting" "$(fixture | run | jq -c '[.rows[].name]')" '["fresh","live"]'
+
+# The translation keys of the page and its form: every key the chart renders is in tests/translation-keys.txt, and the other way round.
+# A text added to the page without a key (or a key without a catalog entry) changes this list and fails here.
+render
+rendered_keys=$({
+  # (a key the jq assembles from a prefix, "app.breakglass.phase." + phase, shows up as the bare prefix, which ends in a dot: taken out)
+  grep -oE 'app\.breakglass\.[a-z0-9.-]+' "$work/rendered.yaml" | grep -v '\.$'
+  for v in Requested Approved Active Expired Revoked Denied; do echo "app.breakglass.phase.$v"; done
+} | sort -u)
+check "the keys the chart renders are exactly tests/translation-keys.txt" "$rendered_keys" "$(sort -u "$here/translation-keys.txt")"
+check "no key ends in a dot or has an empty part" "$(printf '%s\n' "$rendered_keys" | grep -cE '\.$|\.\.|\.-')" 0
+# the menu entry and the header title carry their key only while portal.nav.label is the default
+render --set portal.nav.label="Emergency access"
+check "a changed label carries no key" "$(grep -c 'app.breakglass.header.title' "$work/rendered.yaml")" 0
+render
+check "the default label carries its key (menu entry and header)" "$(grep -c 'app.breakglass.header.title' "$work/rendered.yaml")" 2
 
 exit $fail

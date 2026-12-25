@@ -209,6 +209,39 @@ spec:
         (variables.existingConflict ||
          (size(variables.stamp) == 2 &&
           (variables.stamp[0] != variables.existingIssuer || variables.stamp[1] != variables.existingId)))
+{{- if .Values.acceptedRequest.enabled }}
+    # The account request this namespace came from (docs/tenant-onboarding.md, "The namespace names its account request"). Looked at ONLY while
+    # the namespace does not exist yet: an existing namespace is sent back with what it has (nothing is added, nothing dropped), so the
+    # stamp is written once, at creation. Copied only when ONE membership of the person names a request, and that request can be read
+    # and agrees with the membership and with the person. Anything else (no annotation, no request, a different uid, user name or group)
+    # stamps nothing and does not stop the namespace. A read that FAILS is a CEL error like every read above: nothing is generated on that scan.
+    - name: requestMemberships
+      expression: >-
+        variables.existing == null
+        ? dyn(resource.List("identity.krateo.io/v1alpha1", "groupmemberships", {{ .Values.acceptedRequest.namespace | quote }}).items).filter(m,
+        m.?metadata.labels[?"identity.krateo.io/user"].orValue("") == object.metadata.labels["authn.krateo.io/username-label"] &&
+        m.?spec.username.orValue("") == variables.user &&
+        m.?metadata.annotations[?"access.krateo.io/access-request-uid"].orValue("") != "" &&
+        m.?metadata.annotations[?"access.krateo.io/access-request"].orValue("") != "")
+        : []
+    - name: requestMembership
+      expression: >-
+        size(variables.requestMemberships) == 1 ? variables.requestMemberships[0] : null
+    - name: requestObject
+      expression: >-
+        variables.requestMembership != null
+        ? dyn(resource.Get("identity.krateo.io/v1alpha1", "accessrequests", {{ .Values.acceptedRequest.namespace | quote }}, variables.requestMembership.metadata.annotations["access.krateo.io/access-request"]))
+        : null
+    - name: requestStamp
+      expression: >-
+        variables.requestObject != null &&
+        string(variables.requestObject.metadata.uid) == variables.requestMembership.metadata.annotations["access.krateo.io/access-request-uid"] &&
+        variables.requestObject.?spec.username.orValue("") == variables.user &&
+        variables.requestObject.?status.group.orValue("") != "" &&
+        variables.requestObject.?status.group.orValue("") == variables.requestMembership.?spec.group.orValue("")
+        ? string(variables.requestObject.metadata.uid)
+        : (variables.existing != null ? variables.existing.?metadata.annotations[?"krateo.io/tenant-request-uid"].orValue("") : "")
+{{- end }}
     - name: namespace
       expression: >-
         [
@@ -220,11 +253,11 @@ spec:
               "labels": dyn(size(variables.user) <= 63
                 ? {"krateo.io/tenant": "true", "krateo.io/tenant-user": variables.user}
                 : {"krateo.io/tenant": "true"}),
-              "annotations": dyn(size(variables.pair) == 2
-                ? (variables.conflict
-                    ? {"krateo.io/tenant-username": variables.user, "krateo.io/tenant-account-issuer": variables.pair[0], "krateo.io/tenant-account-id": variables.pair[1], "krateo.io/tenant-account-conflict": "true"}
-                    : {"krateo.io/tenant-username": variables.user, "krateo.io/tenant-account-issuer": variables.pair[0], "krateo.io/tenant-account-id": variables.pair[1]})
-                : {"krateo.io/tenant-username": variables.user})
+              "annotations": dyn(
+{{- if .Values.acceptedRequest.enabled }}
+                variables.requestStamp != "" ? ({{ include "tenant-onboarding.nsAnnotations" ", \"krateo.io/tenant-request-uid\": variables.requestStamp" }}) :
+{{- end }}
+                ({{ include "tenant-onboarding.nsAnnotations" "" }}))
             })
           }
         ]

@@ -1,0 +1,48 @@
+suite: tenant-onboarding namespace names its account request
+templates:
+  - templates/policy.yaml
+  - templates/rbac.yaml
+  - templates/account-marks.yaml
+tests:
+  - it: renders no Role for it at the defaults (planted control)
+    asserts:
+      - hasDocuments:
+          count: 2
+        template: templates/rbac.yaml
+  - it: with it on, renders one read-only Role in the requests' namespace and its binding
+    set:
+      acceptedRequest:
+        enabled: true
+        namespace: krateo-access-requests
+    asserts:
+      - hasDocuments:
+          count: 4
+        template: templates/rbac.yaml
+      - equal:
+          path: kind
+          value: Role
+        template: templates/rbac.yaml
+        documentIndex: 2
+      - equal:
+          path: metadata.namespace
+          value: krateo-access-requests
+        template: templates/rbac.yaml
+        documentIndex: 2
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [identity.krateo.io]
+              resources: [groupmemberships]
+              verbs: [get, list]
+            - apiGroups: [identity.krateo.io]
+              resources: [accessrequests]
+              verbs: [get]
+        template: templates/rbac.yaml
+        documentIndex: 2
+  - it: the account marks rule protects the stamp, with it on or off
+    asserts:
+      - matchRegex:
+          path: spec.variables[0].expression
+          pattern: krateo.io/tenant-request-uid
+        template: templates/account-marks.yaml
+        documentIndex: 0

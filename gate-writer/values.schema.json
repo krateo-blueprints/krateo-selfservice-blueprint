@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array"
+    },
+    "slots": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 99
+    },
+    "recordNamespace": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 63
+    },
+    "recordPrefix": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([-.a-z0-9]*)?$",
+      "maxLength": 100
+    },
+    "levels": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "acr",
+          "group"
+        ],
+        "properties": {
+          "acr": {
+            "type": "string",
+            "minLength": 1
+          },
+          "group": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "interval": {
+      "type": "string",
+      "pattern": "^[0-9]+(s|m)$"
+    },
+    "clientTimeout": {
+      "type": "string",
+      "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
+      "minLength": 2
+    },
+    "roundDeadline": {
+      "type": "string",
+      "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
+      "minLength": 2
+    },
+    "resources": {
+      "type": "object"
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "everyMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 59
+        },
+        "suspend": {
+          "type": "boolean"
+        },
+        "activeDeadlineSeconds": {
+          "type": "integer",
+          "minimum": 30
+        },
+        "kubectlTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 5
+        },
+        "abstainAfterSeconds": {
+          "type": "integer",
+          "minimum": 60
+        },
+        "staleAfterSeconds": {
+          "type": "integer",
+          "minimum": 15
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": {
+              "type": "string"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "pullPolicy": {
+              "enum": [
+                "Always",
+                "IfNotPresent",
+                "Never"
+              ]
+            }
+          }
+        },
+        "successfulJobsHistoryLimit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failedJobsHistoryLimit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resources": {
+          "type": "object"
+        },
+        "alerts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "namespace": {
+              "type": "string"
+            },
+            "waitRuns": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            },
+            "severity": {
+              "enum": [
+                "Low",
+                "Medium",
+                "High",
+                "Critical"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

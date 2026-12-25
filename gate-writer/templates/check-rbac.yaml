@@ -1,0 +1,87 @@
+{{- /*
+What the gate check may do: read, and nothing else. No create, update, patch or delete anywhere.
+  - the slots: get, by name (resourceNames), on policies only. No list, no bindings.
+  - the program's own namespace: get its status and releases ConfigMaps, by name.
+  - the records namespace: get and list ConfigMaps (the records; read only).
+*/ -}}
+{{- if .Values.check.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gate-check
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ printf "gate-check-%s" .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies]
+    resourceNames:
+      {{- range $i := until (int .Values.slots) }}
+      - {{ include "gate-writer.slot" (add1 $i) }}
+      {{- end }}
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "gate-check-%s" .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ printf "gate-check-%s" .Release.Namespace }}}
+subjects:
+  - {kind: ServiceAccount, name: gate-check, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gate-check-records
+  namespace: {{ .Values.recordNamespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gate-check-records
+  namespace: {{ .Values.recordNamespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate-check-records}
+subjects:
+  - {kind: ServiceAccount, name: gate-check, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gate-check
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [gate-writer-status, gate-writer-releases]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gate-check
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate-check}
+subjects:
+  - {kind: ServiceAccount, name: gate-check, namespace: {{ .Release.Namespace }}}
+{{- end }}

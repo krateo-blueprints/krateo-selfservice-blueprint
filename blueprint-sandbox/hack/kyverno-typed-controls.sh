@@ -17,14 +17,17 @@ old='        resources: [jobs/status]'
 while IFS= read -r line; do
   if [ "$line" = "$old" ]; then printf '%s\n' '        resources: [jobs]'; else printf '%s\n' "$line"; fi
 done < "$work/writeback-policy-typed.yaml" > "$work/writeback-typed-cli.yaml"
-run() { local d="$1"; mkdir -p "$d/cases"; python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/typed-cases.json" "$d" "$d/cases" > "$d/out.txt" 2>&1; }
+run() { local d="$1"; mkdir -p "$d/cases"; python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/typed-cases.json" "$d" "$d/cases" > "$d/out.txt" 2>&1; }  # exit 0 all pass, 1 a case fails, 3 a kyverno call did not answer within its limit (no verdict)
 run "$work" || { echo "FAIL: the cases do not pass on the unmutated policies"; cat "$work/out.txt"; exit 1; }
 n=0; bad=0
 mutant() { # <file> <name> <old> <new>
   local file="$1" name="$2" d="$work/m$n"; n=$((n+1)); mkdir -p "$d"
   cp "$work"/*-typed*.yaml "$d/"
   if ! python3 "$here/hack/mutate.py" "$work/$file" "$d/$file" "$3" "$4"; then echo "FAIL  $name: the mutation does not apply"; bad=$((bad+1)); return; fi
-  if run "$d"; then echo "FAIL  $name: SURVIVED (every case still passes)"; bad=$((bad+1)); else echo "ok    $name: killed"; fi
+  rc=0; run "$d" || rc=$?
+  if [ "$rc" = 0 ]; then echo "FAIL  $name: SURVIVED (every case still passes)"; bad=$((bad+1))
+  elif [ "$rc" = 3 ]; then echo "FAIL  $name: no answer within the limit, not counted"; bad=$((bad+1))
+  else echo "ok    $name: killed"; fi
 }
 mutant run-policy-typed.yaml "run: the hash is always none"            'hash.sha256(variables.typedDoc)' '"none"'
 mutant run-policy-typed.yaml "run: another blueprint's values are read" '"blueprint-sandbox-values-" + variables.blueprint' '"blueprint-sandbox-values-api"'
