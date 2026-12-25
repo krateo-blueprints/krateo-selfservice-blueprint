@@ -121,7 +121,7 @@ jobs:
       contents: read
       packages: write
     with:
-      modules: '[{"mod":"blueprint-sandbox-runner","context":"blueprint-sandbox-runner"},{"mod":"backup-copier","context":"backup-copier"}]'
+      modules: '[{"mod":"blueprint-sandbox-runner","context":"blueprint-sandbox-runner"},{"mod":"backup-copier","context":"backup-copier"},{"mod":"platform-writers","context":"platform-writers"}]'
       push: true
       version: ${{ github.ref_name }}
 

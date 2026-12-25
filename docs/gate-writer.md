@@ -1,0 +1,142 @@
+---
+type: Configuration
+title: Gate writer (critical actions of an approved blueprint)
+description: The gate-writer program and chart of the platform-writers module, which turns the approved gate of a blueprint record into admission-policy slots with fixed names.
+tags: [blueprint, gate, admission, platform-writers]
+timestamp: 2026-12-23T00:00:00Z
+---
+
+# gate-writer
+
+A blueprint can declare critical actions (`gate`, see the blueprint contract and [blueprint-rollout](./blueprint-rollout.md), rules 30 to 40).
+When an approver approves a version that declares them, the platform has to refuse those writes to a person who has not stepped up, with the
+denial text the portal matches: `krateo:step-up-required acr=<acr> capability=<capability>; <label>`. The `gate-writer` chart and the
+`gate-writer` command of the `platform-writers` image do that.
+
+## How it works
+
+- The chart creates `slots` pairs of `ValidatingAdmissionPolicy` and binding, named `krateo-bp-gate-slot-01`, `-02`, ... A free slot matches a
+  resource that cannot exist and refuses nothing. The binding is fixed (`Deny`, no parameters). The pairs are created once and kept: an uninstall leaves them (and any gate in force), and an upgrade creates only the pairs that do not
+  exist yet, which is how `slots` is raised.
+- The program reads every record again on every round (default 30 s; nothing is cached) and only the `approved.*` keys of it:
+  `approved.gate`, `approved.groups`, `approved.resource`. A pending submission (`chart.*`) changes nothing.
+- It checks the declaration again before writing (the record guard is the first wall, this is the second): the capability name, a level that is a
+  key of the platform's level map, a label without `;` or a control character, verbs that an admission policy can gate, no core, RBAC,
+  admission or CRD group and no `*`, and every operation either on the blueprint's own kind (`composition.krateo.io`) or on a CRD in
+  `approved.groups`. A declaration that fails any check is reported and nothing of that record is written or changed.
+- A new gate takes the lowest free slot; the slot carries the annotation `krateo.io/gate-owner: <record>/<capability>`. A gate is rewritten when its
+  declaration changes, and a slot that somebody changed by hand is put back (and reported).
+- The rule it writes refuses create, update/patch, delete/deletecollection or connect on the named resources unless the caller carries the level's
+  group. Service accounts (`system:` users) and `system:masters` are exempt, as in the platform's own gated actions.
+
+## What lifts a gate, and what does not
+
+A gate is lifted in exactly two ways:
+
+1. A later approval of the same record that does not name the capability (or has no `approved.gate` at all). An approval needs a person other than
+   the submitter, so this is the four-eyes decision the record guard enforces.
+2. An administrator's explicit entry in the ConfigMap `gate-writer-releases` of the writer's namespace: key `<record>.<capability>`, value the reason.
+
+Nothing else lifts a gate: not a deleted record, not a record that cannot be read, not a record whose approval is missing or whose declaration is
+invalid, not the program being down, not an uninstall of the chart (the slots are kept). Each of these keeps the gate and is reported (an event on
+the record, the ConfigMap `gate-writer-status`).
+
+## When all slots are taken
+
+A new gate is not written and the program reports `SlotsFull` for it (an event and the status ConfigMap). Raise `slots` (the chart creates the new
+pairs and extends the program's rights by name) or empty one by decision (above). 
+
+## Rights
+
+The program's ClusterRole grants `get` and `update` on `validatingadmissionpolicies` and `validatingadmissionpolicybindings`, by `resourceNames`,
+for the slot names only: it cannot create or delete a policy and cannot touch the platform's own gated entries. In the records namespace it
+reads ConfigMaps (read only) and creates Events; in its own namespace it reads `gate-writer-releases`, updates `gate-writer-status` and creates
+Events. The lint workflow renders the chart and fails if any rule differs.
+
+## If the program is down
+
+Gates in force keep working: they are policies in the API server. Only changes wait (a new gate, a withdrawal). The program is one replica
+with a `Recreate` strategy; the next start reads every record and reconciles.
+
+## Ownership of a slot
+
+Every slot the program fills carries the annotation `blueprints.krateo.io/written-from` with the UID of the record it was filled from. Before every
+write and every emptying, the program compares that mark with the UID of the record named by the slot's owner (`record.CheckOwnership`, shared with the
+other platform writers). A slot whose mark is missing, empty or another UID (for example the record was deleted and created again under the same name) is
+reported as `ForeignObject` and is neither rewritten nor emptied, and its gate is not written a second time into another slot. An explicit release (the
+`gate-writer-releases` ConfigMap) is the way to empty such a slot.
+
+## Fingerprint of a slot and the API server's defaults
+
+The program recognises a slot changed by hand by a fingerprint of the whole canonical spec (`Canonical` and `Print` in `platform-writers/internal/gatewriter/build.go`). The API server fills in some fields of an admission policy by itself, so the canonical form fills in the same defaults before hashing, from `pkg/apis/admissionregistration/v1/defaults.go` of Kubernetes v1.37.0, and treats an empty list as a missing one:
+
+| Field | Default the server adds | Normalised | Why |
+|---|---|---|---|
+| `spec.failurePolicy` | `Fail` | yes | read back as `Fail` |
+| `spec.matchConstraints.matchPolicy` | `Equivalent` | yes | read back as `Equivalent` |
+| `spec.matchConstraints.namespaceSelector` | `{}` | yes | read back as `{}` |
+| `spec.matchConstraints.objectSelector` | `{}` | yes | read back as `{}` |
+| `resourceRules[].scope`, `excludeResourceRules[].scope` | `*` | yes | read back as `*` |
+| `resourceNames`, `excludeResourceRules`, `matchConditions`, `variables`, `auditAnnotations` | none; empty and missing are the same | yes | a list that is empty after a round trip must not change the fingerprint |
+| `spec.paramKind`, `validations`, the content of `matchConditions` | none | no | not defaulted; a change is a change |
+| `order` | not a field of a ValidatingAdmissionPolicy v1 | n/a | |
+
+Everything in the spec is in the fingerprint, so a narrowed `resourceNames`, a selector, an excluded rule or a changed `matchPolicy` is seen and put back. The binding of a slot is compared every round (Deny only, this policy, no parameters, no selector) and put back and reported (`BindingChangedByHand`) when it differs.
+
+## What the program does when it cannot read, and the status
+
+When anything it needs cannot be read (a slot, a binding, the records, the releases) the round changes nothing. The ConfigMap `gate-writer-status` is written on every round, also then: `at` is the time of the round, `tookMillis` how long its reads and writes took, `abstained` names the reason and `abstainingSince` the time the rounds began to abstain (it survives a restart of the program and is empty while rounds succeed). The program stays ready while abstaining, because existing gates keep working in the API server; the check therefore alerts when `abstainingSince` is older than `check.abstainAfterSeconds`, and when `at` itself is old (see the check below).
+
+A server that accepts a connection and never answers must not hang the program: one call takes at most `clientTimeout` (15 s) and one round at most `roundDeadline` (60 s). A round that runs into its deadline stops, abstains with that reason, writes its status (with a time limit of its own) and the next round starts after the interval. When the deadline strikes in the middle of the writes, `wrote` and `cleared` count the slots that were really updated, and the next round writes the rest. The client sends 20 requests a second: a round reads two objects per slot (policy and binding) and a few more, so 99 slots are about 200 reads.
+
+## A slot deleted by hand
+
+A slot whose policy or binding does not exist is a known fact, not an unreadable one: the program reports it (`SlotMissing`, and `missing` in the status), never writes to it, and carries on with the others. A gate that was in the deleted slot is written into a free slot in the next round. A slot that is merely unreadable (a forbidden or failing read) still stops the round, as above.
+
+The program has no right to create the slot, and nothing brings it back by itself: the chart creates the slots that do not exist on its next upgrade (any change of the composition's values, such as a roll or `slots`). Every missing slot is capacity lost until then; `status.missing` counts them, and a gate is refused (`SlotsFull`) only when no free slot remains. The check reads every slot itself, so a missing slot is seen also while the program is down.
+
+A slot that has a policy but no binding does not enforce anything, so it is treated like a missing slot: its gate is written elsewhere. If the binding comes back later the same gate is in two slots; both enforce the same rule and neither is removed.
+
+## Install and uninstall
+
+An uninstall removes the Deployment, the ServiceAccount and the Role, and leaves the slots (and any gate in force) and `gate-writer-releases`. A fresh install over them creates only what is missing, and the program finds the gate in place.
+
+## The check and its Alerts
+
+Off by default (`check.enabled`, and `check.alerts.enabled` for the Alerts, which need the Alert kind). A read-only CronJob (every 5 minutes) reads the program's status and releases ConfigMaps, the slots one by one and the records, and prints JSON lines that the Alerts read; it writes nothing. Its rights are in `templates/check-rbac.yaml` and are tested: `get` of the policies by slot name, `get` and `list` of ConfigMaps in the records namespace, `get` of the two ConfigMaps of the program by name; no Secret, no list of policies, no writing verb.
+
+Every line carries `run`, the id of the run (the Job's pod name). The check prints exactly one `krateo.gate.run` line per run, with the facts of the run in it, and the Alerts count those lines: a count is a count of runs, whatever the number of lines in a run.
+
+| Line (`event`) | Says |
+|---|---|
+| `krateo.gate.writer` | `result`: `ok`, `abstaining`, `stale`, `absent` or `unreadable`; `ageSeconds` (now minus the status's `at`); `abstainingSeconds`; `missing` (slots that do not exist: the larger of the program's count and the check's own); `findings`; `badFindings` (a slot or binding changed by hand, a foreign slot, no free slot) |
+| `krateo.gate.record` | for every gate an approved record asks for: `placed`, `released` (the administrator's release is in force) or `notPlaced`; `state: invalid` for a record whose `approved.gate` cannot be used (not a JSON list of gates that each carry a `capability`, or the program reports `InvalidGate`); `result: unreadable` when a slot or the records could not be read |
+| `krateo.gate.run` | `result` `success`, or `unknown` when a part could not be read; and the facts the Alerts count: `stale`, `abstainedTooLong`, `slotsTrouble`, `notPlaced` (how many), `invalid` (how many), `unreadable` |
+
+A status is `stale`, never `ok`, when its `at` is older than `check.staleAfterSeconds` (300 by default), is missing, is not a time, or is more than a minute ahead of the check's clock (a wrong clock would otherwise read as fresh for as long as it runs ahead): a program that is stopped, crash-looping or hung leaves its last status behind. The limit is refused when it is below the larger of 3 times `interval` and `interval` plus `roundDeadline` plus `clientTimeout` (105 s with the defaults), because a healthy round that is slow can take that long.
+
+| Alert | Fires | When |
+|---|---|---|
+| `gate-writer-abstaining` | at once | the program has abstained longer than `check.abstainAfterSeconds` (600) |
+| `gate-writer-stale` | at once | the status is stale |
+| `gate-slots-trouble` | at once | a slot is missing (seen by the check or by the program), or a slot or binding was changed by hand, a foreign slot, no free slot |
+| `gate-invalid-declaration` | at once | an approved record's declaration cannot be used |
+| `gate-not-placed` | waits | an approved gate is in no slot, in at least `check.alerts.waitRuns` runs (3) within the look-back of that many runs plus a minute |
+| `gate-check-unreadable` | waits | a part could not be read, or the status is absent, in at least `waitRuns` runs within the same look-back |
+| `gate-check-silent` | | no success run line in the last `waitRuns` runs |
+
+An Alert that fires at once looks back two runs; the waiting ones need `waitRuns` run lines with the fault inside their look-back, so a fault the program corrects within a pass does not fire them.
+
+A part that cannot be read is its own result, never "ok" and never "not placed". The check does not compare a slot's rule with the declaration (the program does, every round, and reports `SlotChangedByHand`) and does not compare the installer's own gated entries; both are not built.
+
+## A released gate
+
+A key `<record>.<capability>` in `gate-writer-releases` lifts that gate. While the key is there the gate is not written again, whether its record still approves it or not; the program reports it as `Released`. Remove the key to have the gate written again from the record.
+
+## A free slot that holds a rule
+
+A slot without an owner that holds a rule is not emptied first. If its content equals a gate that is wanted and not yet placed, the owner is put back on it (one write). Otherwise the missing gates are written first and the slot is emptied after that.
+
+## Measured
+
+On a kind cluster with the platform's composition controller (core-provider 2.13.192), on a machine with 4 CPUs, with the program's client at 20 requests a second: a round took about 0.1 s with 20 slots and about 8 s with 99 slots (`tookMillis` in the status, 24 samples each, 105 ms at most for 20 slots and 8003 ms for 99). With the status of a stopped program (the Deployment scaled to 0) the check reported `stale` 11 seconds after the start of the series with `check.staleAfterSeconds: 15` and `interval: 5s`, until the controller put the program back. A slot deleted while the program was down was reported by the check (`missing` 1, `slotsTrouble`). The Alerts' queries were run on ClickHouse 24.8 with run lines made by `evaluate.jq`: a fault in one run does not fire the waiting Alerts (two gates missing in one run, or two unreadable parts in one run, are one run line), the same fault in three runs does, and the Alerts that fire at once do so with one run line.
