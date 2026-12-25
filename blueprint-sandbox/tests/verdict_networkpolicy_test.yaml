@@ -140,6 +140,51 @@ tests:
           value:
             - {protocol: TCP, port: 9000}
 
+  - it: allows the old port and the encrypted port together when TLS is on
+    documentIndex: 3
+    set:
+      verdict.clickhouse.tls.enabled: true
+    asserts:
+      - equal:
+          path: spec.egress[0].ports
+          value:
+            - {protocol: TCP, port: 8123}
+            - {protocol: TCP, port: 8443}
+
+  - it: follows the encrypted port value, and names a port once
+    documentIndex: 3
+    set:
+      verdict.clickhouse.tls: {enabled: true, port: 9440}
+      verdict.clickhouse.ports: [9440, 8124]
+    asserts:
+      - equal:
+          path: spec.egress[0].ports
+          value:
+            - {protocol: TCP, port: 8123}
+            - {protocol: TCP, port: 9440}
+            - {protocol: TCP, port: 8124}
+
+  - it: ignores the encrypted port while TLS is off
+    documentIndex: 3
+    set:
+      verdict.clickhouse.tls: {enabled: false, port: 9440}
+    asserts:
+      - equal:
+          path: spec.egress[0].ports
+          value:
+            - {protocol: TCP, port: 8123}
+
+  - it: allows more ports with the list beside the single port
+    documentIndex: 3
+    set:
+      verdict.clickhouse.ports: [8443, 8123]
+    asserts:
+      - equal:
+          path: spec.egress[0].ports
+          value:
+            - {protocol: TCP, port: 8123}
+            - {protocol: TCP, port: 8443}
+
   - it: has no rule for the internet, the metadata server or any other pod
     asserts:
       - notMatchRegex:

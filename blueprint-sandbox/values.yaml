@@ -154,7 +154,17 @@ verdict:
   #     namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
   #     podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}   # clickhouse.com/role: clickhouse-server is stable too
   #     port: 8123
-  clickhouse: {}
+  #     ports: [8123]      # optional, beside `port`: every entry is allowed too
+  clickhouse:
+    # Encrypt the Job's calls to ClickHouse. Off: the calls are as before and nothing of this is rendered. On: the Job gets the CA
+    # (key ca.crt of the ConfigMap caConfigMap, in the verdict namespace, provisioned there by its owner) mounted at mountPath, the
+    # server-url in the endpoint Secret must be an https address, and the NetworkPolicy allows `port` and this port together. A missing
+    # or wrong CA, or an http address, stops the Job with an error that names the certificate; it never falls back to an open connection.
+    tls:
+      enabled: false
+      port: 8443
+      mountPath: /etc/clickhouse-ca
+      caConfigMap: krateo-internal-ca
   # One call to /sandbox-verdict is cut after callTimeoutSeconds; `attempts` calls are made, retrySeconds apart.
   callTimeoutSeconds: 15
   attempts: 3
