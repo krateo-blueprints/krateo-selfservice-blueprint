@@ -1,0 +1,60 @@
+{{- if .Values.reservedHostNames.enabled }}
+{{/*
+Names kept for the platform's own objects in a customer's host namespace.
+
+The syncer of a customer platform writes the objects of the child into the host namespace as <name>-x-<child namespace>-x-<platform>, and, over 63 characters,
+as the first 52 characters, a hyphen and 10 hex digits of a digest. These two forms belong to the syncer; this rule keeps other writers from using them.
+
+CREATE of a Secret or ConfigMap in a customer's host namespace is refused when its name is of either form, unless the requester is a platform's own syncer account of
+THAT namespace: system:serviceaccount:<host namespace>:<syncerServiceAccountPrefix><platform name>, and the name ends with -x-<that platform name> (or is of the shortened form,
+which carries no platform name). The platform's name is read from the account, never from the namespace: a namespace's name need not contain it. The account the
+customer's pods run under (<syncerServiceAccountPrefix>workload-<platform name>) is not a syncer and is not let through, nor is a syncer of another namespace. UPDATE and DELETE
+are not covered: objects that exist already are not touched, hack/reserved-host-names-report.sh lists them (read only).
+*/}}
+{{- $sa := .Values.syncerServiceAccountPrefix | quote -}}
+{{- $wl := printf "%sworkload-" .Values.syncerServiceAccountPrefix | quote -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-reserved-host-names
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["secrets", "configmaps"]
+  variables:
+    - name: account
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':') ?
+        request.userInfo.username.substring(size('system:serviceaccount:' + request.namespace + ':')) : ''
+    - name: platform
+      expression: >-
+        variables.account.startsWith({{ $sa }}) && !variables.account.startsWith({{ $wl }}) ?
+        variables.account.substring(size({{ $sa }})) : ''
+    - name: translated
+      expression: >-
+        object.metadata.name.matches('-x-.+-x-[a-z0-9-]+$')
+    - name: shortened
+      expression: >-
+        size(object.metadata.name) == 63 && object.metadata.name.matches('^.{52}-[0-9a-f]{10}$')
+  validations:
+    - expression: >-
+        !(variables.translated || variables.shortened) ||
+        (variables.platform != '' && (variables.shortened || object.metadata.name.endsWith('-x-' + variables.platform)))
+      message: "This name is reserved for objects of the platform inside this customer platform. Choose another name."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-reserved-host-names
+spec:
+  policyName: krateo-reserved-host-names
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        {{ .Values.tenantNamespaceLabel.key | quote }}: {{ .Values.tenantNamespaceLabel.value | quote }}
+{{- end }}
