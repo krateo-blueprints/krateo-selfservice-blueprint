@@ -569,9 +569,10 @@ metadata:
   labels: {krateo.io/child-access: "true", krateo.io/composition-id: "$uid"}
 data: {version: v1, identity: showback-reader, secretName: ci-child-access, secretKey: kubeconfig, observedAt: "2026-12-22T00:00:00Z"}
 EOF
-# The host rule selfservice-krateo renders when tenancy is on (<instance>-tenant-isolation-tenants: the platform's namespaces in a NotIn list, the host key of
-# the tenant label as an annotation; like the real rule it selects only pods whose namespace carries that label, so the platform's own pods are untouched) and the rule tenant-onboarding generates for the tenant's own namespace (selected by the label Kyverno writes). The host key
-# is computed here independently (vcluster's SafeConcatName rule), the same arithmetic as selfservice-status/tests/tenant-isolation.sh.
+# The host rule selfservice-krateo renders when tenancy is on (<instance>-tenant-isolation-tenants): the platform's namespaces in a NotIn list, and the host
+# key of the tenant label as an annotation. Like the real rule it selects only pods whose namespace carries that label, so the platform's own pods are
+# untouched. And the rule tenant-onboarding generates for the tenant's own namespace (selected by the label Kyverno writes).
+# The host key is computed here independently (vcluster's SafeConcatName rule), the same arithmetic as selfservice-status/tests/tenant-isolation.sh.
 hostkey="$(python3 -I -c '
 import hashlib, sys
 name, key = sys.argv[1], sys.argv[2]
