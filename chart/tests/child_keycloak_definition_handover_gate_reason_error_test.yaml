@@ -1,5 +1,5 @@
 # childKrateo.keycloak.definitionHandover: the gate of the federation chart version, one fixture per suite.
-suite: child keycloak definition handover gate, reason error
+suite: child keycloak definition handover gate, exit code 1
 templates:
   - templates/vcluster.yaml
 release:
@@ -64,10 +64,10 @@ kubernetesProvider:
         phase: Succeeded
         containerStatuses:
           - name: handover
-            state: {terminated: {reason: Error, finishedAt: "2026-12-25T01:02:03Z", message: "result=relabelled definition=keycloak"}}
+            state: {terminated: {exitCode: 1.0, reason: Error, finishedAt: "2026-12-25T01:02:03Z", message: "result=relabelled definition=keycloak"}}
 
 tests:
-  - it: "gate closed, the container ended with reason Error although the message says relabelled: held"
+  - it: "gate closed, the container ended with exit code 1 although the message says relabelled: held"
     documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.keycloak.source: installer

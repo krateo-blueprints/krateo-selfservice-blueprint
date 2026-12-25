@@ -1164,20 +1164,20 @@ metadata:
 {{- $fedGateOn := and $kcInstaller $fedPinNew -}}
 {{- $liveFed := "" -}}
 {{- $oldRecord := dict -}}
-{{- if $ck.ssoFederation.enabled -}}
-{{-   range $cm := (lookup "v1" "ConfigMap" $.Release.Namespace "").items | default list -}}
-{{-     if eq $cm.metadata.name $fedCmName -}}{{- $oldRecord = $cm -}}{{- end -}}
+{{- range $cm := (lookup "v1" "ConfigMap" $.Release.Namespace "").items | default list -}}
+{{-   if eq $cm.metadata.name $fedCmName -}}{{- $oldRecord = $cm -}}{{- end -}}
+{{- end -}}
+{{- $recOpen := eq (dig "data" "state" "" $oldRecord) "open" -}}
+{{- if and $ck.ssoFederation.enabled $recOpen -}}
+{{-   if not $fedPinNew -}}
+{{-     fail (printf "the record of the handover of the Vcluster in %s (the ConfigMap ending in -federation-handover) says open, so the child already runs child-sso-federation 0.6.0 or later, but childKrateo.ssoFederation.chart.version is lower: it stops here and never goes back (the old definitions would be registered again). Raise the pin again." $.Release.Namespace) -}}
 {{-   end -}}
-{{-   if eq (dig "data" "state" "" $oldRecord) "open" -}}
-{{-     if not $fedPinNew -}}
-{{-       fail (printf "the record of the handover of the Vcluster in %s (the ConfigMap ending in -federation-handover) says open, so the child already runs child-sso-federation 0.6.0 or later, but childKrateo.ssoFederation.chart.version is lower: it stops here and never goes back (the old definitions would be registered again). Raise the pin again." $.Release.Namespace) -}}
-{{-     end -}}
-{{-     if not $kcInstaller -}}
-{{-       fail (printf "the record of the handover of the Vcluster in %s (the ConfigMap ending in -federation-handover) says open, so the child already runs child-sso-federation 0.6.0 or later, which runs only with childKrateo.keycloak.source installer (and the federation, the ingress domain and no OpenStack sign-in it needs), but this render is not that: it stops here and never goes back." $.Release.Namespace) -}}
-{{-     end -}}
+{{-   if not $kcInstaller -}}
+{{-     fail (printf "the record of the handover of the Vcluster in %s (the ConfigMap ending in -federation-handover) says open, so the child already runs child-sso-federation 0.6.0 or later, which runs only with childKrateo.keycloak.source installer (and the federation, the ingress domain and no OpenStack sign-in it needs), but this render is not that: it stops here and never goes back." $.Release.Namespace) -}}
 {{-   end -}}
 {{- end -}}
-{{- if and $ck.ssoFederation.enabled $kcInstaller (or $.Release.IsUpgrade $fedPinNew) -}}
+{{- /* The read is made whatever the pin and whatever the render is: chart-inspector renders as an install (IsUpgrade is false there) and derives the controller's rights from the calls it sees, so a read made only on an upgrade would never be granted. Only the stop on no answer depends on IsUpgrade. */ -}}
+{{- if and $ck.ssoFederation.enabled $kcInstaller -}}
 {{-   $liveList := lookup "composition.krateo.io/v0-37-9" "Vcluster" $.Release.Namespace "" -}}
 {{-   if and $.Release.IsUpgrade (not $liveList) -}}
 {{-     fail (printf "this render is an upgrade but the list of Vclusters in %s was not answered at all (an answered list carries its kind, even without items). It stops here instead of guessing whether child-sso-federation may go to 0.6.0 or later or must stay where it is." $.Release.Namespace) -}}
@@ -1195,6 +1195,9 @@ metadata:
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
+{{- if and $recOpen (not $fedGateOn) -}}
+{{-   $fedRecord = dict "state" "open" "reason" (dig "data" "reason" "the handover Job reported" $oldRecord) "definition" (dig "data" "definition" "" $oldRecord) "seenAt" (dig "data" "seenAt" "" $oldRecord) "name" $fedCmName -}}
+{{- end -}}
 {{- if $fedGateOn -}}
 {{-   if not $kcDh.enabled -}}
 {{-     fail "childKrateo.ssoFederation.chart.version is 0.6.0 or later with childKrateo.keycloak.source installer: that needs childKrateo.keycloak.definitionHandover.enabled, because the Keycloak application moves from the definitions of the earlier release to the installer's first. Switch it on (with installerRelease) or keep the pin below 0.6.0." -}}
@@ -1208,7 +1211,7 @@ metadata:
 {{-       range $cs := ($pod.status.containerStatuses | default list) -}}
 {{-         $term := dig "state" "terminated" dict $cs -}}
 {{-         $first := (index ((dig "message" "" $term) | splitList "\n") 0) -}}
-{{-         if and (or (eq (int (dig "exitCode" 1 $term)) 0) (and (not (hasKey $term "exitCode")) (eq (dig "reason" "" $term) "Completed"))) (regexMatch "^result=relabelled definition=[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $first) -}}
+{{-         if and (eq (int (dig "exitCode" 1 $term)) 0) (regexMatch "^result=relabelled definition=[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $first) -}}
 {{-           $podSeen = dict "definition" (trimPrefix "result=relabelled definition=" $first) "seenAt" (dig "finishedAt" "" $term) -}}
 {{-         end -}}
 {{-       end -}}

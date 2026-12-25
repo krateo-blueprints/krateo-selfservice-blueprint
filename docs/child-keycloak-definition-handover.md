@@ -51,6 +51,9 @@ handover Job has reported:
 - once the record says open, a lower pin or another source stops the render with a sentence, and the record is never dropped from the render;
   on an installer platform the live init list is read on an upgrade: a live list that already names 0.6.0 or later with a lower pin, a missing
   record or a record that is not open stops the render, so the render never goes back to 0.5.2;
+- the record is kept in the render as long as it says open, whatever the switches say (federation off included); the stop sentences are tied to
+  federation being on again;
+- the one case the host does not catch: the record deleted by hand, the source and the pin changed, all at once;
 - a list of Vclusters that was answered without this platform's Vcluster means it does not exist yet (a first installation that failed before it
   was created), and the render goes on, held; a list that got no answer at all stops it;
 - a deliberate rebuild of a child takes the ConfigMap with the release;

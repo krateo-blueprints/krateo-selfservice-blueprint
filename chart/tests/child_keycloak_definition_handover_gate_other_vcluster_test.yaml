@@ -64,7 +64,7 @@ kubernetesProvider:
         phase: Succeeded
         containerStatuses:
           - name: handover
-            state: {terminated: {reason: Completed, finishedAt: "2026-12-25T01:02:03Z", message: "result=relabelled definition=keycloak"}}
+            state: {terminated: {exitCode: 0.0, reason: Completed, finishedAt: "2026-12-25T01:02:03Z", message: "result=relabelled definition=keycloak"}}
 
 tests:
   - it: "gate closed, a Pod of another customer's vcluster says relabelled: held"
