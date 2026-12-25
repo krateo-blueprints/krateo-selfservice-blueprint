@@ -283,6 +283,10 @@
                     kinds: [Repository, PullRequest, RepoCustomPropertyValue]
                   github-provider-kog-config:
                     kinds: [Repository, PullRequest, RepoCustomPropertyValue]
+                  # No assistant is installed here: no analysis agent for alert-provider (empty = one open incident per alert, for a person).
+                  alert-provider:
+                    config:
+                      autopilotA2aUrl: ""
                   # The platform creates the checks namespace (see the init manifests).
                   incident-provider:
                     checks:
