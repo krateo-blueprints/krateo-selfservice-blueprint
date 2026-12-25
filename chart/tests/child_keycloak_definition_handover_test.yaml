@@ -163,7 +163,44 @@ tests:
   - it: "gate closed, the Pod says it stopped: held"
     documentSelector: {path: kind, value: Vcluster}
     kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet":
+          gvr: {group: apps, version: v1, resource: statefulsets}
+          namespaced: true
+        "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+        "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+        "v1/Pod": {gvr: {version: "v1", resource: "pods"}, namespaced: true}
       objects:
+        - apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: tenant-alpha
+            annotations: {krateo.io/tenant-username: owner-one}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: elsewhere}
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated, namespace: elsewhere}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            ingress-domain: cmp.example.test
+            os-interface: internal
+            underlay-mtu: "1460"
+            postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+            cluster-issuer: issuer
+            parent-sso-enabled: "true"
+            parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+            parent-sso-realm: krateo
+            parent-sso-client-configuration: keycloak-admin
+            parent-sso-group-configuration: keycloak-admin-groups
+            parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+            parent-sso-hook-realm: krateo-hook
+            parent-sso-hook-client-id: identity-lifecycle
+            parent-sso-hook-secret: identity-lifecycle-idp
+            parent-sso-hook-secret-key: clientSecret
         - apiVersion: v1
           kind: Pod
           metadata:
@@ -185,7 +222,44 @@ tests:
   - it: "gate closed, a Pod of another namespace of the child says relabelled: held"
     documentSelector: {path: kind, value: Vcluster}
     kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet":
+          gvr: {group: apps, version: v1, resource: statefulsets}
+          namespaced: true
+        "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+        "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+        "v1/Pod": {gvr: {version: "v1", resource: "pods"}, namespaced: true}
       objects:
+        - apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: tenant-alpha
+            annotations: {krateo.io/tenant-username: owner-one}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: elsewhere}
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated, namespace: elsewhere}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            ingress-domain: cmp.example.test
+            os-interface: internal
+            underlay-mtu: "1460"
+            postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+            cluster-issuer: issuer
+            parent-sso-enabled: "true"
+            parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+            parent-sso-realm: krateo
+            parent-sso-client-configuration: keycloak-admin
+            parent-sso-group-configuration: keycloak-admin-groups
+            parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+            parent-sso-hook-realm: krateo-hook
+            parent-sso-hook-client-id: identity-lifecycle
+            parent-sso-hook-secret: identity-lifecycle-idp
+            parent-sso-hook-secret-key: clientSecret
         - apiVersion: v1
           kind: Pod
           metadata:
@@ -207,7 +281,44 @@ tests:
   - it: "gate closed, a Pod of another Job says relabelled: held"
     documentSelector: {path: kind, value: Vcluster}
     kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet":
+          gvr: {group: apps, version: v1, resource: statefulsets}
+          namespaced: true
+        "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+        "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+        "v1/Pod": {gvr: {version: "v1", resource: "pods"}, namespaced: true}
       objects:
+        - apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: tenant-alpha
+            annotations: {krateo.io/tenant-username: owner-one}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: elsewhere}
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated, namespace: elsewhere}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            ingress-domain: cmp.example.test
+            os-interface: internal
+            underlay-mtu: "1460"
+            postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+            cluster-issuer: issuer
+            parent-sso-enabled: "true"
+            parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+            parent-sso-realm: krateo
+            parent-sso-client-configuration: keycloak-admin
+            parent-sso-group-configuration: keycloak-admin-groups
+            parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+            parent-sso-hook-realm: krateo-hook
+            parent-sso-hook-client-id: identity-lifecycle
+            parent-sso-hook-secret: identity-lifecycle-idp
+            parent-sso-hook-secret-key: clientSecret
         - apiVersion: v1
           kind: Pod
           metadata:
@@ -229,7 +340,44 @@ tests:
   - it: "gate open, the Pod of the handover Job says relabelled: the profile pin, no hold note"
     documentSelector: {path: kind, value: Vcluster}
     kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet":
+          gvr: {group: apps, version: v1, resource: statefulsets}
+          namespaced: true
+        "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+        "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+        "v1/Pod": {gvr: {version: "v1", resource: "pods"}, namespaced: true}
       objects:
+        - apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: tenant-alpha
+            annotations: {krateo.io/tenant-username: owner-one}
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: unrelated, namespace: elsewhere}
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: unrelated, namespace: elsewhere}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            ingress-domain: cmp.example.test
+            os-interface: internal
+            underlay-mtu: "1460"
+            postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+            cluster-issuer: issuer
+            parent-sso-enabled: "true"
+            parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+            parent-sso-realm: krateo
+            parent-sso-client-configuration: keycloak-admin
+            parent-sso-group-configuration: keycloak-admin-groups
+            parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+            parent-sso-hook-realm: krateo-hook
+            parent-sso-hook-client-id: identity-lifecycle
+            parent-sso-hook-secret: identity-lifecycle-idp
+            parent-sso-hook-secret-key: clientSecret
         - apiVersion: v1
           kind: Pod
           metadata:
