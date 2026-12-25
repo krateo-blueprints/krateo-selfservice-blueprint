@@ -21,6 +21,9 @@ metadata:
     {{- end }}
   annotations:
     krateo.io/title: {{ $c.title | default $c.id | quote }}
+    {{- with $c.titleKey }}
+    krateo.io/title-key: {{ . | quote }}
+    {{- end }}
     krateo.io/enforcement: rbac
 rules:
 {{- range $c.rules }}
