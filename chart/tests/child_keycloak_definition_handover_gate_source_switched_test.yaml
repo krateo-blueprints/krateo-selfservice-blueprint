@@ -1,5 +1,5 @@
 # childKrateo.keycloak.definitionHandover: the gate of the federation chart version, one fixture per suite.
-suite: child keycloak definition handover gate, source switched away with live 0.6.0
+suite: child keycloak definition handover gate, source switched away with the record open
 templates:
   - templates/vcluster.yaml
 release:
@@ -54,19 +54,13 @@ kubernetesProvider:
         parent-sso-hook-client-id: identity-lifecycle
         parent-sso-hook-secret: identity-lifecycle-idp
         parent-sso-hook-secret-key: clientSecret
-    - apiVersion: composition.krateo.io/v0-37-9
-      kind: Vcluster
-      metadata: {name: dev, namespace: tenant-alpha}
-      spec:
-        experimental:
-          deploy:
-            vcluster:
-              helm:
-                - {release: {name: installer-x}, chart: {version: "1.0.0"}}
-                - {release: {name: sso-federation}, chart: {version: "0.6.0"}}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: dev-federation-handover, namespace: tenant-alpha}
+      data: {state: open, reason: "the handover Job reported result=relabelled", definition: "keycloak", seenAt: "2026-12-25T01:02:03Z"}
 
 tests:
-  - it: "the source is switched to profile while the live list names 0.6.0: the render stops"
+  - it: "the source is switched to profile while the record says open: the render stops"
     release: {name: dev, namespace: tenant-alpha, upgrade: true}
     profile:
       childKrateo.keycloak.source: profile

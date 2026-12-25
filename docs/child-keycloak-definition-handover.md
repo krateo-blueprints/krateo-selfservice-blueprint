@@ -48,8 +48,9 @@ handover Job has reported:
   `seenAt` taken from the Pod), read at each render; once it says `open` it stays open whatever the Pod does later;
 - until then the init list carries 0.5.2, so it does not change and the child gets no new revision, and the Vcluster object carries the
   annotation `selfservice.krateo.io/federation-held`;
-- on an upgrade the live init list is read for every pin and source: a live list that already names 0.6.0 or later with a lower pin, another
-  source, a missing record or a record that is not open stops the render with a sentence, and the render never goes back to 0.5.2;
+- once the record says open, a lower pin or another source stops the render with a sentence, and the record is never dropped from the render;
+  on an installer platform the live init list is read on an upgrade: a live list that already names 0.6.0 or later with a lower pin, a missing
+  record or a record that is not open stops the render, so the render never goes back to 0.5.2;
 - a list of Vclusters that was answered without this platform's Vcluster means it does not exist yet (a first installation that failed before it
   was created), and the render goes on, held; a list that got no answer at all stops it;
 - a deliberate rebuild of a child takes the ConfigMap with the release;

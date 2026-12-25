@@ -1,5 +1,5 @@
 # childKrateo.keycloak.definitionHandover: the gate of the federation chart version, one fixture per suite.
-suite: child keycloak definition handover gate, other job
+suite: child keycloak definition handover gate, reason error
 templates:
   - templates/vcluster.yaml
 release:
@@ -32,6 +32,9 @@ kubernetesProvider:
     - apiVersion: v1
       kind: Pod
       metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: composition.krateo.io/v0-37-9
+      kind: Vcluster
+      metadata: {name: unrelated, namespace: elsewhere}
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: selfservice-platform, namespace: krateo-system}
@@ -51,11 +54,21 @@ kubernetesProvider:
         parent-sso-hook-client-id: identity-lifecycle
         parent-sso-hook-secret: identity-lifecycle-idp
         parent-sso-hook-secret-key: clientSecret
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: p6
+        namespace: tenant-alpha
+        labels: {app.kubernetes.io/name: keycloak-definition-handover, vcluster.loft.sh/namespace: krateo-system, vcluster.loft.sh/managed-by: dev}
+      status:
+        phase: Succeeded
+        containerStatuses:
+          - name: handover
+            state: {terminated: {reason: Error, finishedAt: "2026-12-25T01:02:03Z", message: "result=relabelled definition=keycloak"}}
 
 tests:
-  - it: "an upgrade whose list was answered without any Vcluster: it does not exist, the render goes on held"
+  - it: "gate closed, the container ended with reason Error although the message says relabelled: held"
     documentSelector: {path: kind, value: Vcluster}
-    release: {name: dev, namespace: tenant-alpha, upgrade: true}
     profile:
       childKrateo.keycloak.source: installer
       childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
@@ -64,3 +77,4 @@ tests:
       childKrateo.keycloak.definitionHandover.installerRelease: rel-one
     asserts:
       - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].chart.version', value: "0.5.2"}
+      - exists: {path: 'metadata.annotations["selfservice.krateo.io/federation-held"]'}
