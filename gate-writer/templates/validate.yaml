@@ -25,7 +25,9 @@
 {{- end }}
 {{- if .Values.check.enabled }}
 {{- $every := int (include "gate-writer.seconds" .Values.interval) }}
-{{- if lt (int .Values.check.staleAfterSeconds) (mul 3 $every) }}
-{{- fail (printf "gate-writer: check.staleAfterSeconds (%d) must be at least 3 times interval (%d s): the program writes its status once a round, and a limit nearer than that would call a healthy program stale" (int .Values.check.staleAfterSeconds) (mul 3 $every)) }}
+{{- $slow := add $every (int (include "gate-writer.seconds" .Values.roundDeadline)) (int (include "gate-writer.seconds" .Values.clientTimeout)) }}
+{{- $least := ternary $slow (mul 3 $every) (gt $slow (mul 3 $every)) }}
+{{- if lt (int .Values.check.staleAfterSeconds) $least }}
+{{- fail (printf "gate-writer: check.staleAfterSeconds (%d) must be at least %d s: the larger of 3 times interval and interval plus roundDeadline plus clientTimeout (the status is written once a round, and a healthy round that is slow can take that long); a limit nearer than that would call a healthy program stale" (int .Values.check.staleAfterSeconds) $least) }}
 {{- end }}
 {{- end }}

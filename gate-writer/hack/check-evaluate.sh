@@ -66,6 +66,10 @@ st '\"at\":\"yesterday\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'
 out=$(run); check "a status whose time is not a time is stale" "$(echo "$out" | line krateo.gate.writer | jq -c .result)" '"stale"'
 st '\"at\":\"2027-01-15T07:50:00Z\",\"abstained\":\"read slot x\",\"abstainingSince\":\"2027-01-15T07:40:00Z\",\"findings\":[]'
 out=$(run); check "an old status that says abstaining is stale first" "$(echo "$out" | line krateo.gate.writer | jq -c .result)" '"stale"'
+st '\"at\":\"2027-01-15T08:05:00Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'
+out=$(run); check "a status 5 minutes in the future (a wrong clock) is stale, never ok" "$(echo "$out" | line krateo.gate.writer | jq -c '[.result,.ageSeconds]')" '["stale",-300]'
+st '\"at\":\"2027-01-15T08:00:30Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'
+out=$(run); check "a status 30 seconds in the future is within the tolerance" "$(echo "$out" | line krateo.gate.writer | jq -c .result)" '"ok"'
 st '\"at\":\"2027-01-15T07:55:30Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'
 out=$(run); check "a status 270 seconds old is not yet stale" "$(echo "$out" | line krateo.gate.writer | jq -c .result)" '"ok"'
 out=$(STALE_AFTER=120 run); check "and the limit is a parameter" "$(echo "$out" | line krateo.gate.writer | jq -c .result)" '"stale"'
@@ -122,6 +126,7 @@ plant_one() { # name sed-expression: the cases that must kill it are named in th
   if cmp -s "$files/evaluate.jq" "$work/planted.jq"; then echo "FAIL control $1: the change did not apply"; fail=1; return; fi
   case "$1" in
     *stale*) st '\"at\":\"2027-01-15T07:50:00Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'; want='"stale"'; q='.result'; ev=krateo.gate.writer;;
+    *future*) st '\"at\":\"2027-01-15T08:05:00Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'; want='"stale"'; q='.result'; ev=krateo.gate.writer;;
     *invalid*) rec web 'not json {'; want='"invalid"'; q='.state'; ev=krateo.gate.record;;
     *missing*) slots3 ""; rm "$FIX/slot-krateo-bp-gate-slot-02.json"; want='1'; q='.missingSeen'; ev=krateo.gate.writer;;
   esac
@@ -130,6 +135,7 @@ plant_one() { # name sed-expression: the cases that must kill it are named in th
   status_ok; rec web "$G"; slots3 ""
 }
 plant_one "a stale status is read as ok" 's/\$age == null or \$age > \$staleAfter/false/'
+plant_one "a status from the future is read as ok" 's/ or \$age < -60//'
 plant_one "an invalid declaration is read as no gate" 's/select((declaration).ok | not)/select(false)/'
 plant_one "missing slots are not counted by the check" 's/(\$in.slots | map(select(.read == "missing")) | length) as \$missOwn/0 as $missOwn/'
 plant "a gate in no slot is read as placed" 's/else "notPlaced" end/else "placed" end/'

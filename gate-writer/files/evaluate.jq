@@ -7,7 +7,7 @@
 #   slots          [{name, read: ok|missing|unreadable, owner}]      (the policy of each slot, by name)
 #   records        {read: ok|unreadable, items: [{name, data}]}      (the ConfigMaps of the records namespace, name without prefix)
 # Nothing here copies a field it was not given. A thing that could not be read is its own result ("unreadable"), never "ok". A status that is old, or has no
-# time, is "stale", never "ok": a program that is stopped, crash-looping or hung leaves its last status behind, and that must not read as healthy.
+# time, or a time more than a minute ahead of the check's clock (a clock that is wrong), is "stale", never "ok": a program that is stopped, crash-looping or hung leaves its last status behind, and that must not read as healthy.
 
 def secs($t): (try ($t | fromdateiso8601) catch null);
 
@@ -30,7 +30,7 @@ def declaration:
 | ($w.status // {}) as $s
 | secs($s.at // "") as $at
 | (if $at == null then null else ($in.now - $at) end) as $age
-| ($w.read == "ok" and ($age == null or $age > $staleAfter)) as $stale
+| ($w.read == "ok" and ($age == null or $age > $staleAfter or $age < -60)) as $stale
 | (if $w.read == "unreadable" then "unreadable" elif $w.read == "absent" then "absent"
    elif $stale then "stale"
    elif (($s.abstained // "") != "") then "abstaining" else "ok" end) as $wres

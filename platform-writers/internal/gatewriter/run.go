@@ -169,15 +169,19 @@ func (w *Writer) round(ctx context.Context) (Round, []Slot) {
 		}
 	}
 	for _, a := range acts {
-		if err := w.apply(ctx, a); err != nil {
+		updated, err := w.apply(ctx, a)
+		// a slot that was updated is counted even when the step after it (the binding) failed: the gate IS in force then
+		if updated {
+			switch a.Kind {
+			case Write:
+				rd.Wrote++
+			case Clear:
+				rd.Cleared++
+			}
+		}
+		if err != nil {
 			rd.Abstained = err.Error()
 			break
-		}
-		switch a.Kind {
-		case Write:
-			rd.Wrote++
-		case Clear:
-			rd.Cleared++
 		}
 	}
 	rd.Findings = finds
@@ -194,18 +198,19 @@ func hasFinding(fs []Finding, reason, rec string) bool {
 	return false
 }
 
-func (w *Writer) apply(ctx context.Context, a Action) error {
+// apply does one action. updated says whether the slot's policy was really written (the binding step comes after it and can fail on its own).
+func (w *Writer) apply(ctx context.Context, a Action) (updated bool, err error) {
 	if a.Kind == Bind {
 		if err := w.fixBinding(ctx, a.Slot); err != nil {
-			return err
+			return false, err
 		}
 		serve.Log("info", "binding put back", "slot", a.Slot)
-		return nil
+		return false, nil
 	}
 	api := w.Core.AdmissionregistrationV1().ValidatingAdmissionPolicies()
 	vap, err := api.Get(ctx, a.Slot, metav1.GetOptions{})
 	if err != nil {
-		return kube.NewAbstain("read slot "+a.Slot, err)
+		return false, kube.NewAbstain("read slot "+a.Slot, err)
 	}
 	if vap.Annotations == nil {
 		vap.Annotations = map[string]string{}
@@ -221,13 +226,13 @@ func (w *Writer) apply(ctx context.Context, a Action) error {
 	}
 	vap.Annotations[AnnPrint] = Print(vap.Spec)
 	if _, err := api.Update(ctx, vap, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("update slot %s: %w", a.Slot, err)
+		return false, fmt.Errorf("update slot %s: %w", a.Slot, err)
 	}
 	if err := w.fixBinding(ctx, a.Slot); err != nil {
-		return err
+		return true, err
 	}
 	serve.Log("info", "slot written", "slot", a.Slot, "kind", string(a.Kind), "owner", a.Owner)
-	return nil
+	return true, nil
 }
 
 // fixBinding puts the slot's binding back to the fixed one, if it differs.

@@ -87,7 +87,7 @@ Everything in the spec is in the fingerprint, so a narrowed `resourceNames`, a s
 
 When anything it needs cannot be read (a slot, a binding, the records, the releases) the round changes nothing. The ConfigMap `gate-writer-status` is written on every round, also then: `at` is the time of the round, `tookMillis` how long its reads and writes took, `abstained` names the reason and `abstainingSince` the time the rounds began to abstain (it survives a restart of the program and is empty while rounds succeed). The program stays ready while abstaining, because existing gates keep working in the API server; the check therefore alerts when `abstainingSince` is older than `check.abstainAfterSeconds`, and when `at` itself is old (see the check below).
 
-A server that accepts a connection and never answers must not hang the program: one call takes at most `clientTimeout` (15 s) and one round at most `roundDeadline` (60 s). A round that runs into its deadline stops, abstains with that reason, writes its status (with a time limit of its own) and the next round starts after the interval. The client sends 20 requests a second: a round reads two objects per slot (policy and binding) and a few more, so 99 slots are about 200 reads.
+A server that accepts a connection and never answers must not hang the program: one call takes at most `clientTimeout` (15 s) and one round at most `roundDeadline` (60 s). A round that runs into its deadline stops, abstains with that reason, writes its status (with a time limit of its own) and the next round starts after the interval. When the deadline strikes in the middle of the writes, `wrote` and `cleared` count the slots that were really updated, and the next round writes the rest. The client sends 20 requests a second: a round reads two objects per slot (policy and binding) and a few more, so 99 slots are about 200 reads.
 
 ## A slot deleted by hand
 
@@ -113,7 +113,7 @@ Every line carries `run`, the id of the run (the Job's pod name). The check prin
 | `krateo.gate.record` | for every gate an approved record asks for: `placed`, `released` (the administrator's release is in force) or `notPlaced`; `state: invalid` for a record whose `approved.gate` cannot be used (not a JSON list of gates that each carry a `capability`, or the program reports `InvalidGate`); `result: unreadable` when a slot or the records could not be read |
 | `krateo.gate.run` | `result` `success`, or `unknown` when a part could not be read; and the facts the Alerts count: `stale`, `abstainedTooLong`, `slotsTrouble`, `notPlaced` (how many), `invalid` (how many), `unreadable` |
 
-A status is `stale`, never `ok`, when its `at` is older than `check.staleAfterSeconds` (300 by default; refused when below 3 times `interval`), is missing, or is not a time: a program that is stopped, crash-looping or hung leaves its last status behind.
+A status is `stale`, never `ok`, when its `at` is older than `check.staleAfterSeconds` (300 by default), is missing, is not a time, or is more than a minute ahead of the check's clock (a wrong clock would otherwise read as fresh for as long as it runs ahead): a program that is stopped, crash-looping or hung leaves its last status behind. The limit is refused when it is below the larger of 3 times `interval` and `interval` plus `roundDeadline` plus `clientTimeout` (105 s with the defaults), because a healthy round that is slow can take that long.
 
 | Alert | Fires | When |
 |---|---|---|

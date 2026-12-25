@@ -51,7 +51,7 @@ check:
   # seconds of abstaining that are a fault (the program abstains while anything it needs cannot be read; existing gates keep working)
   abstainAfterSeconds: 600
   # seconds after which the program's own status time is too old: the check reports `stale`, never ok (a stopped, crash-looping or hung program leaves its
-  # last status behind). At least 3 times `interval`.
+  # last status behind). At least the larger of 3 times `interval` and `interval` + `roundDeadline` + `clientTimeout`.
   staleAfterSeconds: 300
   # kubectl, jq and a shell, pinned by digest (the image clean-up-check runs)
   image:

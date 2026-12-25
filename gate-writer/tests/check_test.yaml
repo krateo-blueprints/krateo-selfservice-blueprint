@@ -133,12 +133,27 @@ tests:
     set: {check: {enabled: true, staleAfterSeconds: 60}, interval: 30s}
     template: templates/validate.yaml
     asserts:
-      - failedTemplate: {errorPattern: 'staleAfterSeconds \(60\) must be at least 3 times interval \(90 s\)'}
-  - it: three intervals exactly is allowed
-    set: {check: {enabled: true, staleAfterSeconds: 90}, interval: 30s}
+      - failedTemplate: {errorPattern: 'staleAfterSeconds \(60\) must be at least 105 s'}
+  - it: a slow healthy round is allowed for - the default limit holds with the default deadlines, and 105 s is exactly enough
+    set: {check: {enabled: true, staleAfterSeconds: 105}, interval: 30s}
     template: templates/check-cronjob.yaml
     asserts:
       - hasDocuments: {count: 1}
+  - it: a long round deadline raises the least limit - 300 s is too little with a 5 minute deadline
+    set: {check: {enabled: true, staleAfterSeconds: 300}, roundDeadline: 5m}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'staleAfterSeconds \(300\) must be at least 345 s'}
+  - it: and 345 s is enough with it
+    set: {check: {enabled: true, staleAfterSeconds: 345}, roundDeadline: 5m}
+    template: templates/check-cronjob.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+  - it: a long interval keeps the rule of three intervals
+    set: {check: {enabled: true, staleAfterSeconds: 150}, interval: 1m}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'staleAfterSeconds \(150\) must be at least 180 s'}
   - it: the stale limit reaches the check
     set: {check: {enabled: true, staleAfterSeconds: 400}}
     template: templates/check-cronjob.yaml
