@@ -87,11 +87,21 @@ networkPolicy:
   # 0 (0.0.0.0/0, ::/0, 1.2.3.4/0, 0::0/0 ...), which would open the pod to every address.
   # How the API server is named, an explicit choice: address (cidrs and/or to below; empty is refused) or port (port below alone, no
   # address; cidrs and to must be empty and port must not be 443). A lost address list never switches this.
+  #   cilium: a CiliumNetworkPolicy with toEntities kube-apiserver on apiServer.port, next to the standard rules, which then carry no API server
+  #   item. apiServer.port is REQUIRED here and is the API server's own port, the one in the EndpointSlice of the kubernetes Service
+  #   (kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].ports[0].port}'), not the Service's
+  #   443: Cilium compares the port after the Service is translated (measured on an OVH managed cluster: 443 alone is blocked, 6443 alone
+  #   reaches the API server through both). cidrs and to must be empty; the render is refused when the cluster does not serve cilium.io/v2
+  #   CiliumNetworkPolicy.
+  # With Cilium, `address` does not reach the API server (measured on kind and on one OVH managed cluster, Kubernetes 1.36). `port` reaches it
+  # and also opens that port to other pods. `cilium` reaches the API server and nothing else. List only port 6443 with `port`: adding 443
+  # also opens 443 to the internet.
   apiServerEgress: address
   apiServer:
     cidrs: []
     to: []
-    port: 443
+    # unset means 443 with address; required with cilium (see above); with port it must not be 443.
+    # port: 6443
 
 # Two Alerts per job (alerts.observability.krateo.io, read by the alert provider; they need the platform's log shipping):
 #   backup-copy-<job>-missing: no `"result":"ok"` line of the job in missingAfterHours hourly windows.

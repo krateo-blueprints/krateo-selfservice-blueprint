@@ -39,6 +39,11 @@ spec:
   policyTypes: [Egress]
   egress:
     - {{ include "blueprint-sandbox.dnsEgress" . | nindent 6 | trim }}
+{{- if eq (include "blueprint-sandbox.apiServerMode" .) "cilium" }}
+{{- $_ := include "blueprint-sandbox.apiServerRule" (dict "root" . "who" "the verdict Job") }}
+---
+{{ include "blueprint-sandbox.apiServerCilium" (dict "root" . "name" "sandbox-verdict-apiserver" "namespace" $v.namespace "selector" "matchLabels:\n  krateo.io/sandbox-role: verdict") }}
+{{- else }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -52,6 +57,7 @@ spec:
   policyTypes: [Egress]
   egress:
     - {{ include "blueprint-sandbox.apiServerRule" (dict "root" . "who" "the verdict Job") | nindent 6 | trim }}
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
