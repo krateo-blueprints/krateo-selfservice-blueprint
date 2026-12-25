@@ -1,0 +1,56 @@
+{{- if .Values.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gate-writer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+spec:
+  # One replica on purpose: while it is down nothing changes (existing gates keep working in the API server) and only new gates wait.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gate-writer
+  template:
+    metadata:
+      labels:
+        {{- include "gate-writer.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: gate-writer
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: gate-writer
+          image: {{ include "gate-writer.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/gate-writer"]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: GATE_SLOTS, value: {{ .Values.slots | quote }}}
+            - {name: GATE_INTERVAL, value: {{ .Values.interval | quote }}}
+            - {name: GATE_CLIENT_TIMEOUT, value: {{ .Values.clientTimeout | quote }}}
+            - {name: GATE_ROUND_DEADLINE, value: {{ .Values.roundDeadline | quote }}}
+            - {name: GATE_LEVELS, value: {{ include "gate-writer.levels" . | quote }}}
+            - {name: RECORD_NAMESPACE, value: {{ .Values.recordNamespace | quote }}}
+            - {name: RECORD_PREFIX, value: {{ .Values.recordPrefix | quote }}}
+          ports:
+            - {name: health, containerPort: 8081}
+          livenessProbe: {httpGet: {path: /healthz, port: health}}
+          readinessProbe: {httpGet: {path: /readyz, port: health}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+{{- end }}

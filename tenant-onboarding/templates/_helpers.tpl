@@ -168,3 +168,11 @@ A third source later (authn's Person object, state Blocked) is one more variable
 - name: noAccess
   expression: (variables.ledgered && !variables.ledgerExempt) || variables.marked
 {{- end -}}
+
+{{- /*
+The annotations of the person's namespace: the owner's name, and the account's issuer and subject id once known (a different pair is not
+written, only marked). The argument is more key/value pairs for every map literal (empty at defaults).
+*/}}
+{{- define "tenant-onboarding.nsAnnotations" -}}
+size(variables.pair) == 2 ? (variables.conflict ? {"krateo.io/tenant-username": variables.user, "krateo.io/tenant-account-issuer": variables.pair[0], "krateo.io/tenant-account-id": variables.pair[1], "krateo.io/tenant-account-conflict": "true"{{ . }}} : {"krateo.io/tenant-username": variables.user, "krateo.io/tenant-account-issuer": variables.pair[0], "krateo.io/tenant-account-id": variables.pair[1]{{ . }}}) : {"krateo.io/tenant-username": variables.user{{ . }}}
+{{- end }}

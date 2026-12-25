@@ -1,0 +1,99 @@
+{{- /*
+What the program may do, and nothing else:
+  - the slots: get and update on exactly the slot names (resourceNames). No create, no delete, no list, nothing on any other policy or binding,
+    so the platform's own gated entries are not in its reach through RBAC.
+  - the records: get and list ConfigMaps in the records namespace (read only), create Events there.
+  - its own namespace: get its releases ConfigMap, get and update its status ConfigMap, create Events.
+Nothing here writes to a record, a definition, a Secret or a ClusterRole.
+*/ -}}
+{{- if .Values.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gate-writer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ printf "gate-writer-%s" .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    resourceNames:
+      {{- range $i := until (int .Values.slots) }}
+      - {{ include "gate-writer.slot" (add1 $i) }}
+      {{- end }}
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "gate-writer-%s" .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ printf "gate-writer-%s" .Release.Namespace }}}
+subjects:
+  - {kind: ServiceAccount, name: gate-writer, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gate-writer-records
+  namespace: {{ .Values.recordNamespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gate-writer-records
+  namespace: {{ .Values.recordNamespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate-writer-records}
+subjects:
+  - {kind: ServiceAccount, name: gate-writer, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gate-writer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [gate-writer-releases]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [gate-writer-status]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gate-writer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate-writer}
+subjects:
+  - {kind: ServiceAccount, name: gate-writer, namespace: {{ .Release.Namespace }}}
+{{- end }}

@@ -1,0 +1,75 @@
+suite: gate-writer
+templates:
+  - templates/slots.yaml
+  - templates/rbac.yaml
+  - templates/deployment.yaml
+  - templates/state.yaml
+  - templates/validate.yaml
+tests:
+  - it: renders nothing by default
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/slots.yaml
+      - hasDocuments: {count: 0}
+        template: templates/rbac.yaml
+      - hasDocuments: {count: 0}
+        template: templates/deployment.yaml
+  - it: renders one policy and one binding per slot as hook objects, outside the release manifest
+    set: {enabled: true, slots: 3}
+    template: templates/slots.yaml
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: metadata.name, value: krateo-bp-gate-slot-01}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: krateo-bp-gate-slot-03}
+        documentIndex: 4
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "pre-install,pre-upgrade"}
+        documentIndex: 0
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "pre-install,pre-upgrade"}
+        documentIndex: 1
+      - notExists: {path: 'metadata.annotations["helm.sh/resource-policy"]'}
+        documentIndex: 0
+      - equal: {path: "spec.validationActions[0]", value: Deny}
+        documentIndex: 1
+  - it: names exactly the slots in the cluster rule and grants only get and update
+    set: {enabled: true, slots: 2}
+    template: templates/rbac.yaml
+    documentSelector: {path: kind, value: ClusterRole}
+    asserts:
+      - equal: {path: "rules[0].resourceNames", value: [krateo-bp-gate-slot-01, krateo-bp-gate-slot-02]}
+      - equal: {path: "rules[0].verbs", value: [get, update]}
+      - lengthEqual: {path: rules, count: 1}
+  - it: the records namespace gets read only plus events
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    asserts:
+      - equal: {path: metadata.name, value: gate-writer-records}
+        documentIndex: 3
+      - equal: {path: kind, value: Role}
+        documentIndex: 3
+      - equal: {path: "rules[0].verbs", value: [get, list]}
+        documentIndex: 3
+      - equal: {path: "rules[1].verbs", value: [create]}
+        documentIndex: 3
+  - it: refuses a level whose acr holds a space
+    set: {enabled: true, levels: {"urn:bad": {acr: "a b", group: g}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {}
+  - it: passes the levels to the program
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].command', value: ["/gate-writer"]}
+      - matchRegex: {path: 'spec.template.spec.containers[0].env[5].value', pattern: 'urn:krateo:loa:2'}
+  - it: the time limits reach the program
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="GATE_CLIENT_TIMEOUT")].value', value: 15s}
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="GATE_ROUND_DEADLINE")].value', value: 60s}
+  - it: a round deadline shorter than one call is refused
+    set: {enabled: true, clientTimeout: 30s, roundDeadline: 20s}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'roundDeadline must be at least clientTimeout'}

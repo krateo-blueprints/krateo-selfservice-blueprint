@@ -133,6 +133,20 @@ accountMarks:
   writers:
     - system:serviceaccount:kyverno:kyverno-background-controller
 
+# The account request a tenant namespace came from. ON: when the namespace is created, it names the request of the person's membership in the
+# annotation krateo.io/tenant-request-uid, once, only after the request has been read and agrees with the membership and the person. Nothing
+# is written for an existing namespace. Off by default: nothing is rendered or read. Needs one read-only Role in the namespace of the requests.
+# If the policy can't read the requests, no namespace is created until it can; the person's next sign-in creates it.
+# The Role and the rule come with the same switch; Helm applies the Role first.
+acceptedRequest:
+  enabled: false
+  # The one namespace that holds the account requests and their memberships.
+  namespace: krateo-access-requests
+  # The service account Kyverno's background controller runs as (granted the reads below, in that namespace only).
+  backgroundControllerServiceAccount:
+    name: kyverno-background-controller
+    namespace: kyverno
+
 kyvernoRbac:
   # Kyverno 1.19.2 reports a GeneratingPolicy ready only if its REPORTS controller can read the
   # trigger kind (kyverno/kyverno#18351, open). Grants it get/list/watch on Secrets. Turn off

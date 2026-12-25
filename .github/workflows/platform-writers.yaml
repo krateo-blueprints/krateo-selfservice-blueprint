@@ -1,0 +1,75 @@
+# The platform writers (platform-writers/): gofmt, vet, unit tests, the rule that commands do not import one another, and a build of the image
+# that does not push. The image is pushed by release.yaml on a tag, before the chart that references it is published.
+name: platform-writers
+
+on:
+  pull_request:
+    paths:
+      - "platform-writers/**"
+      - ".github/workflows/platform-writers.yaml"
+  push:
+    branches:
+      - main
+    paths:
+      - "platform-writers/**"
+      - ".github/workflows/platform-writers.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels that pull request's older in-progress runs of this workflow. Every other run (push to main, tag,
+# schedule, manual) has its own group keyed on the run id, so it never waits behind or cancels another run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: platform-writers/go.mod
+          cache-dependency-path: platform-writers/go.sum
+      - name: gofmt, vet and tests
+        working-directory: platform-writers
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::gofmt"; exit 1; }
+          go vet ./...
+          go test -count=1 -race ./...
+          for c in $(ls cmd); do CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/$c; done
+      - name: A command's own code is imported by no other command
+        working-directory: platform-writers
+        run: |
+          set -euo pipefail
+          bad=0
+          for c in $(ls cmd); do
+            for other in $(ls internal | grep -v '^shared$'); do
+              [ "$other" = "${c//-/}" ] && continue
+              # cmd/<c> may import internal/<c without hyphens> and internal/shared only; internal/<x> may not import internal/<y>
+              if grep -rn "platform-writers/internal/$other" cmd/$c; then echo "::error::cmd/$c imports internal/$other"; bad=1; fi
+            done
+          done
+          for x in $(ls internal | grep -v '^shared$'); do
+            for y in $(ls internal | grep -v '^shared$'); do
+              [ "$x" = "$y" ] && continue
+              if grep -rn "platform-writers/internal/$y" internal/$x; then echo "::error::internal/$x imports internal/$y"; bad=1; fi
+            done
+          done
+          exit $bad
+
+  # A build that does not push: it proves the Dockerfile and the multi-platform build, nothing is published.
+  image:
+    uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@8057cfba7e08f3cd13063be6c7775b69a44f9b17 # main 2026-12-16
+    permissions:
+      contents: read
+      packages: write
+    with:
+      modules: '[{"mod":"platform-writers","context":"platform-writers"}]'
+      push: false
