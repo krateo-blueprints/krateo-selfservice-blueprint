@@ -19,8 +19,8 @@ K=(kubectl --request-timeout=60s); fail=0
 ok(){ echo "PASS $*"; }; bad(){ echo "FAIL $*"; fail=1; }
 cleanup(){ "${K[@]}" delete -f /tmp/pl-policy.yaml --ignore-not-found >/dev/null 2>&1; "${K[@]}" delete ns "$T" "$U" --ignore-not-found --wait=true >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-sed 's/CHART_VERSION/0.0.0/' "$here/Chart.yaml" >/dev/null
-helm template ta "$here" --show-only templates/pods.yaml > /tmp/pl-policy.yaml || { echo "FAIL: render"; exit 1; }
+stamped="$(mktemp -d)"; cp -R "$here" "$stamped/ta"; sed -i.bak "s/CHART_VERSION/0.0.0-ci/g" "$stamped/ta/Chart.yaml"; rm -f "$stamped/ta/Chart.yaml.bak"   # the chart in the checkout carries the placeholder
+helm template ta "$stamped/ta" --show-only templates/pods.yaml > /tmp/pl-policy.yaml || { echo "FAIL: render"; exit 1; }
 if [ "${NEGATIVE_CONTROL:-}" = 1 ]; then sed -i.b "s/variables.platform + '-edge'/variables.platform + '-edgeX'/" /tmp/pl-policy.yaml; echo "negative control: the edge rule compares with the wrong name"; fi
 "${K[@]}" create ns "$T" >/dev/null; "${K[@]}" label ns "$T" krateo.io/tenant=true >/dev/null; "${K[@]}" create ns "$U" >/dev/null
 for n in "$T" "$U"; do

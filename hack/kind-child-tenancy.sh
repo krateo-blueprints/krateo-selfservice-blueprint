@@ -17,7 +17,7 @@
 #   B5  carol (member AND tenant): administrator, and she also gets a namespace. The owner (member only) gets none.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-docker.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 base_ref="${BASE_REF:?BASE_REF must be the commit whose render is the baseline of today}"
 work="$(mktemp -d)"; kc="$work/kubeconfig"; export HELM_CONFIG_HOME="$work/h/c" HELM_CACHE_HOME="$work/h/ca" HELM_DATA_HOME="$work/h/d"
 fails=0; T0=$(date +%s)

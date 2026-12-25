@@ -17,7 +17,8 @@ K=(kubectl --request-timeout=60s); fail=0; P=/tmp/nn-policy.yaml; EARLY=nn-proof
 ok(){ echo "PASS $*"; }; bad(){ echo "FAIL $*"; fail=1; }
 cleanup(){ "${K[@]}" delete -f "$P" --ignore-not-found >/dev/null 2>&1; "${K[@]}" delete clusterrolebinding nn-proof-plain --ignore-not-found >/dev/null 2>&1; "${K[@]}" delete clusterrole nn-proof-plain --ignore-not-found >/dev/null 2>&1; "${K[@]}" delete ns "$EARLY" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-helm template ta "$here" --show-only templates/namespaces.yaml > "$P" || { echo "FAIL: render"; exit 1; }
+stamped="$(mktemp -d)"; cp -R "$here" "$stamped/ta"; sed -i.bak "s/CHART_VERSION/0.0.0-ci/g" "$stamped/ta/Chart.yaml"; rm -f "$stamped/ta/Chart.yaml.bak"   # the chart in the checkout carries the placeholder
+helm template ta "$stamped/ta" --show-only templates/namespaces.yaml > "$P" || { echo "FAIL: render"; exit 1; }
 if [ "${NEGATIVE_CONTROL:-}" = 1 ]; then sed -i.b "s/ \&\& !object.metadata.name.startsWith('x-')//" "$P"; echo "negative control: the rule checks only -x-"; fi
 try(){ # name extra-args -> output of a server-side dry-run create
   "${K[@]}" create namespace "$1" --dry-run=server "${@:2}" 2>&1 || true; }

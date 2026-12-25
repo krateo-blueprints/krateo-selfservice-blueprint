@@ -35,6 +35,7 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [child-substrate-upgrade](./child-substrate-upgrade.md) — where a child's vcluster, Kubernetes, etcd and CoreDNS are pinned, and the upgrade order
 - [instance-name](./instance-name.md) — the platform name: a name another customer already uses is refused at render
 - [child-storage-class](./child-storage-class.md) — the StorageClass of a new platform's volumes: one platform key, new platforms only, what an existing one keeps
+- [tenant-network-isolation](./tenant-network-isolation.md) — the network rules between the tenants of one customer platform, what the render refuses, the order of switching on and off
 - [child-keycloak-one-source](./child-keycloak-one-source.md) — moving a child's Keycloak and its Postgres operator to the installer's keycloak feature: ownership, CloudNativePG and Keycloak upgrades, rollback
 - [configuration](./configuration.md) — every form field and static value: the
   vcluster substrate, the child installer lineage, the catalog blueprints, ingress,

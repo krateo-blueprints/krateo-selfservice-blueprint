@@ -21,7 +21,8 @@ cleanup() {
   "${K[@]}" delete clusterrole cl-proof-writer --ignore-not-found >/dev/null 2>&1
 }
 trap cleanup EXIT
-helm template ta "$here" --show-only templates/compositions.yaml --set "platformWriters.serviceAccountNamespaces={$P}" --set "platformWriters.accounts={system:serviceaccount:$P:installer-core-provider}" > /tmp/cl-policy.yaml || { echo "FAIL: render"; exit 1; }
+stamped="$(mktemp -d)"; cp -R "$here" "$stamped/ta"; sed -i.bak "s/CHART_VERSION/0.0.0-ci/g" "$stamped/ta/Chart.yaml"; rm -f "$stamped/ta/Chart.yaml.bak"   # the chart in the checkout carries the placeholder
+helm template ta "$stamped/ta" --show-only templates/compositions.yaml --set "platformWriters.serviceAccountNamespaces={$P}" --set "platformWriters.accounts={system:serviceaccount:$P:installer-core-provider}" > /tmp/cl-policy.yaml || { echo "FAIL: render"; exit 1; }
 if [ "${NEGATIVE_CONTROL:-}" = ns ]; then
   python3 -I - <<'Y'
 s = open('/tmp/cl-policy.yaml').read()

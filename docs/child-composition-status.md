@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Child composition status (a child is just another composition: its images and health, read from the pods it syncs to the host)
-description: How the SelfserviceKrateo composition carries status.runningImages, status.runningImagesByComposition and status.childPlatform, all read from the pods vcluster syncs into the composition's own host namespace; the ten statusDataTemplate entries as one component entry file the installer must carry, the RBAC identity and grant, the 403 a tenant gets for another namespace, and what the host cannot see. Replaces the reader-kubeconfig design.
+description: How the SelfserviceKrateo composition carries status.runningImages, status.runningImagesByComposition and status.childPlatform, all read from the pods vcluster syncs into the composition's own host namespace; the eleven statusDataTemplate entries as one component entry file the installer must carry, the RBAC identity and grant, the 403 a tenant gets for another namespace, and what the host cannot see. Replaces the reader-kubeconfig design.
 tags: [status, restaction, statusDataTemplate, images, health, vcluster, rbac]
 timestamp: 2026-12-13T00:00:00Z
 ---
@@ -74,8 +74,8 @@ The portal route `selfservice-status` already reads carries two more annotations
 The SelfserviceKrateo CompositionDefinition is owned by the platform installer (a Helm-managed object of the parent's
 installer release, with `krateo.io/tier: catalog`). This chart does not render it: `chart/compositiondefinition.yaml` is the release
 asset for registering the chart by hand and carries no `apiRef`. What the installer registers it with, `apiRef`
-(`selfservice-status`), `upgradePolicy` and all ten `statusDataTemplate` entries (`url`, `plan`, `expiresAt`, `assistant`,
-`assistantReason`, `health`, `runningImages`, `runningImagesByComposition`, `childPlatform`, `childAccess`), is one file:
+(`selfservice-status`), `upgradePolicy` and all eleven `statusDataTemplate` entries (`url`, `plan`, `expiresAt`, `assistant`,
+`assistantReason`, `health`, `runningImages`, `runningImagesByComposition`, `childPlatform`, `childAccess`, `tenantIsolation`), is one file:
 `selfservice-status/component-entry/selfservice-krateo.component-entry.yaml`,
 attached to every release as `selfservice-krateo.component-entry.yaml`. **The installer must carry that file as it is.** Without it a
 new installation has no status block and the portal shows no address, plan or expiry for a tenant. Each `schema` in it is required

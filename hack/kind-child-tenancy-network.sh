@@ -12,11 +12,11 @@
 #   usage: kind-child-tenancy-network.sh before  measure the chart as it is; fails only if a CONTROL fails (the alice -> bob cells are results)
 #
 # On a throw-away kind cluster created and deleted inside this script. Made-up people only (alice, bob); no sign-ins, no credentials leave
-# the machine. Needs kind, kubectl, helm, docker, jq. Env: KIND_NODE_IMAGE (default docker.io/kindest/node pinned by digest).
+# the machine. Needs kind, kubectl, helm, docker, jq. Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node pinned by digest).
 set -uo pipefail
 mode="${1:-before}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-docker.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 VC=0.37.9
 work="$(mktemp -d)"; kc="$work/host.kubeconfig"; vkc="$work/child.kubeconfig"
 fails=0; T0=$(date +%s); TABLE=""

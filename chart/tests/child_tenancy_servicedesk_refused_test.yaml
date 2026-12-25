@@ -64,4 +64,4 @@ tests:
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'childKrateo.serviceDesk.requesterGroups lists child:alpha.dev:tenant, the tenant group of this platform'
+          errorPattern: 'childKrateo.serviceDesk.requesterGroups lists the tenant group of this platform'

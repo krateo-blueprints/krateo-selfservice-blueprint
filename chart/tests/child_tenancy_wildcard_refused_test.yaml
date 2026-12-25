@@ -64,4 +64,4 @@ tests:
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'child-tenancy-compositions: entry "\*" must be the plural of a kind'
+          errorPattern: 'child-tenancy-compositions: every entry must be the plural of a kind'

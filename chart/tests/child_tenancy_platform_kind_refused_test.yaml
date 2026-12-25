@@ -64,4 +64,4 @@ tests:
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'entry "selfservicekrateoes" is refused'
+          errorPattern: 'child-tenancy-compositions: the platform''s own kind is not allowed in this list'

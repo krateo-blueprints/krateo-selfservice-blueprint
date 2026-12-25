@@ -31,7 +31,7 @@ jobs:
           version: v3.19.0
 
       - name: Create a cluster
-        run: kind create cluster --wait 180s
+        run: kind create cluster --image mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 180s
 
       - name: The rule on a real apiserver
         run: bash tenant-admission/hack/pod-labels-proof.sh

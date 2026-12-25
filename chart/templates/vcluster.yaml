@@ -302,7 +302,7 @@ GONE under vcluster's syncer.
 {{-   if and $parentSSO $parentSSO.tenancy -}}
 {{-     range $sdGroups -}}
 {{-       if has . ($parentSSO.tenantClaimGroups | default list) -}}
-{{-         fail (printf "childKrateo.serviceDesk.requesterGroups lists %s, the tenant group of this platform (platform key child-tenancy-tenants). List administrators' groups only." .) -}}
+{{-         fail "childKrateo.serviceDesk.requesterGroups lists the tenant group of this platform (platform key child-tenancy-tenants). List administrators' groups only." -}}
 {{-       end -}}
 {{-     end -}}
 {{-   end -}}
@@ -649,7 +649,7 @@ GONE under vcluster's syncer.
        person's Secret stripped or renamed while they are off would be refused after they come back on. expiredCredentials.strip is not set by this chart and must stay off
        until exact names are on and authn has restarted once. The child installer must declare both keys: 0.3.784 does. */ -}}
 {{-   if semverCompare "<0.3.800-0" $ck.installer.version -}}
-{{-     fail (printf "child-tenancy-tenants needs childKrateo.installer.version >= 0.3.800 (exactUsernames and tenant-onboarding.tenantGroups are declared there); it is %s." $ck.installer.version) -}}
+{{-     fail "child-tenancy-tenants needs childKrateo.installer.version >= 0.3.800 (exactUsernames and tenant-onboarding.tenantGroups are declared there)." -}}
 {{-   end -}}
 {{-   if not $otlp -}}
 {{-     $tenancyValues = printf "%s\n  authn:\n    exactUsernames:\n      enabled: true" $tenancyValues -}}

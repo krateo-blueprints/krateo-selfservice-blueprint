@@ -1,3 +1,11 @@
+---
+type: Decision
+title: Network rules between the tenants of a customer platform
+description: Which pods are tenants of a customer platform, which rules each tenant gets, what the render refuses, the order of switching the platform key on and off, and the checks.
+tags: [tenancy, networkpolicy, child, platform-key, vcluster]
+timestamp: 2026-12-25T00:00:00Z
+---
+
 # Network rules between the tenants of a customer platform
 
 The people of a customer platform run their workloads as pods in the customer's ONE host namespace, next to the platform's own pods. With the platform

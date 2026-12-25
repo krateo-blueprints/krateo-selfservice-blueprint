@@ -11,10 +11,10 @@ each one must be as it was. Other labels and every other field are untouched.
 */}}
 {{- $groups := toJson .Values.platformWriters.groups -}}
 {{- range .Values.platformWriters.groups -}}
-{{-   if not (or (hasPrefix "system:" .) (hasPrefix "krateo:" .)) -}}{{- fail (printf "platformWriters.groups: %q does not begin with system: or krateo:. authn refuses those two prefixes from an identity source, any other name is a weak anchor" .) -}}{{- end -}}
+{{-   if not (or (hasPrefix "system:" .) (hasPrefix "krateo:" .)) -}}{{- fail "platformWriters.groups: every name must begin with system: or krateo:. authn refuses those two prefixes from an identity source, any other name is a weak anchor" -}}{{- end -}}
 {{- end -}}
 {{- range .Values.platformWriters.accounts -}}
-{{-   if not (regexMatch "^system:serviceaccount:[a-z0-9-]+:[a-z0-9.-]+$" .) -}}{{- fail (printf "platformWriters.accounts: %q must be system:serviceaccount:<namespace>:<name>" .) -}}{{- end -}}
+{{-   if not (regexMatch "^system:serviceaccount:[a-z0-9-]+:[a-z0-9.-]+$" .) -}}{{- fail "platformWriters.accounts: every entry must be system:serviceaccount:<namespace>:<name>" -}}{{- end -}}
 {{- end -}}
 {{- $accounts := toJson .Values.platformWriters.accounts -}}
 {{- /* the controllers: system:serviceaccount:<ns>:<plural>-<version> (a dedicated one, version like v1-8-70) or cdc-pool-<pool>; full username, anchored */ -}}

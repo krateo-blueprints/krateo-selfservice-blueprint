@@ -803,10 +803,10 @@ tenantClaimGroups: {{ list $tclaim | toJson }}
 {{-   $e = trim $e -}}
 {{-   if $e -}}
 {{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $e) -}}
-{{-       fail (printf "krateo-system/selfservice-platform child-tenancy-compositions: entry %q must be the plural of a kind of the composition.krateo.io group (a-z, 0-9, -); a wildcard is refused" $e) -}}
+{{-       fail "krateo-system/selfservice-platform child-tenancy-compositions: every entry must be the plural of a kind of the composition.krateo.io group (a-z, 0-9, -); a wildcard is refused" -}}
 {{-     end -}}
 {{-     if has $e (list "selfservicekrateoes" "selfservicekrateos" "selfservicekrateo") -}}
-{{-       fail (printf "krateo-system/selfservice-platform child-tenancy-compositions: entry %q is refused: the platform's own kind is not allowed in this list. The list is empty by default; an empty list allows no kinds." $e) -}}
+{{-       fail "krateo-system/selfservice-platform child-tenancy-compositions: the platform's own kind is not allowed in this list. The list is empty by default; an empty list allows no kinds." -}}
 {{-     end -}}
 {{-     $comps = append $comps $e -}}
 {{-   end -}}

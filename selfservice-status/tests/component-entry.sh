@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# The component entry the platform installer registers SelfserviceKrateo with (apiRef, upgradePolicy and the ten statusDataTemplate
+# The component entry the platform installer registers SelfserviceKrateo with (apiRef, upgradePolicy and the eleven statusDataTemplate
 # entries) is ONE file: selfservice-status/component-entry/selfservice-krateo.component-entry.yaml. It is attached to every release
 # as the asset selfservice-krateo.component-entry.yaml (release.yaml, job release-assets). This script is its test:
 #
-#   a. every one of the ten expressions equals its tests/*-expression.jq file, ignoring white space and the outer ${ }; there are exactly
-#      ten entries, each forPath maps to one file, and no file is left over;
+#   a. every one of the eleven expressions equals its tests/*-expression.jq file, ignoring white space and the outer ${ }; there are exactly
+#      eleven entries, each forPath maps to one file, and no file is left over;
 #   b. the five portal-route expressions (url, plan, expiresAt, assistant, assistantReason) are run with jq against the portal route the
 #      chart really renders (the matchSnapshot entries of the chart/tests suites that fake the cluster: assistant on, off for each of the
 #      three reasons, a trial with its expiry date), and against NO route, which gives empty strings, not an error; the five
@@ -71,7 +71,7 @@ ok()  { [ "${QUIET:-}" = 1 ] || echo "ok   $*"; }
 verify() { # <entry file> <tests dir> <docs dir> <release.yaml>; counts failures in $fails
   local e="$1" td="$2" dd="$3" rel="$4" p f got want n
 
-  # (a) ten entries, each equal to its .jq file
+  # (a) eleven entries, each equal to its .jq file
   n=$(yq '.statusDataTemplate | length' "$e")
   [ "$n" = 11 ] && ok "a: eleven statusDataTemplate entries" || bad "a: $n statusDataTemplate entries, want 11"
   got=$(yq '.statusDataTemplate[].forPath' "$e" | sort | tr '\n' ' ')
