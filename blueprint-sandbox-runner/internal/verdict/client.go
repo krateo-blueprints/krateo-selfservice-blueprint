@@ -130,6 +130,9 @@ func Words(reasons []string) string {
 // ErrRedirectRefused is wrapped when the server redirected to an address that is not https while TLS is on.
 var ErrRedirectRefused = errors.New("redirect refused")
 
+// ErrTooManyRedirects is wrapped when the server redirected more than the shared limit (5) times, every time to https.
+var ErrTooManyRedirects = errors.New("too many redirects")
+
 // ErrCertMissing is wrapped by LoadCA when the CA file is not there.
 var ErrCertMissing = errors.New("certificate missing")
 
@@ -169,7 +172,10 @@ func TLSClient(base *http.Client, pool *x509.CertPool) *http.Client {
 	// with TLS on only an https redirect is followed, the same rule the chart puller uses.
 	cl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if err := pull.HTTPSOnlyRedirect(req, via); err != nil {
-			return errors.Join(ErrRedirectRefused, err)
+			if req.URL.Scheme != "https" {
+				return errors.Join(ErrRedirectRefused, err)
+			}
+			return errors.Join(ErrTooManyRedirects, err) // https, so the other rule of the shared check: more than 5
 		}
 		return nil
 	}
@@ -184,6 +190,8 @@ func TLSRefusal(err error) error {
 	switch {
 	case errors.Is(err, ErrRedirectRefused):
 		return errors.New("the server redirected to an address that is not https: the redirect was not followed and no login was sent to it")
+	case errors.Is(err, ErrTooManyRedirects):
+		return errors.New("the server redirected more than 5 times: the redirects were not followed further")
 	case errors.As(err, &unknown):
 		return errors.New("the server's certificate is not signed by the CA certificate (ca.crt) this Job trusts")
 	case errors.As(err, &host):

@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -221,4 +222,44 @@ func TestPlantedControlWithoutTheCheckTheRedirectIsFollowed(t *testing.T) {
 	require.Error(t, ferr) // the plain server answers 500
 	require.EqualValues(t, 1, plainCalls.Load(), "without the check the plain server IS called")
 	require.EqualValues(t, 1, withLogin.Load(), "and it receives the login")
+}
+
+// A chain of https redirects is followed (up to the limit); a longer one is refused with its own sentence, not the one about http.
+func httpsRedirectChain(t *testing.T, ca testCA, hops int, seen *atomic.Int32) *httptest.Server {
+	inner := handler(t, 200, passBody, seen)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, _ := strconv.Atoi(r.URL.Query().Get("hop"))
+		if n < hops {
+			q := r.URL.Query()
+			q.Set("hop", strconv.Itoa(n+1))
+			http.Redirect(w, r, r.URL.Path+"?"+q.Encode(), http.StatusFound)
+			return
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{ca.serverCert(t, "127.0.0.1")}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestTLSFollowsAShortChainOfHTTPSRedirects(t *testing.T) {
+	ca := newCA(t, "test-ca")
+	var seen atomic.Int32
+	srv := httpsRedirectChain(t, ca, 3, &seen)
+	err, _ := runTLS(t, srv.URL, caFile(t, ca.pem))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, seen.Load())
+}
+
+func TestTLSTooLongAChainOfRedirectsHasItsOwnSentence(t *testing.T) {
+	ca := newCA(t, "test-ca")
+	var seen atomic.Int32
+	srv := httpsRedirectChain(t, ca, 50, &seen)
+	err, logs := runTLS(t, srv.URL, caFile(t, ca.pem))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "the server redirected more than 5 times")
+	require.NotContains(t, err.Error(), "not https")
+	require.Contains(t, logs.String(), "redirected more than 5 times")
+	require.EqualValues(t, 0, seen.Load())
 }
