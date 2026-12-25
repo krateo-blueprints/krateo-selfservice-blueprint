@@ -30,6 +30,9 @@ kubernetesProvider:
       kind: StatefulSet
       metadata: {name: unrelated, namespace: elsewhere}
     - apiVersion: v1
+      kind: Pod
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
       kind: ConfigMap
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
