@@ -268,15 +268,22 @@ GONE under vcluster's syncer.
 {{- $serviceDeskFeature := "" -}}
 {{- $serviceDeskOwned := "" -}}
 {{- $serviceDeskValues := "" -}}
-{{- /* The OpenStack component is registered with the statusDataTemplate of its release (chart/files/openstack-status-data.yaml, one copy, vendored
-       from the release's compositiondefinition-openstack.yaml): it projects status.url and status.urlLabel, which the portal's "open" button reads,
-       and the health, credentialDrift and credentialRotation fields. The copy names the release it came from and is passed only when that is the
-       version the platform registers (childKrateo.openstack.version); any other version is registered as it always was, because its release may not
-       write these fields. hack/check-openstack-status-data.py (CI) holds the copy equal to its release and to the registered default. */ -}}
-{{- $osData := .Files.Get "files/openstack-status-data.yaml" | fromYaml -}}
+{{- /* The OpenStack component is registered with the statusDataTemplate of its release (chart/files/openstack-status-data/<version>.yaml, one file per OpenStack
+       version, each vendored from the release's compositiondefinition-openstack.yaml): it projects status.url and status.urlLabel, which the portal's "open" button
+       reads, and the health, credentialDrift and credentialRotation fields (and, from 0.3.82, ticketing.queue). The file passed is the one of the version the platform
+       registers (childKrateo.openstack.version), exactly and no other, so the chart and the profile can move in either order. A version with no file is registered without
+       the fields, as it always was (its release may not write them), and the Vcluster says so in the annotation selfservice.krateo.io/openstack-status: the render never stops
+       for it. hack/check-openstack-status-data.py (CI) holds every file equal to its release and the registered default version to have one. */ -}}
+{{- $osVersion := $ck.openstack.version | toString -}}
+{{- $osData := dict -}}
+{{- if regexMatch "^[0-9A-Za-z][0-9A-Za-z.+-]*$" $osVersion -}}
+{{-   $osData = .Files.Get (printf "files/openstack-status-data/%s.yaml" $osVersion) | fromYaml | default dict -}}
+{{- end -}}
 {{- $osStatusData := "" -}}
-{{- if eq ($osData.version | toString) ($ck.openstack.version | toString) -}}
+{{- $osStatusMissing := true -}}
+{{- if and $osData.statusDataTemplate (eq ($osData.version | toString) $osVersion) -}}
 {{-   $osStatusData = printf "\n    statusDataTemplate:%s" (toYaml $osData.statusDataTemplate | nindent 4) -}}
+{{-   $osStatusMissing = false -}}
 {{- end -}}
 {{- $serviceDeskComponent := "" -}}
 {{- $sdVerifyId := "" -}}
@@ -1610,6 +1617,10 @@ metadata:
     # The platform parts this child is meant to run, for the status (docs/child-cause.md): childPlatform counts a part that has no pod
     # as not ready, and health names it. They follow the features: all three belong to features.portal; "-" means none expected.
     selfservice.krateo.io/expected-parts: {{ if $ck.features.portal }}"frontend,authn,snowplow"{{ else }}"-"{{ end }}
+    {{- /* Only for an OpenStack version the chart carries no status fields for (files/openstack-status-data/), so a platform on a carried version renders as it always did. */}}
+    {{- if $osStatusMissing }}
+    selfservice.krateo.io/openstack-status: "The OpenStack addresses are not available for this OpenStack version."
+    {{- end }}
     {{- /* Only with a class asked or applied, so a platform without one renders as it always did. */}}
     {{- if or $sc.asked $sc.applied }}
     selfservice.krateo.io/storage-class: {{ dict "asked" $sc.asked "applied" $sc.applied "reason" $sc.reason | toJson | quote }}

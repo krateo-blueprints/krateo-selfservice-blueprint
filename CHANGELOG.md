@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+## 0.2.173
+
+### Changed
+
+- **Incidents stay open on platforms without assistants.** While a platform's assistants are off, the child installer gets an empty analysis address for alert-provider (`componentValues.alert-provider.config.autopilotA2aUrl`): one open incident per alert, for a person, and no analysis. With the assistants on nothing is written, and the key is taken out of an installer object that had it, so a platform that gets assistants later uses the installer's address.
+- **The OpenStack component registered in a customer's child is 0.3.82.** `childKrateo.openstack.version` and the status fields vendored from its release (`chart/files/openstack-status-data/`) move from 0.3.77 to 0.3.82; the release adds one status field, `ticketing.queue` (the name of the help desk queue of the composition).
+- **The child's OpenStack status fields follow the OpenStack version.** The chart carries one status-fields file per OpenStack version (0.3.77 and 0.3.82, each equal to its release) and passes the file of the version the platform registers, so the OpenStack addresses and the health fields of a child's Openstack object are there with either version, whichever of the chart and the platform setting moves first; `ticketing.queue` only with 0.3.82. For a version with no file the child is registered without the fields as before, and the Vcluster carries the annotation `selfservice.krateo.io/openstack-status` saying that the OpenStack addresses are not available for this OpenStack version. CI holds every file equal to its release and requires a file for the registered version.
+
 ## 0.2.172
 
 - **Going back to 0.2.171 leaves customer platforms created under 0.2.172 not Ready until the next forward step; the membership itself isn't touched.** So create no new customer platform until 0.2.172 has settled.
