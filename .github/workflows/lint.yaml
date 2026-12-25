@@ -469,6 +469,10 @@ jobs:
       - name: announcements filter tests
         run: bash announcements/tests/filters.sh
 
+      # Authoritative. The capability title keys these charts set exist in the portal's catalogue, with the same English text.
+      - name: capability title keys exist in the portal catalogue
+        run: python3 hack/check-title-keys.py
+
       # Authoritative. break-glass's admin-page list RESTAction, rendered, then run with jq against grant lists: one row per grant,
       # a grant with no phase is Requested, the gateway-route line only on an Active grant, newest first, bounded.
       - name: break-glass filter tests

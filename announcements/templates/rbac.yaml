@@ -57,6 +57,9 @@ metadata:
     {{- end }}
   annotations:
     krateo.io/title: Read announcements
+    {{- with .Values.tenantCapability.titleKey }}
+    krateo.io/title-key: {{ . | quote }}
+    {{- end }}
     krateo.io/enforcement: rbac
 rules:
   - apiGroups: [selfservice.krateo.io]
