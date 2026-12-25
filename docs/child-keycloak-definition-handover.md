@@ -34,3 +34,20 @@ child-sso-federation applied with `keycloak.source: installer` (the floor releas
 definition is removed or changes version.
 
 Checked by `hack/check-definition-handover.sh` (every stop leaves zero changes) and `chart/tests/child_keycloak_definition_handover_test.yaml`.
+
+## The gate for child-sso-federation 0.6.0
+
+A federation release from 0.6.0 refuses to render while the Keycloak application still belongs to the definitions of the earlier release.
+Inside a child a refused render of a release with two or more revisions is retried every few seconds and rolled back each time, so the
+refusal is not a safe stop. The platform therefore writes a pin of 0.6.0 or later into a child's init list only once that platform's own
+handover Job has reported:
+
+- the Job's Pod (vcluster syncs it to the platform's namespace on the host) has a container termination message `result=relabelled`;
+- until then the init list carries 0.5.2, so it does not change and the child gets no new revision, and the Vcluster object carries the
+  annotation `selfservice.krateo.io/federation-held`;
+- nothing readable (no Pod, no answer to the lookup, another message) keeps the gate closed;
+- every platform goes through the Job, a new one too;
+- a pin of 0.6.0 or later with source installer needs `definitionHandover.enabled`; the render refuses it otherwise.
+
+The Job writes its verdict, `result=relabelled definition=<name>` or `result=stopped reason=<first reason>`, in every outcome. An admin of a
+child can write the same message from a Job of their own; that opens the gate for that child only.
