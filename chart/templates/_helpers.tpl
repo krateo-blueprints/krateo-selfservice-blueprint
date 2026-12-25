@@ -652,10 +652,89 @@ break fails the render. Group strings, not object names: no object of this chart
 {{- $groups := splitList "," (include "selfservice-krateo.adminGroups" $) -}}
 {{- $sso := include "selfservice-krateo.parentSSO" $ | fromYaml -}}
 {{- if $sso -}}{{- $groups = concat $groups ($sso.claimGroups | default list) -}}{{- end -}}
+{{- if $sso -}}{{- $groups = concat $groups ($sso.adminClaimGroups | default list) -}}{{- end -}}
 {{- if not $groups -}}
 {{-   fail "the list of administrator groups is empty" -}}
 {{- end -}}
 {{- $groups | toJson -}}
+{{- end -}}
+
+{{/*
+parent-sso-admin-group (platform key, OPTIONAL, default "off"): whether a customer's platform has a second group, child:<owner>.<instance>:admin,
+next to child:<owner>.<instance>:member. "off": the render is exactly what it was without the key. "both": the group is made, the owner is put
+into it (the same account the owner's member membership is bound to), and the child admits both groups as administrators and as sign-in groups; nobody
+loses a right. Platform-owned, read from krateo-system/selfservice-platform, never from .Values. Emits "off" or "both"; any other value fails the render.
+*/}}
+{{- define "selfservice-krateo.adminGroupStage" -}}
+{{- $p := dict -}}
+{{- with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $v := include "selfservice-krateo.platformKey" (list $ $p "parent-sso-admin-group") | default "off" | toString -}}
+{{- if not (has $v (list "off" "both")) -}}
+{{-   fail "krateo-system/selfservice-platform parent-sso-admin-group must be \"off\" or \"both\"" -}}
+{{- end -}}
+{{- $v -}}
+{{- end -}}
+
+{{/*
+The owner's membership of the admin group (parent-sso-admin-group "both"): takes (list <root> <parentSSO settings> <ownerMembership result as a dict>)
+and emits JSON, null while the stage is off or no owner membership is written. The object is <objectName>-admin. An existing one keeps exactly
+the fields it has (the identity fields of a live membership cannot be changed); a new one is bound to the same account as the owner's member
+membership (its account id when that route is on, else its recorded name with expectedUserId). Only the owner is ever put into the group here:
+whoever else should administer a customer's platform is added by a person on the groups page.
+*/}}
+{{- define "selfservice-krateo.adminMembership" -}}
+{{- $root := index . 0 -}}
+{{- $sso := index . 1 -}}
+{{- $om := index . 2 -}}
+{{- $out := dict -}}
+{{- if $sso.adminGroup -}}
+{{-   $name := printf "%s-admin" $sso.objectName -}}
+{{-   $live := lookup "identity.krateo.io/v1alpha1" "GroupMembership" $root.Release.Namespace $name -}}
+{{-   if $live -}}
+{{-     $out = dict "name" $name "noLabel" true -}}
+{{-     if dig "spec" "accountId" "" $live -}}{{- $_ := set $out "accountId" (dig "spec" "accountId" "" $live) -}}
+{{-     else -}}
+{{-       $_ := set $out "username" (dig "spec" "username" "" $live) -}}
+{{-       if dig "spec" "expectedUserId" "" $live -}}{{- $_ := set $out "expectedUserId" (dig "spec" "expectedUserId" "" $live) -}}{{- end -}}
+{{-     end -}}
+{{-   else -}}
+{{-     $src := $om.new | default $om.old -}}
+{{-     if $src -}}
+{{-       $out = dict "name" $name "noLabel" true -}}
+{{-       if $src.accountId -}}{{- $_ := set $out "accountId" $src.accountId -}}
+{{-       else if $src.expectedUserId -}}
+{{-         $_ := set $out "username" $src.username -}}{{- $_ := set $out "expectedUserId" $src.expectedUserId -}}
+{{-       else if $om.accountId -}}
+{{- /* an older owner membership holds the name alone: the id the namespace records is the guard, as for a new member membership */ -}}
+{{-         $_ := set $out "username" $src.username -}}{{- $_ := set $out "expectedUserId" $om.accountId -}}
+{{-       else -}}
+{{-         fail "admin group: the owner's membership carries neither an account id nor an expected user id, so the owner cannot be put into the admin group; the render stops" -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- ternary $out nil (gt (len $out) 0) | toJson -}}
+{{- end -}}
+
+{{/*
+The state of the owner's admin membership, for the Vcluster annotation selfservice.krateo.io/admin-group: "" while the stage is off, else
+"owner=proven" when the membership <objectName>-admin is read live as Member for the account it was made for (status.phase Member, status.member
+true, status.userId equal to its accountId or expectedUserId), else "owner=not-proven". A read that answers nothing is not-proven, never proven.
+*/}}
+{{- define "selfservice-krateo.adminGroupState" -}}
+{{- $sso := include "selfservice-krateo.parentSSO" . | fromYaml -}}
+{{- if and $sso $sso.adminGroup -}}
+{{-   $live := lookup "identity.krateo.io/v1alpha1" "GroupMembership" .Release.Namespace (printf "%s-admin" $sso.objectName) -}}
+{{-   $want := "" -}}
+{{-   if $live -}}{{- $want = dig "spec" "accountId" (dig "spec" "expectedUserId" "" $live) $live | toString -}}{{- end -}}
+{{-   if and $live $want (eq (dig "status" "phase" "" $live) "Member") (eq (toString (dig "status" "member" "" $live)) "true") (eq (dig "status" "userId" "" $live) $want) -}}
+owner=proven
+{{-   else -}}
+owner=not-proven
+{{-   end -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
@@ -783,6 +862,18 @@ claimGroup: {{ $claim | quote }}
 claimGroups: {{ list (trimPrefix "/" $claim) (printf "/%s" (trimPrefix "/" $claim)) | toJson }}
 {{- else }}
 claimGroups: {{ list $claim | toJson }}
+{{- end }}
+{{- if ne (include "selfservice-krateo.adminGroupStage" .) "off" }}
+adminGroup: {{ printf "child:%s:admin" $tn | quote }}
+{{- /* the same forms as claimGroup(s), for the admin group */}}
+{{- $aclaim := printf "child:%s:admin" $tn -}}
+{{- if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}{{- $aclaim = printf "/%s" $aclaim -}}{{- end }}
+adminClaimGroup: {{ $aclaim | quote }}
+{{- if eq (include "selfservice-krateo.groupsDualForm" .) "true" }}
+adminClaimGroups: {{ list (trimPrefix "/" $aclaim) (printf "/%s" (trimPrefix "/" $aclaim)) | toJson }}
+{{- else }}
+adminClaimGroups: {{ list $aclaim | toJson }}
+{{- end }}
 {{- end }}
 clientId: {{ printf "child-%s" $tn | quote }}
 objectName: {{ printf "child-%s" $tn | quote }}

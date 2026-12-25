@@ -43,6 +43,21 @@ spec:
     namespace: krateo-system
   realm: {{ $sso.realm | quote }}
   name: {{ $sso.group | quote }}
+{{- if $sso.adminGroup }}
+---
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakGroup
+metadata:
+  name: {{ printf "%s-admin" $sso.objectName }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  configurationRef:
+    name: {{ $sso.groupConfiguration | quote }}
+    namespace: krateo-system
+  realm: {{ $sso.realm | quote }}
+  name: {{ $sso.adminGroup | quote }}
+{{- end }}
 ---
 apiVersion: keycloak.ogen.krateo.io/v1
 kind: KeycloakClient
@@ -141,6 +156,35 @@ spec:
       namespace: krateo-system
       key: {{ $sso.hookSecretKey | quote }}
 {{- end }}
+{{- end }}
+{{- $am := include "selfservice-krateo.adminMembership" (list . $sso $om) | fromJson }}
+{{- if $am }}
+---
+apiVersion: identity.krateo.io/v1alpha1
+kind: GroupMembership
+metadata:
+  name: {{ $am.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+{{- if hasKey $am "accountId" }}
+  accountId: {{ $am.accountId | quote }}
+{{- else }}
+  username: {{ $am.username | quote }}
+{{- if hasKey $am "expectedUserId" }}
+  expectedUserId: {{ $am.expectedUserId | quote }}
+{{- end }}
+{{- end }}
+  group: {{ $sso.adminGroup | quote }}
+  identityProvider:
+    type: keycloak
+    baseURL: {{ $sso.hookURL | quote }}
+    realm: {{ $sso.hookRealm | quote }}
+    clientID: {{ $sso.hookClientID | quote }}
+    clientSecretRef:
+      name: {{ $sso.hookSecret | quote }}
+      namespace: krateo-system
+      key: {{ $sso.hookSecretKey | quote }}
 {{- end }}
 {{- $os := include "selfservice-krateo.openstackSso" . | fromYaml }}
 {{- if $os }}
