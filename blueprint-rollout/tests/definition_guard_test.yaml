@@ -1,0 +1,120 @@
+suite: blueprint-rollout definition delete guard
+templates:
+  - templates/definition-guard.yaml
+  - templates/definition-guard-rbac.yaml
+tests:
+  - it: renders nothing by default
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders nothing when exemptUsers is set but the guard is off
+    set:
+      definitionGuard: {enabled: false, exemptUsers: [system:serviceaccount:installer:step]}
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders one policy and one ClusterRole when on
+    set:
+      definitionGuard: {enabled: true}
+    asserts:
+      - template: templates/definition-guard.yaml
+        isKind: {of: ValidatingPolicy}
+      - template: templates/definition-guard-rbac.yaml
+        isKind: {of: ClusterRole}
+
+  - it: the policy denies, fails closed, runs at admission only and matches the delete of a definition and nothing else
+    set:
+      definitionGuard: {enabled: true}
+    template: templates/definition-guard.yaml
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal: {path: spec.evaluation.admission.enabled, value: true}
+      - equal: {path: spec.evaluation.background.enabled, value: false}
+      - equal: {path: spec.autogen.validatingAdmissionPolicy.enabled, value: false}
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [core.krateo.io]
+              apiVersions: ["*"]
+              operations: [DELETE]
+              resources: [compositiondefinitions]
+
+  - it: the admission timeout is the value, 10 seconds by default
+    template: templates/definition-guard.yaml
+    set:
+      definitionGuard: {enabled: true}
+    asserts:
+      - equal: {path: spec.webhookConfiguration.timeoutSeconds, value: 10}
+
+  - it: the admission timeout follows definitionGuard.timeoutSeconds
+    template: templates/definition-guard.yaml
+    set:
+      definitionGuard: {enabled: true, timeoutSeconds: 25}
+    asserts:
+      - equal: {path: spec.webhookConfiguration.timeoutSeconds, value: 25}
+
+  - it: no account is exempt by default
+    template: templates/definition-guard.yaml
+    set:
+      definitionGuard: {enabled: true}
+    asserts:
+      - equal:
+          path: spec.matchConditions
+          value:
+            - name: not-exempt
+              expression: '!(request.userInfo.username in [])'
+
+  - it: the exempt accounts are matched by exact name in the webhook's own match conditions
+    template: templates/definition-guard.yaml
+    set:
+      definitionGuard: {enabled: true, exemptUsers: ["system:serviceaccount:installer:step", "ops-a"]}
+    asserts:
+      - equal:
+          path: spec.matchConditions
+          value:
+            - name: not-exempt
+              expression: '!(request.userInfo.username in ["system:serviceaccount:installer:step","ops-a"])'
+
+  - it: the refusal is one fixed sentence that ends with the rule number and holds no field of the request but the count
+    template: templates/definition-guard.yaml
+    set:
+      definitionGuard: {enabled: true}
+    asserts:
+      - matchRegex: {path: 'spec.validations[0].messageExpression', pattern: 'A blueprint.s definition can.t be deleted while applications of it exist \(" \+ string\(size\(variables\.apps\)\) \+ " left\)\.'}
+      - matchRegex: {path: 'spec.validations[0].messageExpression', pattern: '\[rule 71\]"\n?'}
+      - notMatchRegex: {path: 'spec.validations[0].messageExpression', pattern: 'metadata\.(name|namespace)|userInfo'}
+
+  - it: the ClusterRole lists, and nothing else, and has no right on Secrets
+    template: templates/definition-guard-rbac.yaml
+    set:
+      definitionGuard: {enabled: true}
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [composition.krateo.io]
+              resources: ["*"]
+              verbs: [list]
+            - apiGroups: [core.krateo.io]
+              resources: [compositiondefinitions]
+              verbs: [list]
+      - equal:
+          path: metadata.labels["rbac.kyverno.io/aggregate-to-admission-controller"]
+          value: "true"
+
+  - it: refuses a wildcard in exemptUsers
+    template: templates/definition-guard.yaml
+    set:
+      definitionGuard: {enabled: true, exemptUsers: ["system:serviceaccount:*"]}
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses a timeout above 30 seconds
+    template: templates/definition-guard.yaml
+    set:
+      definitionGuard: {enabled: true, timeoutSeconds: 31}
+    asserts:
+      - failedTemplate: {}

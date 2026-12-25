@@ -654,6 +654,12 @@ jobs:
           set -euo pipefail
           # The checksum-verified CLI the tenant-onboarding step extracted.
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-rollout/hack/kyverno-test.sh
+      # Authoritative. The optional definition delete guard (templates/definition-guard.yaml): its cases, then each rule removed in turn (every case set must fail).
+      - name: blueprint-rollout definition delete guard (cases and controls)
+        run: |
+          set -euo pipefail
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-rollout/hack/kyverno-definition-guard-test.sh
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-rollout/hack/kyverno-definition-guard-controls.sh
       # Authoritative. blueprint-sandbox: strict lint, a plain render with the defaults and with the release gate's
       # ci values, and a package that carries neither ci/ nor tests/.
       - name: blueprint-sandbox helm lint --strict and render

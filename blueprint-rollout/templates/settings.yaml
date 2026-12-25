@@ -28,3 +28,4 @@ data:
   approverGroups: {{ .Values.approverGroups | toJson | quote }}
   gatedActionLevels: {{ .Values.gatedActions.levels | keys | sortAlpha | toJson | quote }}
   decide.reject: "true"
+  activeRules: {{ include "blueprint-rollout.activeRules" . | quote }}
