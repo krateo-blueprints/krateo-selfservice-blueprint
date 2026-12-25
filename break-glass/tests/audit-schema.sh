@@ -11,7 +11,7 @@
 #   3. a planted broken record (the same record with its outcome removed) FAILS the check (exit 1), so a pass above means something.
 # Two cases of the suite send records that this check must refuse, on purpose, and tests/audit.sh does not keep them for it: a names file
 # with scope_name switched off (a record without a key the library requires on every grant step), and a decision whose grant names nobody
-# (the grant policy makes that state unreachable; the controller sends no acted_by, never a guess; the library has no marker for it on a
+# (the grant policy makes that state unreachable; the controller sends no acted_by, never a guess; the library offers no way to mark it on a
 # denial). They are listed in the output below so that nobody reads "all passed" as "all of the suite's records".
 # A violation line names a key and a reason, never a value, so printing it leaks nothing.
 set -uo pipefail
