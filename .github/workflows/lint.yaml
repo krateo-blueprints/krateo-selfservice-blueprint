@@ -654,6 +654,12 @@ jobs:
           set -euo pipefail
           # The checksum-verified CLI the tenant-onboarding step extracted.
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-rollout/hack/kyverno-test.sh
+      # Authoritative. The optional definition delete guard (templates/definition-guard.yaml): its cases, then each rule removed in turn (every case set must fail).
+      - name: blueprint-rollout definition delete guard (cases and controls)
+        run: |
+          set -euo pipefail
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-rollout/hack/kyverno-definition-guard-test.sh
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-rollout/hack/kyverno-definition-guard-controls.sh
       # Authoritative. blueprint-sandbox: strict lint, a plain render with the defaults and with the release gate's
       # ci values, and a package that carries neither ci/ nor tests/.
       - name: blueprint-sandbox helm lint --strict and render
@@ -884,8 +890,8 @@ jobs:
       - name: platform keys declared and documented
         run: python3 hack/check-platform-keys.py
 
-      # Authoritative. The statusDataTemplate the child's OpenStack component is registered with (chart/files/openstack-status-data.yaml) equals the one in the release it
-      # names (compositiondefinition-openstack.yaml), and that release is the registered OpenStack version. The self-test plants a wrong version and a wrong entry.
+      # Authoritative. The statusDataTemplate the child's OpenStack component is registered with (one file per version, chart/files/openstack-status-data/<version>.yaml) equals the one in the
+      # release it names (compositiondefinition-openstack.yaml), and the registered OpenStack version has a file. The self-test plants a wrong version, a wrong entry and a missing file.
       - name: openstack status data equals its release (hack/check-openstack-status-data.py)
         run: |
           python3 hack/check-openstack-status-data.py

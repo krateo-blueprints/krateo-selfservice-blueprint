@@ -254,7 +254,7 @@ spec:
       chart: openstack
       kind: Openstack
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: 0.3.77
+      version: 0.3.82
     operators:
       cnpg:
         name: cloudnative-pg
