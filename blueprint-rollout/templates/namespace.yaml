@@ -17,3 +17,16 @@ metadata:
   labels:
     app.kubernetes.io/part-of: krateo-blueprint-rollout
 {{- end }}
+{{- if and .Values.valuesGuard.enabled .Values.createValuesNamespace }}
+---
+{{- /* The namespace of the typed sandbox test values (blueprint-sandbox chart, valuesGuard): a namespace of its own, so the record namespace holds records only.
+Kept on uninstall, like the record namespace. */}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.valuesNamespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-rollout
+{{- end }}

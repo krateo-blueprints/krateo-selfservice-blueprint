@@ -1,0 +1,122 @@
+# While the assistants are off the analysis address is written empty: alert-provider's mode for no agent. With assistants on the key is not
+# written (and is taken out of an installer object that had it).
+suite: the child installer is told no analysis agent exists while the assistants are off
+templates:
+  - templates/ingress.yaml
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childKrateo.ingress.domain: cmp.example.test
+  childKrateo.ingress.clusterIssuer: issuer
+  # The installer is helm[0] of the Vcluster only without the federation releases ahead of it.
+  childKrateo.ssoFederation.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+tests:
+  - it: assistants off - the address is written, empty, in one alert-provider node
+    profile:
+      childKrateo.installer.version: "0.3.973"
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n  alert-provider:\n    config:\n      autopilotA2aUrl: ""\n'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'autopilotA2aUrl: ""[\s\S]*\n  alert-provider:'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '  - alert-provider'
+
+  - it: assistants off - the incident-provider node is unchanged and still follows
+    profile:
+      childKrateo.installer.version: "0.3.984"
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'autopilotA2aUrl: ""\n  # The platform creates the checks namespace \(see the init manifests\)\.\n  incident-provider:\n    checks:\n      createNamespace: false\n    closedReason:'
+
+  - it: assistants off, at the lowest installer the chart accepts - the key is written
+    profile:
+      childKrateo.installer.version: "0.3.854"
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n  alert-provider:\n    config:\n      autopilotA2aUrl: ""\n'
+
+  - it: assistants on - the address is not written and the key is taken out of an object that had it
+    set:
+      childKrateo.agents.enabled: true
+      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+      childKrateo.agents.clientKey: not-a-key
+    profile:
+      childKrateo.installer.version: "0.3.984"
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'autopilotA2aUrl: ""'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n  alert-provider:'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\ncomponentValuesUnset:\n  - alert-provider\.config\.autopilotA2aUrl\n'
+
+  - it: assistants on at installer 0.3.854 - the unset is written once, with no other entry
+    set:
+      childKrateo.agents.enabled: true
+      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+      childKrateo.agents.clientKey: not-a-key
+    profile:
+      childKrateo.installer.version: "0.3.854"
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\ncomponentValuesUnset:\n  - incident-provider\.closedReason\n  - alert-provider\.config\.autopilotA2aUrl\n'

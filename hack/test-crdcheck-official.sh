@@ -14,7 +14,7 @@ cat > "$tmp/docker" <<'S'
 # the API server's CEL cost refusal (exit 1).
 mount="" chart="" def=""
 while [ $# -gt 0 ]; do case "$1" in -v) mount="${2%%:*}"; shift;; --chart) chart="${2#/w/}"; shift;; --definition) def="${2#/w/}"; shift;; esac; shift; done
-out() { printf '{\n  "coreProviderVersion": "2.13.187",\n  "error": "%s"\n}\n' "$1"; }
+out() { printf '{\n  "coreProviderVersion": "2.13.192",\n  "error": "%s"\n}\n' "$1"; }
 cost='spec.versions[0].schema.openAPIV3Schema.properties[spec].properties[jobs].x-kubernetes-validations[0].rule: Forbidden: estimated rule cost exceeds budget by factor of 1.9x (try simplifying the rule, or adding maxItems, maxProperties, and maxLength where arrays, maps, and strings are used)'
 denied() { out "reading chart: stat /w/$1: permission denied"; exit 2; }
 # the image's user is neither the owner nor in the group: the directory and the file need the "other" read bit
@@ -28,9 +28,9 @@ P
 [ -f "$mount/$chart" ] || { out "reading chart: stat /w/$chart: no such file or directory"; exit 2; }
 if tar -xzOf "$mount/$chart" --wildcards '*/Chart.yaml' | grep -q CHART_VERSION; then out "CHART_VERSION left in the package"; exit 2; fi
 case "$chart" in planted.tgz)
-  case "$STUB_MODE" in blind) echo '{"coreProviderVersion":"2.13.187","crd":"x"}'; exit 0;; unreadable-planted) denied "$chart";; wrong-reason) out "getting spec schema: something else"; exit 1;; *) out "$cost"; exit 1;; esac;; esac
+  case "$STUB_MODE" in blind) echo '{"coreProviderVersion":"2.13.192","crd":"x"}'; exit 0;; unreadable-planted) denied "$chart";; wrong-reason) out "getting spec schema: something else"; exit 1;; *) out "$cost"; exit 1;; esac;; esac
 [ -n "$def" ] && [ ! -f "$mount/$def" ] && { out "reading definition: no such file"; exit 2; }
-case "$STUB_MODE" in good|blind|unreadable-planted|wrong-reason) echo '{"coreProviderVersion":"2.13.187","crd":"x"}'; exit 0;; refuse) out "$cost"; exit 1;; usage) out "deriving GVK from chart: no values.schema.json"; exit 2;; esac
+case "$STUB_MODE" in good|blind|unreadable-planted|wrong-reason) echo '{"coreProviderVersion":"2.13.192","crd":"x"}'; exit 0;; refuse) out "$cost"; exit 1;; usage) out "deriving GVK from chart: no values.schema.json"; exit 2;; esac
 S
 chmod +x "$tmp/docker"
 fails=0

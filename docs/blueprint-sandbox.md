@@ -63,6 +63,7 @@ Install it after `blueprint-rollout`, with the same `approverGroups`, `recordNam
 | `runNamespacePrefix` | `bp-sbx-` | run namespaces are `<prefix><runId>`; every namespace with this prefix is protected |
 | `config.namespace`, `config.name` | `krateo-system`, `blueprint-rollout` | the rollout ConfigMap the result is written to |
 | `recordPrefix`, `recordNamespace` | `blueprint-record-`, `krateo-blueprint-records` | the records read |
+| `valuesNamespace` | `krateo-blueprint-sandbox-values` | where the typed test values live, a namespace of their own; must match the `blueprint-rollout` chart |
 | `approverGroups` | `["admins"]` | who may start a run |
 | `delegatedGroup` | `krateo:principal:delegated` | a caller carrying it may neither start a run nor write the typed test values, whatever else it carries. A credential that carries `delegatedGroup` (default `krateo:principal:delegated`, the group authn puts on a credential issued to act for a person) is never an approver, whatever other groups it carries: approving is a person's decision, and an agent only prepares it. authn guarantees that a person's own sign-in never carries this group and that the level group is never put on such a credential; this check is the second safeguard. Requires authn 0.82.0 or later. |
 | `tenantUsername` | `sandbox-test` | the `krateo.io/tenant-username` of every run namespace |
@@ -122,7 +123,7 @@ The portal creates the request under the admin's own identity, so the chart gran
 OFF by default (`valuesGuard.enabled: false`): nothing below renders, no policy, no create right, no marker. When on, a rollout approver
 can type the values a blueprint is tested with in the portal, instead of only the chart's own `sandbox-values.yaml`.
 
-**The object.** One ConfigMap per blueprint, `blueprint-sandbox-values-<blueprint>` in `recordNamespace`, with ONE data key `values.yaml`
+**The object.** One ConfigMap per blueprint, `blueprint-sandbox-values-<blueprint>` in `valuesNamespace` (default `krateo-blueprint-sandbox-values`), with ONE data key `values.yaml`
 of at most 4800 bytes (under the 4882-byte limit of CEL's `yaml.parse`). Approvers already hold `get` and `patch` on every ConfigMap of
 that namespace; the guard is what limits what they write there.
 
@@ -147,7 +148,7 @@ namespace controller and the garbage collector, and an object an administrator d
 | `not-a-map` | the document parses and is not a map. Empty or comments only is allowed (no typed values) |
 | `too-deep` | nested more than 16 levels (refused, never skipped) |
 | `stamp-forged` | a stamp is not what the platform sets |
-| `create-name` | an approver CREATES any ConfigMap in the namespace other than `blueprint-sandbox-values-<blueprint>`, except a record `blueprint-record-<name>`, which the record guard alone judges. An administrator who is an approver is held to the same rule. Needs no step-up |
+| `create-name` | an approver CREATES any ConfigMap in the namespace other than `blueprint-sandbox-values-<blueprint>`. An administrator who is an approver is held to the same rule. Needs no step-up |
 
 **No message carries a typed value.** The guard's own messages name neither the blueprint nor a key path, and never a value; the one text that is not ours, the evaluator's, is measured to quote the document only for the constructs `not-plain-yaml` refuses (every other parse error carries a line number and no content), and `hack/kyverno_cases.py` fails any case whose document holds the marker `UNIQMARK` if it comes back in the output. The runner redacts every typed value (raw lines and parsed strings of four characters or more) from its log and from the error it logs: a schema `pattern` error and a YAML error do quote them, and a test (`typed_redact_test.go`) holds a control that proves it.
 
@@ -191,7 +192,7 @@ the stub never reads typed values, so a stub run never claims any).
   lets it change only its own reason, phase and chart-hash annotations), nothing is written to a ConfigMap, and typed values written while a test
   runs do not reach it. The runner reads them once, at the start; a stamped run with no bytes is `typed-missing` (a failure, never a silent pass).
   The bytes are at most 4800 and are no secret (the credential check refuses what looks like one), so an annotation is the right size and place.
-* The background controller reads the values object with a Role in the record namespace that allows `get` on ConfigMaps there and nothing else
+* The background controller reads the values object with a Role in the values namespace that allows `get` on ConfigMaps there and nothing else
   (`krateo-sandbox-read-typed-values`); no ConfigMap right is added cluster-wide and none is a write right. The namespace belongs to
   `blueprint-rollout`: the Role is rendered when it exists (a `lookup`) or `valuesGuard.rolloutRules` is `assumed`, so a sandbox chart installed
   first renders no Role, a run then cannot read the values and fails, and the next upgrade adds the Role.
@@ -204,7 +205,9 @@ the stub never reads typed values, so a stub run never claims any).
 * Old runner image with new charts: the release that builds the runner sets `runner.typedValues`, and the image tag is this chart's version, so they
   move together (`tests/typed_values_test.yaml`).
 
-**The approvers' create right.** RBAC cannot restrict a name on `create`, so the guard is the only limit on which ConfigMap an approver may create in `recordNamespace`. The Role `blueprint-sandbox-approver-create` (`create` on `configmaps`, one RoleBinding per group in `approverGroups`) is therefore rendered by THIS chart, only with `valuesGuard.enabled` and only while the guard policy `krateo-sandbox-values` and the record namespace are in the cluster (a `lookup` at install or upgrade time; `valuesGuard.rolloutRules: assumed` skips the lookups for a rendering applied by another tool). On a first install the guard is not yet in the cluster, so the right appears with the next upgrade. `blueprint-rollout` renders no create right, so installing the two charts in either order never opens a create right without the guard. Switching off removes the right with the guard, in the same upgrade.
+**A namespace of its own.** The sandbox test's values live in a namespace of their own, `valuesNamespace`, and the record namespace holds records only, so a person who is later given `get` on the records does not reach the typed values. `blueprint-rollout` renders the namespace (kept on uninstall, `createValuesNamespace`) and the approvers' `get` and `patch` there, with `valuesGuard.enabled`; this chart renders the approvers' `create` and the background controller's `get`. Approvers hold in the values namespace exactly the rights they hold in the record namespace plus `create`, and no right on the record namespace beyond what `blueprint-rollout` grants. A `blueprint-sandbox-values-*` object left in the record namespace by a previous version is never read (neither by the run policy nor by approval rule 18b), and `blueprint-rollout` refuses to create or change one there; delete it, then write the values again in the new namespace. There is nothing to migrate: the values are typed per test.
+
+**The approvers' create right.** RBAC cannot restrict a name on `create`, so the guard is the only limit on which ConfigMap an approver may create in `valuesNamespace`. The Role `blueprint-sandbox-approver-create` (`create` on `configmaps`, one RoleBinding per group in `approverGroups`) is therefore rendered by THIS chart, only with `valuesGuard.enabled` and only while the guard policy `krateo-sandbox-values` and the values namespace are in the cluster (a `lookup` at install or upgrade time; `valuesGuard.rolloutRules: assumed` skips the lookups for a rendering applied by another tool). On a first install the guard is not yet in the cluster, so the right appears with the next upgrade. `blueprint-rollout` renders no create right, so installing the two charts in either order never opens a create right without the guard. Switching off removes the right with the guard, in the same upgrade.
 
 **The capability marker.** With everything above on (guard, `runner.typedValues`, the real runner, the create right rendered) AND the cluster showing that `blueprint-rollout` is in force (a `lookup` at install or upgrade time finds its `krateo-blueprint-record` policy with rule 18b and its `krateo-blueprint-rollout` policy with the platform-only keys; `valuesGuard.rolloutRules: assumed` skips the lookup) the chart also renders the ConfigMap
 `blueprint-sandbox-capabilities` in the sandbox namespace, key `sandboxValues`, value `v1`; the page offers the typed values only when it reads

@@ -53,16 +53,17 @@ cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart
 cp -R "$HERE/../blueprint-rollout" "$S/rollout"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/rollout/Chart.yaml"
 DIG=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 RECNS=krateo-blueprint-records
+VALNS=krateo-blueprint-sandbox-values   # the typed values live in a namespace of their own; the record namespace holds records only
 sha() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
 # shacm NAME: the sha256 of the EXACT bytes of values.yaml of the stored object (a command substitution would strip the trailing newline)
-shacm() { k -n "$RECNS" get cm "blueprint-sandbox-values-$1" -o jsonpath='{.data.values\.yaml}' 2>/dev/null | shasum -a 256 | cut -d' ' -f1; }
+shacm() { k -n "$VALNS" get cm "blueprint-sandbox-values-$1" -o jsonpath='{.data.values\.yaml}' 2>/dev/null | shasum -a 256 | cut -d' ' -f1; }
 # values NAME DOC [USER_FN]: write the typed values ConfigMap (create, else replace) as the given user (default G); prints the API server's answer
 values() {
   local who=${3:-G}
-  printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: blueprint-sandbox-values-%s, namespace: %s}\ndata:\n  values.yaml: |\n%s\n' "$1" "$RECNS" "$(sed 's/^/    /' <<<"$2")" > "$S/values-$1.yaml"
-  if "$who" -n "$RECNS" get cm "blueprint-sandbox-values-$1" >/dev/null 2>&1; then "$who" replace -f "$S/values-$1.yaml" 2>&1; else "$who" create -f "$S/values-$1.yaml" 2>&1; fi
+  printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: blueprint-sandbox-values-%s, namespace: %s}\ndata:\n  values.yaml: |\n%s\n' "$1" "$VALNS" "$(sed 's/^/    /' <<<"$2")" > "$S/values-$1.yaml"
+  if "$who" -n "$VALNS" get cm "blueprint-sandbox-values-$1" >/dev/null 2>&1; then "$who" replace -f "$S/values-$1.yaml" 2>&1; else "$who" create -f "$S/values-$1.yaml" 2>&1; fi
 }
-vget() { k -n "$RECNS" get cm "blueprint-sandbox-values-$1" -o jsonpath="$2" 2>/dev/null; }
+vget() { k -n "$VALNS" get cm "blueprint-sandbox-values-$1" -o jsonpath="$2" 2>/dev/null; }
 rollout() { k -n krateo-system get cm blueprint-rollout -o json | python3 -c "import json,sys;print(json.load(sys.stdin).get('data',{}).get(sys.argv[1],''))" "$1"; }
 record() {
   cat <<YAML | A apply -f - >/dev/null
@@ -72,6 +73,17 @@ metadata: {name: blueprint-record-$1, namespace: $RECNS}
 data: {registered.by: admin-a, registered.at: "2026-12-05T08:00:00Z", chart.url: "oci://example/$1", chart.version: 1.0.0, chart.digest: $DIG, chart.by: admin-a, chart.at: "2026-12-05T08:00:00Z"}
 YAML
   A -n "$RECNS" patch cm "blueprint-record-$1" --type merge -p "{\"data\":{\"validated.version\":\"1.0.0\",\"validated.digest\":\"$DIG\",\"validated.by\":\"admin-a\",\"validated.at\":\"2026-12-05T08:30:00Z\"}}" >/dev/null
+}
+
+# raw LABEL METHOD PATH BODY IMPERSONATION...: the exact answer a browser gets (HTTP code and body) through kubectl proxy. Printed, not asserted.
+raw() {
+  local label=$1 method=$2 path=$3 body=$4 ct=application/merge-patch+json port=$((18080 + RANDOM % 1000)) pid code; shift 4
+  [ "$method" = POST ] && ct=application/json
+  k "$@" proxy --port="$port" >/dev/null 2>&1 & pid=$!
+  sleep 3
+  code="$(curl -s -o "$S/raw.body" -w '%{http_code}' -X "$method" -H "Content-Type: $ct" --data "$body" "http://127.0.0.1:$port$path" || true)"
+  echo "RAW $label: HTTP $code"; echo "RAW $label: $(tr -d '\n' <"$S/raw.body" | head -c 900)"
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
 }
 
 step "0. The cluster and what is installed"
@@ -90,18 +102,19 @@ h upgrade --install blueprint-sandbox "$S/chart" -n kyverno --wait -f "$HERE/ci/
   && pass "blueprint-sandbox (working tree, real runner, valuesGuard on)" || { tail -5 "$S/sbx.log"; fail "sandbox install"; exit 1; }
 # The approvers' create right is rendered by this chart only while the guard policy is in the cluster: on this first install it was not, so the right is
 # absent now (and the guard alone refuses everybody), and the next upgrade adds it. The right does not exist before the upgrade:
-k -n "$RECNS" get role blueprint-sandbox-approver-create >/dev/null 2>&1 && fail "the create right exists on the first install, before the guard was in the cluster" || pass "no create right on the first install (the guard was not yet in the cluster)"
+k -n "$VALNS" get role blueprint-sandbox-approver-create >/dev/null 2>&1 && fail "the create right exists on the first install, before the guard was in the cluster" || pass "no create right on the first install (the guard was not yet in the cluster)"
 h upgrade blueprint-sandbox "$S/chart" -n kyverno --wait -f "$HERE/ci/render-values.yaml" --set runner.mode=real --set valuesGuard.enabled=true --set "valuesGuard.stepUpGroup=$STEPUP" \
   --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8}' --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}' \
   --set networkPolicy.denyLoadBalancerAddresses=false --set teardownSchedule="0 0 1 1 *" > "$S/sbx1b.log" 2>&1 \
   && pass "blueprint-sandbox upgraded once (the guard is now in the cluster)" || { tail -5 "$S/sbx1b.log"; fail "sandbox upgrade 1"; exit 1; }
-k -n "$RECNS" get role blueprint-sandbox-approver-create >/dev/null 2>&1 && pass "the create right is rendered once the guard is in the cluster (the lookup)" || fail "the create right is missing after the upgrade"
-k -n "$RECNS" get role blueprint-rollout-approver-records -o jsonpath='{.rules[0].verbs}' | grep -q create && fail "blueprint-rollout renders a create right" || pass "blueprint-rollout renders no create right"
+k -n "$VALNS" get role blueprint-sandbox-approver-create >/dev/null 2>&1 && pass "the create right is rendered once the guard is in the cluster (the lookup)" || fail "the create right is missing after the upgrade"
+k -n "$VALNS" get role blueprint-rollout-approver-values -o jsonpath='{.rules[0].verbs}' | grep -q create && fail "blueprint-rollout renders a create right" || pass "blueprint-rollout renders no create right"
+k -n "$RECNS" get role blueprint-sandbox-approver-create >/dev/null 2>&1 && fail "an approver create Role exists in the record namespace" || pass "no create right in the record namespace: it holds records only"
 cat <<'YAML' | k apply -f - >/dev/null
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: harness-records, namespace: krateo-blueprint-records}
-rules: [{apiGroups: [""], resources: [configmaps], verbs: [get, list, update, patch]}]   # NO create: the chart's own Role must supply it
+rules: [{apiGroups: [""], resources: [configmaps], verbs: [create, get, list, update, patch]}]   # the harness registers the records (the real approvers do not create records); the values namespace gets no harness create for admins
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -143,8 +156,44 @@ metadata: {name: harness-tenants-records, namespace: krateo-blueprint-records}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: harness-tenants-records}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: tenants}]
 YAML
+cat <<'YAML' | k apply -f - >/dev/null
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: harness-values, namespace: krateo-blueprint-sandbox-values}
+rules: [{apiGroups: [""], resources: [configmaps], verbs: [get, list, update, patch]}]   # NO create for admins: the chart's own Role must supply it
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: harness-values, namespace: krateo-blueprint-sandbox-values}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: harness-values}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]
+---
+# tenants may create in the values namespace in THIS harness only, so that the guard (and not RBAC) is what refuses a non-approver
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: harness-tenants-values, namespace: krateo-blueprint-sandbox-values}
+rules: [{apiGroups: [""], resources: [configmaps], verbs: [create, get, list, update, patch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: harness-tenants-values, namespace: krateo-blueprint-sandbox-values}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: harness-tenants-values}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: tenants}]
+---
+# a member who may read the records (what the portal will later grant), and nothing else
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: harness-members-records, namespace: krateo-blueprint-records}
+rules: [{apiGroups: [""], resources: [configmaps], verbs: [get]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: harness-members-records, namespace: krateo-blueprint-records}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: harness-members-records}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: members}]
+YAML
 # the guard is in force when it REFUSES, not when its object exists
-for _ in $(seq 1 60); do o=$(TG -n "$RECNS" create cm blueprint-sandbox-values-zz --from-literal=values.yaml=a=1 2>&1); grep -qF "blueprint-sandbox-values" <<<"$o" && break; sleep 2; done
+for _ in $(seq 1 60); do o=$(TG -n "$VALNS" create cm blueprint-sandbox-values-zz --from-literal=values.yaml=a=1 2>&1); grep -qF "blueprint-sandbox-values" <<<"$o" && break; sleep 2; done
 contains "$o" "blueprint-sandbox-values" "the values guard is in force (its refusal was served)"
 record web; record api
 
@@ -156,7 +205,7 @@ o=$(values web '- not a map'); contains "$o" "[not-a-map]" "a YAML list is refus
 o=$(values web 'a: [1, 2'); contains "$o" "error converting YAML" "a document that does not parse is refused with the evaluator's own text (no code of ours)"
 o=$(values web "k: $(head -c 5000 /dev/zero | tr '\0' x)"); contains "$o" "[oversize]" "a document over 4800 bytes is refused"
 o=$(values web "k: $(head -c 4700 /dev/zero | tr '\0' x)"); [ -z "$(grep -F 'blueprint-sandbox-values[' <<<"$o")" ] && pass "a document just under the limit is accepted" || fail "just under the limit refused: $o"
-k -n "$RECNS" delete cm blueprint-sandbox-values-web >/dev/null 2>&1
+k -n "$VALNS" delete cm blueprint-sandbox-values-web >/dev/null 2>&1
 o=$(values web 'replicaCount: 2
 quoted: "a \"b\" c" # comment
 other: '"'"'it'"'"''"'"'s'"'"'
@@ -164,12 +213,18 @@ text: café 中\\n %s %d'); contains "$o" "created" "an approver in the step-up 
 DOC=$(vget web '{.data.values\.yaml}')
 expect "$(vget web '{.metadata.annotations.krateo\.io/values-sha256}')" "$(shacm web)" "the platform stamped the sha256 of the exact bytes"
 expect "$(vget web '{.metadata.annotations.krateo\.io/values-set-by}')" "gold-admin" "the platform stamped who wrote it"
-o=$(G -n "$RECNS" annotate cm blueprint-sandbox-values-web krateo.io/values-sha256=0000 --overwrite 2>&1)
+o=$(G -n "$VALNS" annotate cm blueprint-sandbox-values-web krateo.io/values-sha256=0000 --overwrite 2>&1)
 expect "$(vget web '{.metadata.annotations.krateo\.io/values-sha256}')" "$(shacm web)" "a forged stamp is overwritten by the platform or refused ([stamp-forged]): $(head -c 120 <<<"$o")"
 o=$(values web 'a: 1' G | head -c 0); expect "$(vget web '{.metadata.annotations.krateo\.io/values-sha256}')" "$(shacm web)" "after an update the stamp is the hash of the new bytes"
-o=$(G -n "$RECNS" create cm blueprint-sandbox-values-other --from-literal=values.yaml=a=1 2>&1); contains "$o" "[no-record]" "an approver may create only a values ConfigMap of a blueprint that has a record"
-o=$(G -n "$RECNS" create cm some-other-configmap --from-literal=x=1 2>&1); contains "$o" "[create-name]" "an approver may create no other ConfigMap in the record namespace"
-o=$(V -n "$RECNS" create cm blueprint-sandbox-values-api --from-literal=values.yaml=a=1 2>&1); contains "$o" "forbidden" "a user outside the approver groups has no create right at all (RBAC)"
+o=$(G -n "$VALNS" create cm blueprint-sandbox-values-other --from-literal=values.yaml=a=1 2>&1); contains "$o" "[no-record]" "an approver may create only a values ConfigMap of a blueprint that has a record"
+o=$(G -n "$VALNS" create cm some-other-configmap --from-literal=x=1 2>&1); contains "$o" "[create-name]" "an approver may create no other ConfigMap in the values namespace"
+o=$(G -n "$RECNS" create cm blueprint-sandbox-values-web --from-literal=values.yaml=a=1 2>&1); contains "$o" "the sandbox test's values live in a namespace of their own" "a values object cannot be created in the record namespace even where RBAC would allow it (the harness grants create there)"
+o=$(k -n "$RECNS" create cm blueprint-sandbox-values-legacy --from-literal=values.yaml=a=1 2>&1); contains "$o" "the sandbox test's values live in a namespace of their own" "a values object cannot be created in the record namespace, not even by cluster-admin (nothing left behind is mistaken for the live values)"
+M() { k --as=member --as-group=members "$@"; }
+M -n "$RECNS" get cm blueprint-record-web >/dev/null 2>&1 && pass "a member with get on the records reads a record" || fail "the member cannot read a record (harness)"
+o=$(M -n "$VALNS" get cm blueprint-sandbox-values-web 2>&1); contains "$o" "forbidden" "a member with get on the records namespace is refused in the values namespace"
+o=$(M -n "$VALNS" get cm 2>&1); contains "$o" "forbidden" "a member cannot list the values namespace either"
+o=$(V -n "$VALNS" create cm blueprint-sandbox-values-api --from-literal=values.yaml=a=1 2>&1); contains "$o" "forbidden" "a user outside the approver groups has no create right at all (RBAC)"
 
 step "2. A run copies the values, stamps its namespace, and the stamp is fixed (run policy, namespace guard)"
 o=$(A -n krateo-sandbox create cm run-web --from-literal=blueprint=web 2>&1); contains "$o" "created" "an approver starts a run"
@@ -216,7 +271,9 @@ CUR=$(shacm web)
 P -n krateo-system patch cm blueprint-rollout --type merge -p "{\"data\":{\"web.last-test\":\"Passed;run-1;2026-12-05T09:00:00Z\",\"web.tested-digest\":\"$DIG\",\"web.tested-values-typed\":\"$WANT\",\"web.tested-values-chart\":\"absent\"}}" >/dev/null 2>&1 \
   && pass "the platform's identity writes a pass with the typed hash" || fail "the platform could not write the test result"
 # approval = admin-b approves the version admin-a submitted and validated
-approve() { B -n "$RECNS" patch cm blueprint-record-web --type merge -p "{\"data\":{\"approved.by\":\"admin-b\",\"approved.at\":\"2026-12-05T10:00:00Z\",\"approved.version\":\"1.0.0\",\"approved.digest\":\"$DIG\"}}" 2>&1; }
+APPBODY="{\"data\":{\"approved.by\":\"admin-b\",\"approved.at\":\"2026-12-05T10:00:00Z\",\"approved.version\":\"1.0.0\",\"approved.digest\":\"$DIG\"}}"
+approve() { B -n "$RECNS" patch cm blueprint-record-web --type merge -p "$APPBODY" 2>&1; }
+raw "rule 18b (the typed values changed after the test passed)" PATCH "/api/v1/namespaces/$RECNS/configmaps/blueprint-record-web" "$APPBODY" --as=admin-b --as-group=admins --as-group="$STEPUP"
 [ "$WANT" != "$CUR" ] && { o=$(approve); contains "$o" "the typed sandbox values changed after the test passed" "the values changed after the pass: the approval is refused"; } || fail "the harness did not change the values (WANT equals CUR)"
 P -n krateo-system patch cm blueprint-rollout --type merge -p "{\"data\":{\"web.tested-values-typed\":\"$CUR\"}}" >/dev/null 2>&1
 o=$(approve); [ -z "$(grep -F 'typed sandbox values changed' <<<"$o")" ] && pass "a pass for the current values approves ($(head -c 100 <<<"$o"))" || fail "refused although the pass matches: $o"
@@ -226,7 +283,7 @@ expect "$(k -n krateo-sandbox get cm blueprint-sandbox-capabilities -o jsonpath=
 o=$(A -n krateo-sandbox delete cm blueprint-sandbox-capabilities 2>&1); contains "$o" "forbidden" "an approver cannot delete the marker"
 h upgrade blueprint-sandbox "$S/chart" -n kyverno --reuse-values --set valuesGuard.enabled=false > "$S/sbx2.log" 2>&1 && pass "switched the guard off" || { tail -3 "$S/sbx2.log"; fail "switch off"; }
 k -n krateo-sandbox get cm blueprint-sandbox-capabilities >/dev/null 2>&1 && fail "the marker is still there with the feature off" || pass "the marker is gone with the feature off"
-k -n "$RECNS" get role blueprint-sandbox-approver-create >/dev/null 2>&1 && fail "the create right is still there with the guard off" || pass "the create right is gone with the guard off (it leaves with the guard, in the same upgrade)"
+k -n "$VALNS" get role blueprint-sandbox-approver-create >/dev/null 2>&1 && fail "the create right is still there with the guard off" || pass "the create right is gone with the guard off (it leaves with the guard, in the same upgrade)"
 
 step "6. The marker follows the rollout chart's rules (a lookup at upgrade time: rollout first, then this chart)"
 SBX=(-n kyverno --wait -f "$HERE/ci/render-values.yaml" --set runner.mode=real --set valuesGuard.enabled=true --set "valuesGuard.stepUpGroup=$STEPUP"
@@ -238,15 +295,40 @@ k -n krateo-sandbox get cm blueprint-sandbox-capabilities >/dev/null 2>&1 && fai
 h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait --set valuesGuard.enabled=true > "$S/rollout3.log" 2>&1 && pass "the rollout chart's switch is on again" || fail "rollout switch on"
 h upgrade blueprint-sandbox "$S/chart" "${SBX[@]}" > "$S/sbx4.log" 2>&1 && pass "this chart upgraded again" || { tail -3 "$S/sbx4.log"; fail "sandbox upgrade 2"; }
 expect "$(k -n krateo-sandbox get cm blueprint-sandbox-capabilities -o jsonpath='{.data.sandboxValues}' 2>/dev/null)" v1 "the marker appears once the rollout rules are in force and the guard is in the cluster"
-k -n "$RECNS" get role blueprint-sandbox-approver-create >/dev/null 2>&1 && pass "the create right is back with the guard" || fail "the create right is missing after the second upgrade"
+k -n "$VALNS" get role blueprint-sandbox-approver-create >/dev/null 2>&1 && pass "the create right is back with the guard" || fail "the create right is missing after the second upgrade"
 
 step "7. No typed value in any message (the marker UNIQMARK7731 is typed; nothing may bring it back)"
 LOG="$S/refusals.txt"; : > "$LOG"
 for doc in 'a: *UNIQMARK7731' 'a: &UNIQMARK7731 x' 'a: !UNIQMARK7731 x' '? [UNIQMARK7731]' 'UNIQMARK7731: [a, b' '- UNIQMARK7731' 'password: UNIQMARK7731'; do
-  values web "$doc" G >> "$LOG" 2>&1; k -n "$RECNS" delete cm blueprint-sandbox-values-web >/dev/null 2>&1
+  values web "$doc" G >> "$LOG" 2>&1; k -n "$VALNS" delete cm blueprint-sandbox-values-web >/dev/null 2>&1
 done
 values web 'name: UNIQMARK7731' G >> "$LOG" 2>&1
 A -n krateo-sandbox create cm run-web --from-literal=blueprint=web >> "$LOG" 2>&1
 sleep 20
 { k get events -A -o json; k -n kyverno logs -l app.kubernetes.io/part-of=kyverno --tail=2000 --prefix 2>/dev/null; for r in $(k get ns -o name | grep bp-sbx-); do k -n "${r#namespace/}" logs --all-containers=true --tail=500 --prefix 2>/dev/null; k get "$r" -o json; done; } >> "$LOG" 2>&1
 if grep -q UNIQMARK7731 "$LOG"; then echo "      where: $(grep -c UNIQMARK7731 "$LOG") lines; first: $(grep UNIQMARK7731 "$LOG" | head -1 | cut -c1-200)"; fail "the typed marker came back in a refusal, an event or a log"; else pass "the typed marker appears in no refusal, event, controller log, runner log or namespace object"; fi
+
+step "7b. The answers a browser gets (printed, not asserted): the rollout guard, rules 01 and 62, and the second factor for an approval"
+for n in aa bb; do k create ns "tenant-$n" >/dev/null 2>&1; k label ns "tenant-$n" "krateo.io/tenant-user=$n.user" --overwrite >/dev/null 2>&1; done
+o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.stage":"selected","web.tenants":"aa.user,bb.user"}}' 2>&1); echo "      raising web to selected with two tenants: $(head -c 300 <<<"$o")"
+CMP="/api/v1/namespaces/krateo-system/configmaps/blueprint-rollout"
+raw "rollout guard: lowering a stage" PATCH "$CMP" '{"data":{"web.stage":"platform"}}' --as=admin-a --as-group=admins
+raw "rollout guard: removing a tenant" PATCH "$CMP" '{"data":{"web.tenants":"aa.user"}}' --as=admin-a --as-group=admins
+raw "record rule 01 (a name a platform component uses)" POST "/api/v1/namespaces/$RECNS/configmaps" '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"blueprint-record-openstack"},"data":{"registered.by":"admin-a","registered.at":"2026-12-05T08:00:00Z","chart.url":"oci://example/openstack"}}' --as=admin-a --as-group=admins
+record w62
+raw "record rule 62 (another approver changes an undecided submission)" PATCH "/api/v1/namespaces/$RECNS/configmaps/blueprint-record-w62" '{"data":{"chart.usage":"[{\"name\":\"cpu\",\"unit\":\"core\",\"kind\":\"gauge\"}]"}}' --as=admin-b --as-group=admins --as-group="$STEPUP"
+raw "second factor: approving a version without the level group" PATCH "/api/v1/namespaces/$RECNS/configmaps/blueprint-record-w62" "{\"data\":{\"approved.by\":\"admin-b\",\"approved.at\":\"2026-12-05T10:00:00Z\",\"approved.version\":\"1.0.0\",\"approved.digest\":\"$DIG\"}}" --as=admin-b --as-group=admins
+
+step "8. The way back: the previous charts (PREVIOUS_DIR holds blueprint-rollout and blueprint-sandbox of the previous release) run on this cluster"
+if [ -n "${PREVIOUS_DIR:-}" ] && [ -d "$PREVIOUS_DIR/blueprint-rollout" ] && [ -d "$PREVIOUS_DIR/blueprint-sandbox" ]; then
+  cp -R "$PREVIOUS_DIR/blueprint-rollout" "$S/prev-rollout"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/prev-rollout/Chart.yaml"
+  cp -R "$PREVIOUS_DIR/blueprint-sandbox" "$S/prev-chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/prev-chart/Chart.yaml"
+  h upgrade blueprint-rollout "$S/prev-rollout" -n kyverno --wait --set valuesGuard.enabled=true > "$S/prev1.log" 2>&1 && pass "the previous blueprint-rollout is back" || { tail -4 "$S/prev1.log"; fail "previous rollout"; }
+  h upgrade blueprint-sandbox "$S/prev-chart" "${SBX[@]}" > "$S/prev2.log" 2>&1 && pass "the previous blueprint-sandbox is back" || { tail -4 "$S/prev2.log"; fail "previous sandbox"; }
+  h upgrade blueprint-sandbox "$S/prev-chart" "${SBX[@]}" > "$S/prev3.log" 2>&1 && pass "the previous blueprint-sandbox upgraded once more (its create right follows its guard)" || { tail -4 "$S/prev3.log"; fail "previous sandbox 2"; }
+  k get validatingpolicy krateo-blueprint-record-namespace-values >/dev/null 2>&1 && fail "the new legacy-values policy is still in the cluster after the way back" || pass "the policy of this version is gone with its chart"
+  o=""; for _ in $(seq 1 30); do o=$(G -n "$RECNS" create cm blueprint-sandbox-values-web --from-literal=values.yaml="a: 1" 2>&1); grep -q "created" <<<"$o" && break; sleep 2; done
+  contains "$o" "created" "the previous version writes the values in the record namespace again, with its own guard"
+  G -n "$RECNS" delete cm blueprint-sandbox-values-web >/dev/null 2>&1
+  o=$(B -n "$RECNS" patch cm blueprint-record-web --type merge -p '{"data":{"note":"x"}}' 2>&1); [ -z "$(grep -iE 'error|forbidden|denied' <<<"$o")" ] && pass "a record is still writable by an approver" || fail "record write after the way back: $o"
+else echo "      PREVIOUS_DIR not set: step skipped"; fi

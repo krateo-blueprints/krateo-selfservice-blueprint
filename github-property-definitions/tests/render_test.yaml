@@ -43,3 +43,9 @@ tests:
     documentSelector: {path: metadata.name, value: cmp-tag-properties}
     asserts:
       - equal: {path: data.keys, value: "cost-center,owner,environment"}
+  - it: publishes the display names of the vendored file next to the keys
+    set: {publishToChildren: true}
+    documentSelector: {path: metadata.name, value: cmp-tag-properties}
+    asserts:
+      - equal: {path: data.names, value: '{"cost-center":{"en":"Cost center","it":"Centro di costo"},"environment":{"en":"Environment","it":"Ambiente"},"owner":{"en":"Owner","it":"Responsabile"}}'}
+      - equal: {path: data.keys, value: "cost-center,owner,environment"}
