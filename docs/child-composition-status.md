@@ -74,8 +74,8 @@ The portal route `selfservice-status` already reads carries two more annotations
 The SelfserviceKrateo CompositionDefinition is owned by the platform installer (a Helm-managed object of the parent's
 installer release, with `krateo.io/tier: catalog`). This chart does not render it: `chart/compositiondefinition.yaml` is the release
 asset for registering the chart by hand and carries no `apiRef`. What the installer registers it with, `apiRef`
-(`selfservice-status`), `upgradePolicy` and all ten `statusDataTemplate` entries (`url`, `plan`, `expiresAt`, `assistant`,
-`assistantReason`, `health`, `runningImages`, `runningImagesByComposition`, `childPlatform`, `childAccess`), is one file:
+(`selfservice-status`), `upgradePolicy` and all eleven `statusDataTemplate` entries (`url`, `plan`, `expiresAt`, `assistant`,
+`assistantReason`, `health`, `runningImages`, `runningImagesByComposition`, `childPlatform`, `childAccess`, `console`), is one file:
 `selfservice-status/component-entry/selfservice-krateo.component-entry.yaml`,
 attached to every release as `selfservice-krateo.component-entry.yaml`. **The installer must carry that file as it is.** Without it a
 new installation has no status block and the portal shows no address, plan or expiry for a tenant. Each `schema` in it is required
@@ -134,6 +134,6 @@ The four strings of the OpenStack console's client (`clientId`, `found`, `writte
 from the same render: as the annotation `selfservice.krateo.io/console` on the Vcluster object (the status reads it there) and, on a platform, as a ConfigMap
 per customer in the broker namespace named `<customer namespace>-<cluster>-console-state`, label `krateo.io/purpose=console-state`, whose data holds those
 four keys and nothing else. Anything that reads the state outside the status reads the ConfigMap: it needs a read on ConfigMaps of one namespace and no right
-on the Vcluster kind, whose spec carries operator-supplied values. `chart/tests/vcluster_no_secret_value_test.yaml` fails when a value read from a Secret
-reaches the Vcluster object. An absent object means not measured, never ok. Changing the annotation or the object does not restart the customer's control
-plane and adds no inner Helm revision (measured: docs of the gate check, run with the real core-provider).
+on the Vcluster kind. `chart/tests/vcluster_no_secret_value_test.yaml` fails when a value read from a Secret reaches the Vcluster object. An absent object
+means not measured, never ok. Both carry the state as of the customer's last render (the last reconcile of the customer's composition) and no time of
+their own. Changing the annotation or the object does not restart the customer's control plane and adds no inner Helm revision.

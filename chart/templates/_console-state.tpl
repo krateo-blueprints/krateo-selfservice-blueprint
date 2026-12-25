@@ -2,7 +2,7 @@
 The state of the OpenStack console's client, as four short strings and nothing else, for the one report that checks it
 (selfservice-status reads it into status.console). Emits JSON, or nothing when this tenant has no OpenStack sign-in through the
 platform's Keycloak. It reads the live KeycloakClient objects of the release namespace (a collection read, like the other lookups here)
-and copies out ONLY these values; no other field of any client (a client's spec may hold a secret in clear) is ever put in the output.
+and copies out ONLY these values; no other field of any client is ever put in the output.
 
   clientId   the client id this chart computed for the tenant (selfservice-krateo.openstackSso): the ONE place the name is made.
   found      "yes": exactly one client carries the label krateo.io/console-client=horizon in this namespace and its spec.clientId is clientId.
