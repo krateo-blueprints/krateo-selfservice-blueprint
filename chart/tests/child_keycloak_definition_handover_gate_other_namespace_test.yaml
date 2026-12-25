@@ -60,7 +60,7 @@ kubernetesProvider:
       status:
         containerStatuses:
           - name: handover
-            state: {terminated: {exitCode: 0, reason: Completed, message: "result=relabelled definition=keycloak"}}
+            state: {terminated: {reason: Completed, message: "result=relabelled definition=keycloak"}}
 
 tests:
   - it: "gate closed, a Pod of another namespace of the child says relabelled: held"

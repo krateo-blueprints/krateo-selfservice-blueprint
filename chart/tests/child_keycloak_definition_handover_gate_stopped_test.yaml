@@ -60,7 +60,7 @@ kubernetesProvider:
       status:
         containerStatuses:
           - name: handover
-            state: {terminated: {exitCode: 0, reason: Completed, message: "result=stopped reason=a definition changed"}}
+            state: {terminated: {reason: Completed, message: "result=stopped reason=a definition changed"}}
 
 tests:
   - it: "gate closed, the Pod says it stopped: held"
