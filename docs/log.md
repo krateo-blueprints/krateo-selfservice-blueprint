@@ -103,7 +103,7 @@ Curated history; release notes live in GitHub Releases.
   that a child deploys are met by the 0.3.844 pins (frontend and frontend-crd >= 1.8.215 (pinned 1.8.218), snowplow and snowplow-crd >= 1.12.92 (1.12.93), krateo-observability >= 0.1.57 (0.1.107),
   blueprint-render-service >= 0.7.0 (0.8.0), core-provider >= 2.13.156 (2.13.177)).
 - The portal 1.8.305 admins-read role is now computed by a Kyverno ClusterPolicy, but only when `componentValues.portal.adminGroupReadAccess` is true. That key defaults false in the portal chart and
-  in the installer, this chart never sets it, and the child has no Kyverno: nothing of it is rendered in a child. The installer's `features.adminAuditRead` is off by default and is not set either.
+  in the installer, this chart never sets it, and nothing of it is rendered by this chart in a child (the child does run Kyverno, installed by the installer's `kyverno` pin when the portal or identityLifecycle feature is on). The installer's `features.adminAuditRead` is off by default and is not set either.
   The portal's `rbac.admins-write` ClusterRole and the new `portal-docs-links` ConfigMap, Role and RoleBinding are plain RBAC and ConfigMap kinds, which every cluster serves.
 - What the core-provider move means for an EXISTING child (read from the chart and from the core-provider 2.13.175...2.13.177 comparison, not run): the installer helm release changes version, so the child's
   control plane restarts once, then core-provider and its chart inspector roll to 2.13.177, then every composition controller (the cdc image follows the chart appVersion) rolls once.

@@ -1,0 +1,50 @@
+{{- /*
+The slots: one policy and one binding per slot, fixed names, empty (matching a resource that cannot exist, so a free slot refuses nothing). The program
+fills and empties them with `update`; it has no right to create or delete.
+The slots are created once and kept (Helm hook objects, pre-install and pre-upgrade): an uninstall leaves them, and with them a gate in force. On an
+upgrade only the slots that do not exist yet are rendered (lookup), which is how `slots` is raised; an object that exists is never created again.
+Where lookup returns nothing (helm template, unit
+tests) every slot is rendered.
+*/ -}}
+{{- if .Values.enabled }}
+{{- range $i := until (int .Values.slots) }}
+{{- $n := include "gate-writer.slot" (add1 $i) }}
+{{- if not (lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicy" "" $n) }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $n }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+  labels:
+    {{- include "gate-writer.labels" $ | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["gate-slot.invalid"]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["nothing"]
+  validations:
+    - expression: "true"
+{{- end }}
+{{- if not (lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicyBinding" "" $n) }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $n }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+  labels:
+    {{- include "gate-writer.labels" $ | nindent 4 }}
+spec:
+  policyName: {{ $n }}
+  validationActions: [Deny]
+{{- end }}
+{{- end }}
+{{- end }}

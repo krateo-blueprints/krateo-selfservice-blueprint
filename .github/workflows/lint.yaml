@@ -456,6 +456,7 @@ jobs:
           bash clean-up-check/tests/script.sh
           helm unittest backup-copy
           bash backup-copy/hack/check-cidr-refusal.sh
+          helm unittest gate-writer
 
       # Authoritative. selfservice-status's child-readiness filters (rendered, then run with jq against
       # fixture pod and Vcluster lists) and the statusDataTemplate expression the installer declares.
@@ -496,6 +497,11 @@ jobs:
         run: |
           bash break-glass/tests/audit.sh
           bash break-glass/tests/audit-mutants.sh
+
+      # Authoritative. The records of that suite against the audit library's own check (auditschema, the library version pinned in the script):
+      # every record passes, all five steps were checked, and a planted record without its outcome fails.
+      - name: break-glass audit records against the audit library
+        run: bash break-glass/tests/audit-schema.sh
 
       # Authoritative. break-glass's role predicate (which rights of a role reach Secrets, directly or indirectly) has two implementations,
       # the controller's jq and the render guard's template. One table of roles (tests/roles-table.json) runs against the jq here, with
@@ -817,6 +823,41 @@ jobs:
           if tar tzf "$pkg"/restore-check-*.tgz | grep -E '(^|/)(tests|hack|ci)(/|$)'; then
             echo "::error::the packaged restore-check contains tests/, hack/ or ci/"; exit 1
           fi
+      # Authoritative. gate-writer: strict lint, an empty default render, and the rights the program holds: on admission policies and bindings only
+      # get and update, only by name (every name a slot), never create, delete, list, patch or a wildcard; the slot names the chart renders are the ones
+      # the program derives (platform-writers/internal/gatewriter/build.go); a package that carries no tests/.
+      - name: gate-writer helm lint --strict, rights and slot names
+        run: |
+          set -euo pipefail
+          helm lint --strict gate-writer --set enabled=true
+          helm lint --strict gate-writer --set check.enabled=true --set check.alerts.enabled=true
+          bash gate-writer/hack/check-evaluate.sh
+          helm template gate-writer gate-writer > "$RUNNER_TEMP/gw-default.yaml"
+          if grep -q '[^[:space:]]' "$RUNNER_TEMP/gw-default.yaml"; then echo "::error::gate-writer renders objects while disabled"; exit 1; fi
+          helm template gate-writer gate-writer --set enabled=true --set slots=3 -n gw > "$RUNNER_TEMP/gw.yaml"
+          python3 - "$RUNNER_TEMP/gw.yaml" <<'PY'
+          import sys, yaml
+          docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+          cr = [d for d in docs if d["kind"] == "ClusterRole"]
+          assert len(cr) == 1, "exactly one ClusterRole"
+          for r in cr[0]["rules"]:
+              assert r["apiGroups"] == ["admissionregistration.k8s.io"], r
+              assert sorted(r["verbs"]) == ["get", "update"], r
+              assert r.get("resourceNames") and "*" not in r["resourceNames"], r
+              assert r["resourceNames"] == ["krateo-bp-gate-slot-0%d" % i for i in (1, 2, 3)], r
+          for d in docs:
+              if d["kind"] in ("Role", "ClusterRole"):
+                  for r in d["rules"]:
+                      assert "*" not in r.get("verbs", []) and "*" not in r.get("resources", []), r
+                      assert not (set(r["verbs"]) & {"create", "delete", "deletecollection", "patch"}) or r["resources"] == ["events"], r
+          slots = [d["metadata"]["name"] for d in docs if d["kind"] == "ValidatingAdmissionPolicy"]
+          assert slots == ["krateo-bp-gate-slot-0%d" % i for i in (1, 2, 3)], slots
+          PY
+          grep -q 'SlotPrefix = "krateo-bp-gate-slot-"' platform-writers/internal/gatewriter/build.go
+          pkg="$(mktemp -d)"
+          helm package gate-writer -d "$pkg" > /dev/null
+          if tar tzf "$pkg"/gate-writer-*.tgz | grep -E '(^|/)(tests|hack|ci)(/|$)'; then echo "::error::the packaged gate-writer contains tests/, hack/ or ci/"; exit 1; fi
+
       # Authoritative. clean-up-check: strict lint of the default and the enabled render, an empty default render (nothing is rendered
       # until it is switched on, so a cluster without Kyverno or the Alert kind installs it), and the kinds it renders when on: one
       # CronJob, one ClusterRole with exactly the rights listed below, two Alerts.

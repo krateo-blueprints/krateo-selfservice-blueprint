@@ -1625,6 +1625,12 @@ metadata:
     {{- if or $sc.asked $sc.applied }}
     selfservice.krateo.io/storage-class: {{ dict "asked" $sc.asked "applied" $sc.applied "reason" $sc.reason | toJson | quote }}
     {{- end }}
+    {{- /* The state of the OpenStack console's client, four short strings (selfservice-krateo.consoleState); only for a tenant with OpenStack sign-in
+           through the platform's Keycloak. It rides on this object because the status already reads it: no further read, no right on another kind. */}}
+    {{- $console := include "selfservice-krateo.consoleState" . }}
+    {{- if $console }}
+    selfservice.krateo.io/console: {{ $console | quote }}
+    {{- end }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
     # Pin the loft/vcluster Helm RELEASE name to the deterministic composition name (no random
