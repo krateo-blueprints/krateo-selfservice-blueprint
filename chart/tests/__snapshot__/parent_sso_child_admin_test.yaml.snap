@@ -744,7 +744,7 @@ has no password anywhere in the rendered output (every document of every templat
                     - name: otel-collector-daemonset
                     - name: openstack
                       kind: Openstack
-                      version: "0.3.77"
+                      version: "0.3.82"
                       tier: catalog
                       registerOnly: true
                       repo: oci://ghcr.io/krateo-blueprints/charts
@@ -1091,7 +1091,7 @@ has no password anywhere in the rendered output (every document of every templat
                     username: "owner-one"
                     adminGroup: "child:acme.dev:member"
                   openstack:
-                    compositionVersion: "0.3.77"
+                    compositionVersion: "0.3.82"
                     project: "dev"
                     osInterface: "internal"
                     underlayMTU: 1460

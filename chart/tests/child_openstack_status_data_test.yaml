@@ -54,7 +54,7 @@ tests:
     asserts:
       - matchRegex:
           path: 'spec.experimental.deploy.vcluster.helm[3].values'
-          pattern: '  - name: openstack\n    kind: Openstack\n    version: "0.3.77"\n    tier: catalog\n    registerOnly: true\n    repo: oci://ghcr.io/krateo-blueprints/charts\n    chart: openstack\n    statusDataTemplate:\n    - expression: (.*\n)*?      forPath: health\n(.*\n)*?      forPath: credentialDrift\n(.*\n)*?      forPath: credentialRotation\n(.*\n)*?      forPath: url\n(.*\n)*?      forPath: urlLabel\n(.*\n)*?  - name: krateo-auth-basic\n'
+          pattern: '  - name: openstack\n    kind: Openstack\n    version: "0.3.82"\n    tier: catalog\n    registerOnly: true\n    repo: oci://ghcr.io/krateo-blueprints/charts\n    chart: openstack\n    statusDataTemplate:\n    - expression: (.*\n)*?      forPath: health\n(.*\n)*?      forPath: credentialDrift\n(.*\n)*?      forPath: credentialRotation\n(.*\n)*?      forPath: url\n(.*\n)*?      forPath: urlLabel\n(.*\n)*?  - name: krateo-auth-basic\n'
       - matchRegex:
           path: 'spec.experimental.deploy.vcluster.helm[3].values'
           pattern: 'spec\.console\.url'

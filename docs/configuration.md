@@ -117,7 +117,7 @@ served but no Composition is auto-emitted:
 
 | key | default | effect |
 |---|---|---|
-| `childKrateo.openstack.kind` / `.version` / `.repo` / `.chart` | `Openstack` / `0.3.77` / `oci://ghcr.io/krateo-blueprints/charts` / `openstack` | the OpenStack catalog blueprint. The one OpenStack version of a child: it is the version registered in the child and is passed to child-sso-federation (>= 0.1.26) as `openstack.compositionVersion`, which derives the Openstack object's apiVersion from it, so the registered and instantiated versions cannot differ. The federation chart refuses a version below 0.3.74. |
+| `childKrateo.openstack.kind` / `.version` / `.repo` / `.chart` | `Openstack` / `0.3.82` / `oci://ghcr.io/krateo-blueprints/charts` / `openstack` | the OpenStack catalog blueprint. The one OpenStack version of a child: it is the version registered in the child and is passed to child-sso-federation (>= 0.1.26) as `openstack.compositionVersion`, which derives the Openstack object's apiVersion from it, so the registered and instantiated versions cannot differ. The federation chart refuses a version below 0.3.74. |
 | `childKrateo.authBasic.kind` / `.version` / `.repo` / `.chart` | `KrateoAuthBasic` / `0.1.0` / `oci://ghcr.io/krateo-blueprints/charts` / `krateo-auth-basic` | installer 0.2.310+ ships no `krateo-auth-basic` CompositionDefinition, so it is registered here as a catalog component to serve the `KrateoAuthBasic` CRD. |
 
 The `otel-collector-daemonset` component is also demoted to `registerOnly` in the

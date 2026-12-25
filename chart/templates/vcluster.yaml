@@ -773,6 +773,19 @@ componentValues:
 {{/* Assistants need the agent gateway (helper assistantsNeedGateway). The installer values just built are read back (helper
      assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
 {{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}
+{{/* alert-provider's analysis agent. alert-provider runs on every platform (feature portal), the assistants only where they are switched on. While
+     they are off the address is written EMPTY, which is alert-provider's own mode for "no agent": one open incident per alert, for a person.
+     Written as one alert-provider node, which merges with whatever else componentValues holds for it. With assistants on nothing is written and
+     the installer fills the address. The installer applies componentValues as a merge patch, where an omitted key is kept, and it fills an
+     address only while none is written, so the key is then taken out through componentValuesUnset (installer 0.3.854 and later know it; a path
+     whose parent is absent is a no-op). */}}
+{{- if $coreAgents -}}
+{{-   if not (semverCompare "<0.3.854" $ck.installer.version) -}}
+{{-     $installerValues = include "selfservice-krateo.addUnsetPath" (list $installerValues "alert-provider.config.autopilotA2aUrl") -}}
+{{-   end -}}
+{{- else -}}
+{{-   $installerValues = replace "  # The platform creates the checks namespace (see the init manifests).\n" "  # No assistant is installed here: no analysis agent for alert-provider (empty = one open incident per alert, for a person).\n  alert-provider:\n    config:\n      autopilotA2aUrl: \"\"\n  # The platform creates the checks namespace (see the init manifests).\n" $installerValues -}}
+{{- end -}}
 {{/* incident-provider closedReason.writers (the account the alert pipeline writes closed-reason annotations as). Without it, from
      incident-provider 0.22.0 an incident closed after a failed analysis is recorded as "closed by a person". The child installer's
      schema declares the key from 0.3.980 and refuses it (additionalProperties: false) below, so older installers get nothing rendered. */}}
