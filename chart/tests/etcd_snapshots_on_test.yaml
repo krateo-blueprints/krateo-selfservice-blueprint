@@ -66,7 +66,7 @@ tests:
       - equal: {path: spec.concurrencyPolicy, value: Replace}
       - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: CLASS, value: etcd-delete}}
       - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: STATEFULSET, value: acme-etcd}}
-      - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: KEEP, value: "7"}}
+      - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: KEEP, value: "28"}}
   - it: runs the shipped script, whole
     documentSelector: {path: kind, value: CronJob}
     asserts:

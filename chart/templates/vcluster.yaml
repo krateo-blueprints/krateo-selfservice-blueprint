@@ -1770,6 +1770,12 @@ metadata:
     {{- if $fedHeld }}
     selfservice.krateo.io/federation-held: {{ printf "child-sso-federation %s is held at %s: %s (record %s)" $ck.ssoFederation.chart.version $fedHold $fedRecord.reason $fedRecord.name | quote }}
     {{- end }}
+    {{- /* The state of the OpenStack console's client, four short strings (selfservice-krateo.consoleState); only for a tenant with OpenStack sign-in
+           through the platform's Keycloak. It rides on this object because the status already reads it: no further read, no right on another kind. */}}
+    {{- $console := include "selfservice-krateo.consoleState" . }}
+    {{- if $console }}
+    selfservice.krateo.io/console: {{ $console | quote }}
+    {{- end }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
     # Pin the loft/vcluster Helm RELEASE name to the deterministic composition name (no random

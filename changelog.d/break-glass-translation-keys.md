@@ -1,0 +1,3 @@
+### Changed
+- **The Break-glass access page carries translation keys.** Every visible text of the page, the request form, the three row confirmations and the answers has a key (`app.breakglass.*`) beside its English text, so the portal shows it in the person's language and falls back to the English text where its catalogue has no entry. The menu entry and the header title carry their key only while `portal.nav.label` is the default. `tests/translation-keys.txt` lists the keys the chart uses and `tests/filters.sh` keeps it equal to the render.
+- Six English sentences, and the Access cell of an Active grant, no longer say "PAM gateway route", "controller" or "binding": they say "access gateway" and "platform".

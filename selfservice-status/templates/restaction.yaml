@@ -50,6 +50,8 @@ spec:
     - name: vcluster
       path: '${ "/apis/composition.krateo.io/{{ .Values.vclusterCompositionVersion }}/namespaces/" + (.compositionNamespace // "") + "/vclusters?labelSelector=krateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
       # name: the release name (as before). createdAt: when the Vcluster CR was created, the "since" of a child that has no pods yet.
+      # console: the four short strings the chart wrote on the Vcluster (annotation selfservice.krateo.io/console, selfservice-krateo.consoleState); only those
+      # four keys are ever copied out, whatever else the annotation holds; absent when the tenant has no OpenStack sign-in through the platform's Keycloak.
       # expected: the platform parts this child is meant to run, from the annotation selfservice.krateo.io/expected-parts the chart
       # writes on the Vcluster ("-" = none, e.g. no portal feature); null when the annotation is absent (a CR rendered before it existed) or empty (a blanked one): the three defaults, never "none".
       filter: |
@@ -62,6 +64,11 @@ spec:
                        | if . == null then null else gsub("^\\s+|\\s+$"; "") end
                        | if . == null or . == "" then null elif . == "-" then []
                          else (split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) | if length == 0 then null else . end end) }
+          + (($x.v.metadata.annotations["selfservice.krateo.io/console"] // null)
+             | (try fromjson catch null)
+             | if type == "object" then { console: { clientId: ((.clientId // "") | tostring | .[:200]), found: ((.found // "") | tostring | .[:40]),
+                                                    written: ((.written // "") | tostring | .[:80]), confirmed: ((.confirmed // "") | tostring | .[:80]) } }
+               else {} end)
       continueOnError: true
       errorKey: vclusterError
     - name: childPods

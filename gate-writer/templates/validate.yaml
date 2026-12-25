@@ -1,0 +1,33 @@
+{{- if .Values.enabled }}
+{{- if or (lt (int .Values.slots) 1) (gt (int .Values.slots) 99) }}
+{{- fail "gate-writer: slots must be 1 to 99" }}
+{{- end }}
+{{- $every := int (include "gate-writer.seconds" .Values.interval) }}
+{{- if lt $every 5 }}
+{{- fail "gate-writer: interval must be at least 5s" }}
+{{- end }}
+{{- $ct := int (include "gate-writer.seconds" .Values.clientTimeout) }}
+{{- $rd := int (include "gate-writer.seconds" .Values.roundDeadline) }}
+{{- if lt $ct 1 }}
+{{- fail "gate-writer: clientTimeout must be at least 1s" }}
+{{- end }}
+{{- if lt $rd $ct }}
+{{- fail "gate-writer: roundDeadline must be at least clientTimeout: a round has to be able to outlast one call" }}
+{{- end }}
+{{- if not .Values.levels }}
+{{- fail "gate-writer: levels is empty; set the platform's step-up levels (the same map as blueprint-rollout's gatedActions.levels)" }}
+{{- end }}
+{{- range $k, $v := .Values.levels }}
+{{- if or (not $v.acr) (not $v.group) (regexMatch "['\"\\\\;\\s]" (printf "%s%s" $v.acr $v.group)) }}
+{{- fail "gate-writer: every entry of levels needs an acr and a group, written without quotes, backslash, semicolon or space" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if .Values.check.enabled }}
+{{- $every := int (include "gate-writer.seconds" .Values.interval) }}
+{{- $slow := add $every (int (include "gate-writer.seconds" .Values.roundDeadline)) (int (include "gate-writer.seconds" .Values.clientTimeout)) }}
+{{- $least := ternary $slow (mul 3 $every) (gt $slow (mul 3 $every)) }}
+{{- if lt (int .Values.check.staleAfterSeconds) $least }}
+{{- fail "gate-writer: check.staleAfterSeconds must be at least the larger of 3 times interval and interval plus roundDeadline plus clientTimeout (the status is written once a round, and a healthy round that is slow can take that long); a limit nearer than that would call a healthy program stale" }}
+{{- end }}
+{{- end }}

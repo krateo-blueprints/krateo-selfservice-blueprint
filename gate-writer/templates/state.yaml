@@ -1,0 +1,21 @@
+{{- if .Values.enabled }}
+{{- /* releases: an administrator's explicit decision to lift a gate, key <record>.<capability>, value the reason. Empty by default; the program only reads it. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gate-writer-releases
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+---
+{{- /* status: written by the program each round (slots used, findings, whether the round abstained). Read by people and by checks. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gate-writer-status
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+{{- end }}

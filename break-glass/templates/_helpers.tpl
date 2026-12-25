@@ -120,7 +120,7 @@ the signed-in person (identityContext), which the table uses to decide which row
       approvedBy: (.status.approvedBy // ""),
       expiresAt: (.status.expiresAt // ""),
       readsSecrets: ((.status.scopeReadsSecrets // false) == true),
-      access: (if (.status.reason // "") != "" then .status.reason elif $p == "Active" then "Through the PAM gateway route only" else "" end) } ]
+      access: (if (.status.reason // "") != "" then .status.reason elif $p == "Active" then "Through the access gateway only" else "" end) } ]
 | sort_by([.created, .name]) | reverse | .[:{{ .Values.portal.maxRows }}]
 | { count: length, rows: map(del(.created)), username: $u }
 {{- end }}

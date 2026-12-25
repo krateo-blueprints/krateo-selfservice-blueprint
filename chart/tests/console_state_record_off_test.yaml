@@ -1,0 +1,63 @@
+suite: OpenStack console, the state of its client as an object of its own (what the gate check reads)
+chart:
+  version: 9.8.7
+templates:
+  - templates/console-state-record.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.openstackSso.enabled: false
+profile:
+  childKrateo.platformStatus.enabled: false
+  childKrateo.ssoFederation.chart.version: 0.3.0
+capabilities:
+  apiVersions: [keycloak.ogen.krateo.io/v1/KeycloakClient]
+kubernetesProvider:
+  scheme:
+    "keycloak.ogen.krateo.io/v1/KeycloakClient": {gvr: {group: keycloak.ogen.krateo.io, version: v1, resource: keycloakclients}, namespaced: true}
+    "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+    "identity.krateo.io/v1alpha1/GroupMembership": {gvr: {group: identity.krateo.io, version: v1alpha1, resource: groupmemberships}, namespaced: true}
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    # The owner's membership exists already (an existing owner): it is kept as it is (selfservice-krateo.ownerMembership).
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata: {name: groupmemberships.identity.krateo.io}
+      spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {type: object, properties: {spec: {type: object, properties: {username: {type: string}, group: {type: string}, expectedUserId: {type: string}}}}}}}]}
+    - apiVersion: identity.krateo.io/v1alpha1
+      kind: GroupMembership
+      metadata: {name: "child-acme.dev-member", namespace: tenant-acme, labels: {identity.krateo.io/user: acme}}
+      spec: {username: acme, group: "child:acme.dev:member"}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        openstack-sso-tenants: " acme.dev , other.one"
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: a tenant without OpenStack sign-in through the platform's Keycloak has no console-state object
+    template: templates/console-state-record.yaml
+    asserts:
+      - hasDocuments: {count: 0}

@@ -31,7 +31,9 @@ tests:
       - equal: {path: spec.childKrateo.exposure.edgeType, value: Gateway}
       - equal: {path: spec.childKrateo.serviceDesk.platform.baseUrl, value: ""}
       - equal: {path: spec.childKrateo.agents.registryPull.username, value: krateo}
-      - equal: {path: spec.etcdSnapshots.keep, value: 7}
+      - equal: {path: spec.etcdSnapshots.keep, value: 28}
+      - equal: {path: spec.etcdSnapshots.maxAgeHours, value: 6}
+      - equal: {path: spec.etcdSnapshots.alertAfterHours, value: 8}
       - exists: {path: spec.vcluster.controlPlane}
       # The vendor's usage telemetry stays off for every child.
       - equal: {path: spec.vcluster.telemetry.enabled, value: false}

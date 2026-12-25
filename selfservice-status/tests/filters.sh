@@ -186,6 +186,18 @@ check "childAccess expr: null (no credential yet) -> no output, never a false va
 check "childAccess expr: the stage failed (only its errorKey) -> no output" "$(caexpr '{"childAccessError":{"message":"forbidden"}}')" '<no output>'
 check "childAccess expr: .api missing -> no output" "$(caexpr '{}')" '<no output>'
 
+# ---- the console state the chart writes on the Vcluster (annotation selfservice.krateo.io/console) ------------------------------------
+check "console: the four values come through" "$(vc vcluster-console | jq -c .console)" '{"clientId":"child-acme.dev-os","found":"yes","written":"gold","confirmed":"gold"}'
+check "console: only the four keys are copied, whatever else the annotation holds" "$(vc vcluster-console-extra-keys | jq -c '.console | keys')" '["clientId","confirmed","found","written"]'
+check "console: a planted secret in the annotation appears nowhere in the stage's output" "$(vc vcluster-console-extra-keys | grep -c PLANTED-SECRET-VALUE || true)" '0'
+check "console: an annotation that is not JSON gives no console key (never an ok)" "$(vc vcluster-console-garbage | jq -c 'has("console")')" 'false'
+check "console: no annotation gives no console key" "$(vc vcluster-expected-portal | jq -c 'has("console")')" 'false'
+console_expr=$(cat "$here/console-expression.jq")
+cexpr() { printf '%s' "$1" | jq -c "$console_expr" 2>&1 | grep . || echo '<no output>'; }
+check "console expr: the stage's console object is the status value" "$(cexpr "{\"api\":{\"vcluster\":$(vc vcluster-console)}}")" '{"clientId":"child-acme.dev-os","found":"yes","written":"gold","confirmed":"gold"}'
+check "console expr: no console object -> no output (not measured, never ok)" "$(cexpr "{\"api\":{\"vcluster\":$(vc vcluster-expected-portal)}}")" '<no output>'
+check "console expr: the stage failed (only its errorKey) -> no output" "$(cexpr '{"api":{"vclusterError":{"message":"forbidden"}}}')" '<no output>'
+
 # ---- the expected parts (the Vcluster's annotation) and the cause (childCause) -----------------------------------------------------
 check "vcluster: the annotation gives the expected parts and the creation time" "$(vc vcluster-expected-portal)" \
   '{"name":"acme","createdAt":"2026-12-22T08:00:00Z","expected":["frontend","authn","snowplow"]}'
