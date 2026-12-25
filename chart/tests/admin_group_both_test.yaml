@@ -79,12 +79,24 @@ tests:
       - hasDocuments: {count: 6}
       - equal: {path: spec.name, value: "child:alpha.dev:admin"}
         documentIndex: 1
-      - equal: {path: spec.group, value: "child:alpha.dev:admin"}
+      - equal: {path: spec.group, value: "/child:alpha.dev:admin"}
+        documentIndex: 5
+      - equal: {path: spec.identityProvider, value: {type: keycloak, realm: krateo-hook}}
         documentIndex: 5
       - equal: {path: spec.username, value: alpha}
         documentIndex: 5
       - equal: {path: spec.expectedUserId, value: "uid-1"}
         documentIndex: 5
+  - it: the render holds no membership but the owner's (the existing member one and the admin one), never a list of members
+    template: templates/parent-sso.yaml
+    asserts:
+      - hasDocuments: {count: 6}
+      - isKind: {of: GroupMembership}
+        documentIndex: 4
+      - isKind: {of: GroupMembership}
+        documentIndex: 5
+      - equal: {path: spec.username, value: alpha}
+        documentIndex: 4
   - it: child-parent-sso allows and administers both groups, in both forms
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}

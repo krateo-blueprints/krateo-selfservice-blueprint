@@ -175,16 +175,10 @@ spec:
   expectedUserId: {{ $am.expectedUserId | quote }}
 {{- end }}
 {{- end }}
-  group: {{ $sso.adminGroup | quote }}
+  group: {{ printf "/%s" $sso.adminGroup | quote }}
   identityProvider:
     type: keycloak
-    baseURL: {{ $sso.hookURL | quote }}
     realm: {{ $sso.hookRealm | quote }}
-    clientID: {{ $sso.hookClientID | quote }}
-    clientSecretRef:
-      name: {{ $sso.hookSecret | quote }}
-      namespace: krateo-system
-      key: {{ $sso.hookSecretKey | quote }}
 {{- end }}
 {{- $os := include "selfservice-krateo.openstackSso" . | fromYaml }}
 {{- if $os }}
