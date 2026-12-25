@@ -1093,6 +1093,33 @@ metadata:
      objects as belonging to that Helm release, and a wrong name would make the installer's Helm refuse them. Its expected values are the
      $kcNode written above, so the check and the render cannot drift apart. */}}
 {{- $kcDh := $kcCfg.definitionHandover | default dict -}}
+{{/* The federation chart the child's init list gets. A federation release from 0.6.0 refuses to render while the Keycloak application still
+     belongs to the definitions of the earlier release, and inside a child a refused render of a release with two or more revisions is retried every
+     few seconds and rolled back each time (measured, vcluster 0.37.9): the refusal is no safe stop. So the pin is only written once THIS
+     customer's handover Job has reported, through its Pod (the host owns the Pod vcluster syncs from the child): a Pod of the Job in the child's
+     namespace whose container's termination message says result=relabelled. Until then the init list carries the hold version, so the
+     child's init list does not change. Nothing readable (no Pod, no lookup answer, another message) is a closed gate. */}}
+{{- $fedVersion := $ck.ssoFederation.chart.version -}}
+{{- $fedHold := "0.5.2" -}}
+{{- $fedHeld := false -}}
+{{- if and $kcInstaller (semverCompare ">=0.6.0" $ck.ssoFederation.chart.version) -}}
+{{-   if not $kcDh.enabled -}}
+{{-     fail "childKrateo.ssoFederation.chart.version is 0.6.0 or later with childKrateo.keycloak.source installer: that needs childKrateo.keycloak.definitionHandover.enabled, because the child only gets this release once its handover Job has reported (the pin is held at 0.5.2 until then)" -}}
+{{-   end -}}
+{{-   $gateOpen := false -}}
+{{-   range $pod := (lookup "v1" "Pod" $.Release.Namespace "").items | default list -}}
+{{-     $labels := $pod.metadata.labels | default dict -}}
+{{-     if and (eq (index $labels "app.kubernetes.io/name" | default "") "keycloak-definition-handover") (eq (index $labels "vcluster.loft.sh/namespace" | default "") $childNs) -}}
+{{-       range $cs := ($pod.status.containerStatuses | default list) -}}
+{{-         if regexMatch "(^|\\s)result=relabelled(\\s|$)" (dig "state" "terminated" "message" "" $cs) -}}{{- $gateOpen = true -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   if not $gateOpen -}}
+{{-     $fedVersion = $fedHold -}}
+{{-     $fedHeld = true -}}
+{{-   end -}}
+{{- end -}}
 {{- if $kcDh.enabled -}}
 {{-   if not $kcInstaller -}}
 {{-     fail "childKrateo.keycloak.definitionHandover.enabled needs childKrateo.keycloak.source installer (with SSO federation active)" -}}
@@ -1249,7 +1276,7 @@ openstack:
 {{-   $helm = concat $operatorEntries (list
         $installerEntry
         (dict
-          "chart" (dict "name" $ck.ssoFederation.chart.name "repo" $ck.ssoFederation.chart.repo "version" $ck.ssoFederation.chart.version)
+          "chart" (dict "name" $ck.ssoFederation.chart.name "repo" $ck.ssoFederation.chart.repo "version" $fedVersion)
           "release" (dict "name" "sso-federation" "namespace" $childNs)
           "values" $ssoValues
           "timeout" "30m")) -}}
@@ -1605,6 +1632,10 @@ metadata:
     {{- /* Only with a class asked or applied, so a platform without one renders as it always did. */}}
     {{- if or $sc.asked $sc.applied }}
     selfservice.krateo.io/storage-class: {{ dict "asked" $sc.asked "applied" $sc.applied "reason" $sc.reason | toJson | quote }}
+    {{- end }}
+    {{- /* A federation release from 0.6.0 is held at the hold version until this customer's handover Job has reported (see $fedHeld above). */}}
+    {{- if $fedHeld }}
+    selfservice.krateo.io/federation-held: {{ printf "child-sso-federation %s is held at %s: the handover Job of this platform has not reported result=relabelled yet" $ck.ssoFederation.chart.version $fedHold | quote }}
     {{- end }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}

@@ -33,9 +33,16 @@ set -euo pipefail
 : "${NS:?}" "${INSTALLER_RELEASE:?}" "${FED_RELEASE:?}" "${EXPECTED:?}" "${MARKER_FLOOR:?}"
 CLUSTER="${CLUSTER:-keycloak-db}"; SETTLE_SECONDS="${SETTLE_SECONDS:-300}"
 CM=keycloak-definition-handover
-say() { echo "keycloak-definition-handover: $*"; }
+LAST=""; VERDICT_DONE=""; TERMINATION_LOG="${TERMINATION_LOG:-/dev/termination-log}"
+say() { LAST="$*"; echo "keycloak-definition-handover: $*"; }
+# The verdict goes into the container's termination message: vcluster syncs the Pod to the host, which reads it there (result=relabelled opens the
+# platform's gate for the next federation release; every other outcome keeps it closed and says why).
+verdict() { printf '%s\n' "$1" | cut -c1-400 > "$TERMINATION_LOG" 2>/dev/null || true; }
+trap 'rc=$?; if [ -z "$VERDICT_DONE" ] && [ "$rc" != 0 ]; then verdict "result=stopped reason=$LAST"; fi' EXIT
 stop() { say "STOP, nothing changed: $*"; exit 1; }
-if kubectl get configmap "$CM" -n "$NS" >/dev/null 2>&1; then say "already done"; exit 0; fi
+if kubectl get configmap "$CM" -n "$NS" >/dev/null 2>&1; then
+  say "already done"; verdict "result=relabelled definition=$(kubectl get configmap "$CM" -n "$NS" -o jsonpath='{.data.definition}' 2>/dev/null)"; VERDICT_DONE=1; exit 0
+fi
 
 # 0. the federation release has been applied with keycloak.source installer: it says so itself, in ONE ConfigMap read by name (no Helm
 # Secrets are read). Missing, another source, or a release below MARKER_FLOOR: STOP, nothing changed.
@@ -133,3 +140,4 @@ after="$(uids)"
 [ "$(kubectl get keycloaks.composition.krateo.io keycloak -n "$NS" -o jsonpath='{.metadata.labels.krateo\.io/composition-definition-name}')" = "$kcdef" ] || { say "FAILED: the label did not read back"; exit 1; }
 kubectl create configmap "$CM" -n "$NS" --from-literal=result=relabelled --from-literal=definition="$kcdef" --from-literal=uids="$(echo "$before" | tr '\n' ' ')" --from-literal=at="$(date -u +%FT%TZ)" >/dev/null
 say "done: the federation release may now be upgraded to 0.6.0"
+verdict "result=relabelled definition=$kcdef"; VERDICT_DONE=1

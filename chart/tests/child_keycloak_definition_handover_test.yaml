@@ -19,6 +19,7 @@ kubernetesProvider:
       namespaced: true
     "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
     "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "v1/Pod": {gvr: {version: "v1", resource: "pods"}, namespaced: true}
   objects:
     - apiVersion: v1
       kind: Namespace
@@ -145,3 +146,128 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'apiGroups: \["batch"\]\n    resources: \["jobs"\]\n    verbs: \["get", "list"\]'}
+  - it: "gate closed, no Pod of the handover Job: the federation chart is held at 0.5.2 and the Vcluster says so"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.6.0"
+      childKrateo.keycloak.definitionHandover.enabled: true
+      childKrateo.keycloak.definitionHandover.installerRelease: rel-one
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].chart.version', value: "0.5.2"}
+      - matchRegex: {path: 'metadata.annotations["selfservice.krateo.io/federation-held"]', pattern: 'held at 0.5.2'}
+  - it: "gate closed, the Pod says it stopped: held"
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: p1
+            namespace: tenant-alpha
+            labels: {app.kubernetes.io/name: keycloak-definition-handover, vcluster.loft.sh/namespace: krateo-system}
+          status:
+            containerStatuses:
+              - name: handover
+                state: {terminated: {exitCode: 0, reason: Completed, message: "result=stopped reason=a definition changed"}}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.6.0"
+      childKrateo.keycloak.definitionHandover.enabled: true
+      childKrateo.keycloak.definitionHandover.installerRelease: rel-one
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].chart.version', value: "0.5.2"}
+  - it: "gate closed, a Pod of another namespace of the child says relabelled: held"
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: p2
+            namespace: tenant-alpha
+            labels: {app.kubernetes.io/name: keycloak-definition-handover, vcluster.loft.sh/namespace: other}
+          status:
+            containerStatuses:
+              - name: handover
+                state: {terminated: {exitCode: 0, reason: Completed, message: "result=relabelled definition=keycloak"}}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.6.0"
+      childKrateo.keycloak.definitionHandover.enabled: true
+      childKrateo.keycloak.definitionHandover.installerRelease: rel-one
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].chart.version', value: "0.5.2"}
+  - it: "gate closed, a Pod of another Job says relabelled: held"
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: p3
+            namespace: tenant-alpha
+            labels: {app.kubernetes.io/name: something-else, vcluster.loft.sh/namespace: krateo-system}
+          status:
+            containerStatuses:
+              - name: handover
+                state: {terminated: {exitCode: 0, reason: Completed, message: "result=relabelled definition=keycloak"}}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.6.0"
+      childKrateo.keycloak.definitionHandover.enabled: true
+      childKrateo.keycloak.definitionHandover.installerRelease: rel-one
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].chart.version', value: "0.5.2"}
+  - it: "gate open, the Pod of the handover Job says relabelled: the profile pin, no hold note"
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: p4
+            namespace: tenant-alpha
+            labels: {app.kubernetes.io/name: keycloak-definition-handover, vcluster.loft.sh/namespace: krateo-system}
+          status:
+            containerStatuses:
+              - name: handover
+                state: {terminated: {exitCode: 0, reason: Completed, message: "result=relabelled definition=keycloak"}}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.6.0"
+      childKrateo.keycloak.definitionHandover.enabled: true
+      childKrateo.keycloak.definitionHandover.installerRelease: rel-one
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].chart.version', value: "0.6.0"}
+      - notExists: {path: 'metadata.annotations["selfservice.krateo.io/federation-held"]'}
+  - it: "a pin below 0.6.0 is no business of the gate: written as it is, no hold note"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.5.2"
+      childKrateo.keycloak.definitionHandover.enabled: true
+      childKrateo.keycloak.definitionHandover.installerRelease: rel-one
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].chart.version', value: "0.5.2"}
+      - notExists: {path: 'metadata.annotations["selfservice.krateo.io/federation-held"]'}
+  - it: "a pin of 0.6.0 without the handover switched on is refused: the gate could never open"
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.6.0"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'needs childKrateo.keycloak.definitionHandover.enabled'
+  - it: "with source profile a 0.6.0 pin is not gated (no installer, no handover)"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.chart.version: "0.6.0"
+    asserts:
+      - notExists: {path: 'metadata.annotations["selfservice.krateo.io/federation-held"]'}

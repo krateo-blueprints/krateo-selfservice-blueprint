@@ -45,12 +45,15 @@ setup() { F="$T/f"; rm -rf "$F"; mkdir "$F"; export FAKE="$F"
 J
   echo '{"spec":{"keycloak":{"name":"keycloak","instances":1},"db":{"cloudnativepg":{"clusterName":"keycloak-db","instances":1,"storage":{"size":"2Gi"}}},"bootstrapAdmin":{"enabled":true,"secret":{"create":false,"name":"keycloak-initial-admin"}}}}' > "$F/app.json"
   echo '{"spec":{"instances":1,"storage":{"size":"2Gi"}}}' > "$F/cluster.json"; : > "$F/log"; }
-run() { PATH="$T:$PATH" NS=ns INSTALLER_RELEASE=inst FED_RELEASE=csso MARKER_FLOOR=0.5.2 EXPECTED="${EXP_OVERRIDE:-$EXP}" SETTLE_SECONDS=5 bash "$S" >"$T/out" 2>&1; echo $?; }
+run() { PATH="$T:$PATH" NS=ns INSTALLER_RELEASE=inst FED_RELEASE=csso MARKER_FLOOR=0.5.2 EXPECTED="${EXP_OVERRIDE:-$EXP}" TERMINATION_LOG="$T/termlog" SETTLE_SECONDS=5 bash "$S" >"$T/out" 2>&1; echo $?; }
 check() { # check <expect rc> <changes expected yes|no> <what>
   local rc; rc=$(run); local n; n=$(wc -l < "$FAKE/log" | tr -d ' ')
   local ok=1; [ "$rc" = "$1" ] || ok=0
   if [ "$2" = no ] && [ "$n" != 0 ]; then ok=0; fi
   if [ "$2" = yes ] && [ "$n" = 0 ]; then ok=0; fi
+  # the verdict the host reads: relabelled only after a successful hand-over; every stop says stopped, with its reason
+  local v; v=$(cat "$T/termlog" 2>/dev/null); rm -f "$T/termlog"
+  case "$1:$v" in 0:result=relabelled\ definition=keycloak) ;; 1:result=stopped\ reason=*) ;; *) ok=0; echo "    verdict wrong: '$v'";; esac
   if [ $ok = 1 ]; then echo "PASS  $3"; else echo "FAIL  $3 (exit $rc, $n changes)"; sed 's/^/    /' "$T/out" | tail -4; fails=$((fails+1)); fi
 }
 setup; check 0 yes "everything matches: the application is handed over"
