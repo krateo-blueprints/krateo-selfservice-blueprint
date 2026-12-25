@@ -137,6 +137,11 @@ jobs:
       - name: Every chart renders from its default values
         run: bash hack/check-default-render.sh
 
+      - name: krateo.io/creates equals the render (hack/check-creates.sh)
+        run: |
+          python3 -m pip install --quiet pyyaml
+          bash hack/check-creates.sh
+
       - name: The administrator groups exempt from the ledger are equal in three charts (hack/check-access-state-admin-groups.py)
         run: python3 -I hack/check-access-state-admin-groups.py
 
@@ -468,6 +473,10 @@ jobs:
       # only items active now, none service-scoped on the home list, the requested blueprint's on the service list, stable order, bounded.
       - name: announcements filter tests
         run: bash announcements/tests/filters.sh
+
+      # Authoritative. The capability title keys these charts set exist in the portal's catalogue, with the same English text.
+      - name: capability title keys exist in the portal catalogue
+        run: python3 hack/check-title-keys.py
 
       # Authoritative. break-glass's admin-page list RESTAction, rendered, then run with jq against grant lists: one row per grant,
       # a grant with no phase is Requested, the gateway-route line only on an Active grant, newest first, bounded.

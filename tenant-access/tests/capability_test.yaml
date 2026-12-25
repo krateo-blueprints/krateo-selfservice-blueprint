@@ -168,3 +168,19 @@ tests:
       - notContains:
           path: rules
           content: {apiGroups: [observability.krateo.io], resources: [maintenancewindows], verbs: [get, list, watch]}
+
+  - it: carries a translation key beside the title, by default
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/title"]', value: Read self-service resources}
+      - equal: {path: 'metadata.annotations["krateo.io/title-key"]', value: app.capabilities.titles.selfservice-resources-read}
+
+  - it: renders no title-key annotation when the key is emptied, and the title still shows
+    set: {capability.titleKey: ""}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/title"]', value: Read self-service resources}
+      - notExists: {path: 'metadata.annotations["krateo.io/title-key"]'}
+
+  - it: refuses a title key that does not follow the scheme
+    set: {capability.titleKey: "Read self-service resources"}
+    asserts:
+      - failedTemplate: {}

@@ -17,6 +17,7 @@
       "properties": {
         "id": {"type": "string", "title": "Capability id", "description": "RFC-1123 id; the ClusterRole is krateo-capability-<id>.", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
         "title": {"type": "string", "title": "Title", "description": "Human-readable label shown in the capability catalog."},
+        "titleKey": {"type": "string", "title": "Title key", "description": "Optional translation key of the title (annotation krateo.io/title-key), app.capabilities.titles.<name>. Empty: no annotation.", "pattern": "^(app\\.capabilities\\.[a-z0-9]+(-[a-z0-9]+)*\\.[a-z0-9]+(-[a-z0-9]+)*)?$"},
         "aggregateTo": {"type": "array", "title": "Aggregate to", "description": "Aggregating roles this capability joins (rbac.krateo.io/aggregate-to-<role>).", "minItems": 1, "items": {"type": "string"}},
         "rules": {
           "type": "array",
