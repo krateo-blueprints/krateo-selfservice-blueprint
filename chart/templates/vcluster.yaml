@@ -1149,33 +1149,48 @@ metadata:
      "result=relabelled definition=<name>". Until then the init list carries the hold version, so it does not change.
      The answer is kept: a host ConfigMap <cluster>-federation-handover (state held or open, reason, definition, seenAt taken from the Pod, no
      clock here) is read at each render, and once it says open it stays open whatever the Pod does later (Pods disappear: node replaced, finished-Pod
-     cleanup). Never going back: a record that is missing or not open while the live Vcluster already names 0.6.0 or later stops the render with a
-     sentence, and so does an upgrade that cannot read the live Vcluster (Helm's lookup answers empty to an error as to NotFound, so an empty answer
-     on an upgrade is not believed). Collection reads, filtered by name here, for the reason given at the placement floor below. */}}
+     cleanup). Never going back: whatever the pin or the source, on an upgrade the live Vcluster is read, and a live list that already names 0.6.0 or later with a lower pin, another
+     source, a missing record or a record not open stops the render with a sentence, because the old definitions would be registered again. Helm's lookup
+     of a collection returns an empty map only when nothing answered at all (no cluster, a CI render); an answered list carries its kind even without items, so an
+     answered list without our Vcluster means it does not exist yet (a first installation that failed before it was created) and the render goes on, held. No answer at
+     all on an upgrade stops. Collection reads, filtered by name here, for the reason given at the placement floor below. */}}
 {{- $fedVersion := $ck.ssoFederation.chart.version -}}
 {{- $fedHold := "0.5.2" -}}
 {{- $fedHeld := false -}}
 {{- $fedRecord := dict -}}
-{{- if and $kcInstaller (semverCompare ">=0.6.0" $ck.ssoFederation.chart.version) -}}
+{{- $fedCluster := include "selfservice-krateo.clusterName" . -}}
+{{- $fedCmName := printf "%s-federation-handover" $fedCluster -}}
+{{- $fedPinNew := semverCompare ">=0.6.0" $ck.ssoFederation.chart.version -}}
+{{- $fedGateOn := and $kcInstaller $fedPinNew -}}
+{{- $liveFed := "" -}}
+{{- if and $ck.ssoFederation.enabled (or $.Release.IsUpgrade $fedGateOn) -}}
+{{-   $liveList := lookup "composition.krateo.io/v0-37-9" "Vcluster" $.Release.Namespace "" -}}
+{{-   if and $.Release.IsUpgrade (not $liveList) -}}
+{{-     fail (printf "this render is an upgrade but the list of Vclusters in %s was not answered at all (an answered list carries its kind, even without items). It stops here instead of guessing whether child-sso-federation may go to %s or must stay where it is." $.Release.Namespace $ck.ssoFederation.chart.version) -}}
+{{-   end -}}
+{{-   range $vc := ($liveList.items | default list) -}}
+{{-     if eq $vc.metadata.name $fedCluster -}}
+{{-       range $e := (dig "spec" "experimental" "deploy" "vcluster" "helm" (list) $vc) -}}
+{{-         if eq (dig "release" "name" "" $e) "sso-federation" -}}{{- $liveFed = dig "chart" "version" "" $e -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   if and $liveFed (semverCompare ">=0.6.0" $liveFed) -}}
+{{-     if not $fedPinNew -}}
+{{-       fail (printf "the live child-sso-federation of %s already names %s but the pin is %s: it stops here and never goes back (the old definitions would be registered again). Raise childKrateo.ssoFederation.chart.version again." $fedCluster $liveFed $ck.ssoFederation.chart.version) -}}
+{{-     end -}}
+{{-     if not $kcInstaller -}}
+{{-       fail (printf "the live child-sso-federation of %s already names %s, which runs only with childKrateo.keycloak.source installer (and the federation, ingress domain and no OpenStack sign-in it needs), but this render is not that: it stops here and never goes back." $fedCluster $liveFed) -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- if $fedGateOn -}}
 {{-   if not $kcDh.enabled -}}
 {{-     fail "childKrateo.ssoFederation.chart.version is 0.6.0 or later with childKrateo.keycloak.source installer: that needs childKrateo.keycloak.definitionHandover.enabled, because the Keycloak application moves from the definitions of the earlier release to the installer's first. Switch it on (with installerRelease) or keep the pin below 0.6.0." -}}
 {{-   end -}}
-{{-   $fedCluster := include "selfservice-krateo.clusterName" . -}}
-{{-   $fedCmName := printf "%s-federation-handover" $fedCluster -}}
 {{-   $oldRecord := dict -}}
 {{-   range $cm := (lookup "v1" "ConfigMap" $.Release.Namespace "").items | default list -}}
 {{-     if eq $cm.metadata.name $fedCmName -}}{{- $oldRecord = $cm -}}{{- end -}}
-{{-   end -}}
-{{-   $liveVcluster := dict -}}
-{{-   range $vc := (lookup "composition.krateo.io/v0-37-9" "Vcluster" $.Release.Namespace "").items | default list -}}
-{{-     if eq $vc.metadata.name $fedCluster -}}{{- $liveVcluster = $vc -}}{{- end -}}
-{{-   end -}}
-{{-   if and $.Release.IsUpgrade (not $liveVcluster) -}}
-{{-     fail (printf "this render is an upgrade but the live Vcluster %s in %s could not be read (Helm's lookup answers empty to an error, as to NotFound). It stops here instead of guessing whether child-sso-federation may go to %s or must stay at %s." $fedCluster $.Release.Namespace $ck.ssoFederation.chart.version $fedHold) -}}
-{{-   end -}}
-{{-   $liveFed := "" -}}
-{{-   range $e := (dig "spec" "experimental" "deploy" "vcluster" "helm" (list) $liveVcluster) -}}
-{{-     if eq (dig "release" "name" "" $e) "sso-federation" -}}{{- $liveFed = dig "chart" "version" "" $e -}}{{- end -}}
 {{-   end -}}
 {{-   $liveNew := and $liveFed (semverCompare ">=0.6.0" $liveFed) -}}
 {{-   $oldState := dig "data" "state" "" $oldRecord -}}
@@ -1186,7 +1201,7 @@ metadata:
 {{-       range $cs := ($pod.status.containerStatuses | default list) -}}
 {{-         $term := dig "state" "terminated" dict $cs -}}
 {{-         $first := (index ((dig "message" "" $term) | splitList "\n") 0) -}}
-{{-         if and (eq (int (dig "exitCode" 0 $term)) 0) (regexMatch "^result=relabelled definition=[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $first) -}}
+{{-         if and (eq (int (dig "exitCode" 1 $term)) 0) (regexMatch "^result=relabelled definition=[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $first) -}}
 {{-           $podSeen = dict "definition" (trimPrefix "result=relabelled definition=" $first) "seenAt" (dig "finishedAt" "" $term) -}}
 {{-         end -}}
 {{-       end -}}
