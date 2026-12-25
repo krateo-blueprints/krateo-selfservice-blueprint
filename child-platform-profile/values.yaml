@@ -396,13 +396,13 @@ childKrateo:
     # child's installer through the composition update.
     version: "0.3.937"
   # OpenStack catalog blueprint registered (registerOnly) in the child.
-  # 0.3.77: the one OpenStack version of a child. The child-sso-federation chart bakes the federation componentValues onto the
+  # 0.3.82: the one OpenStack version of a child. The child-sso-federation chart bakes the federation componentValues onto the
   # Openstack CR at creation (DESIGN-A); this version is passed to it as openstack.compositionVersion, which derives the CR's
-  # apiVersion from it (0.3.77 -> composition.krateo.io/v0-3-77). The registered catalog version and the instantiated version
+  # apiVersion from it (0.3.82 -> composition.krateo.io/v0-3-82). The registered catalog version and the instantiated version
   # are therefore the same value by construction. child-sso-federation refuses a version below 0.3.74 (network.underlayMTU).
   openstack:
     kind: Openstack
-    version: "0.3.77"
+    version: "0.3.82"
     repo: oci://ghcr.io/krateo-blueprints/charts
     chart: openstack
   # installer 0.2.310+ ships NO krateo-auth-basic CompositionDefinition; register

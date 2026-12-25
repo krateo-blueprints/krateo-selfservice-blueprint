@@ -9,8 +9,7 @@ timestamp: 2026-12-21T00:00:00Z
 # GitHub property definitions
 
 A PLATFORM singleton, installed once on the parent. It renders, from `files/tag-properties.yaml` (a verbatim copy of the file the tag
-governance generator writes from the tag policy, so the policy and the definitions cannot disagree; `files/VENDORED` pins its source
-commit and sha256, and CI refuses a copy that differs), one `CustomProperty` per tag key and a `CustomPropertyConfiguration` that reads the
+governance generator writes from the tag policy, so the policy and the definitions cannot disagree; `files/VENDORED` holds its sha256: the vendored file is checked by its content, and CI refuses a copy that differs), one `CustomProperty` per tag key and a `CustomPropertyConfiguration` that reads the
 organization token.
 
 - **`values_editable_by: org_and_repo_actors`.** The tenants' token holds only the repository-level custom-properties permission, which
@@ -31,5 +30,15 @@ organization token.
   receives as a host ConfigMap (see [child-tag-properties.md](./child-tag-properties.md)). The child's kind and its mapping do not depend on it: they
   are rendered for every child installer at or above the floor, so turning `publishToChildren` on or off never changes a tenant's vcluster
   configuration and restarts nothing. The installer floor already requires github-provider-kog 0.24.0 or later.
+
+- **`githubDefinitions`** (default on). Off, the chart renders no GitHub definition and `org` and `configurationName` are not required: it is then
+  only the writer of ConfigMap `cmp-tag-properties` (with `publishToChildren` on), for a platform without GitHub. Existing settings render as before.
+- **Display names.** The vendored file may carry `names`: key to `{en, it}` (`en` required, `it` optional, 1 to 40 characters of plain text; a name for
+  a key that is not in `keys` is refused when the chart renders). The ConfigMap then holds the entry `names` (JSON text) next to `keys`, and nothing
+  else: a test fails if a template writes another entry, because everybody signed in may be given read access to this one object. A key accepts
+  letters, digits, `-` and `_` only (no dot, so one key fits GitHub properties and OpenStack volume metadata), 63 characters at most. The selfservice chart copies `names` to the customer's platform with `keys`; it is data
+  only and changes no vcluster configuration.
+
+- **`readForSignedIn`** (default off, needs `publishToChildren`). A switch lets every signed-in person read this one ConfigMap (`get` on `cmp-tag-properties` only, through a namespaced Role and RoleBinding for the group `system:authenticated`: no list, no watch, no other object).
 
 Prerequisite: the parent runs github-provider-kog (0.24.0 or later on oasgen 1.14.0 or later) serving `CustomProperty`, and the config release above.

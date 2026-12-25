@@ -1,4 +1,4 @@
-# Deployment configuration with NO default: org, configurationName. The render fails, naming the value, when one is missing.
+# Deployment configuration with NO default: org, configurationName (only while githubDefinitions is on). The render fails, naming the value, when one is missing.
 #
 # org: <the GitHub organization the properties are defined in>
 # configurationName: <the name of the CustomPropertyConfiguration the parent's github-provider-kog-config release renders:
@@ -10,3 +10,13 @@
 # receives (docs/child-tag-properties.md; an older installer gets nothing). The child's RepoCustomPropertyValue kind and its mapping do not
 # depend on this switch: turning it on or off changes no tenant's vcluster configuration.
 publishToChildren: false
+
+# On by default. Off, the chart renders NO GitHub definition and org and configurationName are not required: it is then only the writer of
+# ConfigMap cmp-tag-properties (needs publishToChildren: true), for a platform without GitHub. The list and the names still come from
+# files/tag-properties.yaml. The ConfigMap holds exactly the entries `keys` (comma separated) and, when the file has names, `names` (JSON text,
+# key -> {en, it}); everybody signed in may be given read access to this one object, so it never holds anything else.
+githubDefinitions: true
+
+# Off by default. On (and with publishToChildren on), everybody signed in may `get` exactly this one object, ConfigMap cmp-tag-properties, through a
+# namespaced Role and RoleBinding (group system:authenticated): no list, no watch, no other object. It holds tag keys and display names only.
+readForSignedIn: false

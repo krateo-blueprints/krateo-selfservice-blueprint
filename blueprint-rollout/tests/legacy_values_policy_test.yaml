@@ -1,0 +1,28 @@
+suite: blueprint-rollout typed values left in the record namespace
+templates:
+  - templates/legacy-values-policy.yaml
+tests:
+  - it: renders nothing while the values guard is off
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: refuses to create or change a typed values object in the record namespace, and does not match DELETE
+    set:
+      valuesGuard: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: [CREATE, UPDATE]}
+      - equal: {path: 'spec.matchConstraints.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]', value: krateo-blueprint-records}
+      - equal: {path: "spec.matchConditions[0].expression", value: 'object.metadata.name.startsWith("blueprint-sandbox-values-")'}
+      - equal: {path: "spec.validations[0].expression", value: "false"}
+      - equal: {path: "spec.validations[0].message", value: "blueprint-rollout: the sandbox test's values live in a namespace of their own, not in the record namespace; write them there."}
+
+  - it: follows the configured record namespace
+    set:
+      valuesGuard: {enabled: true}
+      recordNamespace: recs
+    asserts:
+      - equal: {path: 'spec.matchConstraints.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]', value: recs}

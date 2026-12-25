@@ -1,2 +1,0 @@
-### Fixed
-- **A child installer below 0.3.980 no longer keeps `incident-provider.closedReason`.** The chart writes `closedReason.writers` from 0.3.980; below it nothing took the key out again, and the child installer applies `componentValues` as a merge patch, where a key that is only left out stays. Below 0.3.980 the chart now writes `componentValuesUnset: [incident-provider.closedReason]` in the child installer values (0.3.973 and later know it); an existing list is extended, not replaced.
