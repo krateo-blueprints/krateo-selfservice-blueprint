@@ -58,7 +58,6 @@ tests:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'keycloak-definition-handover'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: keycloak-handover-handover-[0-9a-f]{8}\n'}
   - it: enabled without a release name is refused, with a sentence
-    documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.keycloak.source: installer
       childKrateo.keycloak.installerSource.federationMinVersion: "0.6.0"
@@ -68,7 +67,6 @@ tests:
       - failedTemplate:
           errorPattern: 'definitionHandover.enabled needs childKrateo.keycloak.definitionHandover.installerRelease.*no default'
   - it: enabled with source profile is refused
-    documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.keycloak.definitionHandover.enabled: true
       childKrateo.keycloak.definitionHandover.installerRelease: rel-one
@@ -117,7 +115,6 @@ tests:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: keycloak-definition-handover\n  namespace: [^\n]*\nrules:\n(?: [^\n]*\n)* [^\n]*delete'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'ClusterRole\nmetadata:\n  name: keycloak-definition-handover'}
   - it: the federation chart below the marker floor is refused, with a sentence
-    documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.keycloak.source: installer
       childKrateo.keycloak.installerSource.federationMinVersion: "0.5.1"
