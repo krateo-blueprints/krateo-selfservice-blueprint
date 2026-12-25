@@ -20,7 +20,11 @@ kubernetesProvider:
       namespaced: true
     "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
     "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "composition.krateo.io/v0-37-9/Vcluster": {gvr: {group: composition.krateo.io, version: v0-37-9, resource: vclusters}, namespaced: true}
   objects:
+    - apiVersion: composition.krateo.io/v0-37-9
+      kind: Vcluster
+      metadata: {name: unrelated, namespace: elsewhere}
     - apiVersion: v1
       kind: Namespace
       metadata:
