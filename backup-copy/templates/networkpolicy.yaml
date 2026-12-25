@@ -71,6 +71,6 @@ spec:
     - toEntities: [kube-apiserver]
       toPorts:
         - ports:
-            - {port: {{ default 443 $np.apiServer.port | quote }}, protocol: TCP}
+            - {port: {{ $np.apiServer.port | quote }}, protocol: TCP}
 {{- end }}
 {{- end }}

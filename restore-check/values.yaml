@@ -260,10 +260,12 @@ networkPolicy:
     #                             must be empty.
     #   apiServerEgress: address  those ports to the /32 addresses in apiServerCIDRs (required). Cilium does not match an address that belongs to a node
     #                             (measured in kind, where the API server is a node: blocked with /32 addresses, whole ranges and policyCIDRMatchMode=nodes,
-    #                             also after an API server restart); on a managed cluster, where the API server is not a node, this has not been measured.
+    #                             also after an API server restart); on an OVH managed cluster, where the API server is not a node, it is blocked too (measured, Kubernetes 1.36).
     #   apiServerEgress: cilium   a CiliumNetworkPolicy with toEntities kube-apiserver on apiServerPorts, next to the standard rule; it opens nothing else.
-    #                             The render fails with a clear sentence when the cluster does not serve cilium.io/v2 CiliumNetworkPolicy. Measured only where
-    #                             the API server is a node (kind); on a managed cluster it has not been measured.
+    #                             The render fails with a clear sentence when the cluster does not serve cilium.io/v2 CiliumNetworkPolicy. Measured on kind
+    #                             (the API server is a node) and on an OVH managed cluster (it is not a node): it reaches the API server and nothing else, on
+    #                             apiServerPorts = the API server's own port, the one in the EndpointSlice of the kubernetes Service, not the Service's 443
+    #                             (Cilium compares the port after the Service is translated: 443 alone is blocked there, 6443 alone works).
     # The API server's port, read-only: kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].ports[0].port}'
     # (its addresses, only for the address form: {range .items[*].endpoints[*]}{.addresses[*]}{"\n"}{end} of the same command).
     apiServerEgress: port

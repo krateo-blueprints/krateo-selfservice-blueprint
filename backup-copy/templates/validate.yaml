@@ -111,6 +111,9 @@ was typed (a name, an address), only the position of the entry (jobs[N], counted
 {{-       if $apiPeers -}}
 {{-         fail (printf "networkPolicy.apiServer.cidrs and networkPolicy.apiServer.to must be empty with apiServerEgress cilium for the locked-versions job jobs[%d]: the rule selects the API server by entity, not by address. Use apiServerEgress address to name addresses" (int $jn)) -}}
 {{-       end -}}
+{{-       if not $.Values.networkPolicy.apiServer.port -}}
+{{-         fail (printf "networkPolicy.apiServer.port is required with apiServerEgress cilium for the locked-versions job jobs[%d]: it is the API server's own port, the one in the EndpointSlice of the kubernetes Service (kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].ports[0].port}'), not the Service's 443: Cilium compares the port after the Service is translated" (int $jn)) -}}
+{{-       end -}}
 {{-       if not ($.Capabilities.APIVersions.Has "cilium.io/v2/CiliumNetworkPolicy") -}}
 {{-         fail (printf "networkPolicy.apiServerEgress cilium for the locked-versions job jobs[%d] needs Cilium's CiliumNetworkPolicy CRD (cilium.io/v2), which this cluster does not serve. Use apiServerEgress address (or port), or install Cilium" (int $jn)) -}}
 {{-       end -}}
