@@ -30,7 +30,7 @@ tests:
   - it: listed for models and speech - the key's metadata
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme, llm-external-speech-tenants: acme.acme}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme, llm-external-speech-tenants: acme.acme}}
     documentSelector: {path: metadata.name, value: acme-llm-client-key}
     asserts:
       - matchRegex: {path: stringData.acme, pattern: '"tenantUid":"uid-acme-0001"'}
@@ -40,7 +40,7 @@ tests:
   - it: listed for models and speech - the permissions ConfigMap says the same
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme, llm-external-speech-tenants: acme.acme}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme, llm-external-speech-tenants: acme.acme}}
     documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
     asserts:
       - equal: {path: data.tenantUid, value: uid-acme-0001}
@@ -50,7 +50,7 @@ tests:
   - it: listed for models only - the key's metadata
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
     documentSelector: {path: metadata.name, value: acme-llm-client-key}
     asserts:
       - matchRegex: {path: stringData.acme, pattern: '"tenantUid":"uid-acme-0001"'}
@@ -60,7 +60,7 @@ tests:
   - it: listed for models only - the permissions ConfigMap says the same
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
     documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
     asserts:
       - equal: {path: data.tenantUid, value: uid-acme-0001}
@@ -70,7 +70,7 @@ tests:
   - it: listed for speech only - the key's metadata
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-speech-tenants: 'other.thing, acme.acme'}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-speech-tenants: 'other.thing, acme.acme'}}
     documentSelector: {path: metadata.name, value: acme-llm-client-key}
     asserts:
       - matchRegex: {path: stringData.acme, pattern: '"tenantUid":"uid-acme-0001"'}
@@ -80,7 +80,7 @@ tests:
   - it: listed for speech only - the permissions ConfigMap says the same
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-speech-tenants: 'other.thing, acme.acme'}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-speech-tenants: 'other.thing, acme.acme'}}
     documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
     asserts:
       - equal: {path: data.tenantUid, value: uid-acme-0001}
@@ -90,7 +90,7 @@ tests:
   - it: listed for someone else - the key's metadata
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: other.acme, llm-external-speech-tenants: acme.other}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: other.acme, llm-external-speech-tenants: acme.other}}
     documentSelector: {path: metadata.name, value: acme-llm-client-key}
     asserts:
       - matchRegex: {path: stringData.acme, pattern: '"tenantUid":"uid-acme-0001"'}
@@ -100,7 +100,7 @@ tests:
   - it: listed for someone else - the permissions ConfigMap says the same
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: other.acme, llm-external-speech-tenants: acme.other}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: other.acme, llm-external-speech-tenants: acme.other}}
     documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
     asserts:
       - equal: {path: data.tenantUid, value: uid-acme-0001}
@@ -110,7 +110,7 @@ tests:
   - it: keys absent - the key's metadata
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
     documentSelector: {path: metadata.name, value: acme-llm-client-key}
     asserts:
       - matchRegex: {path: stringData.acme, pattern: '"tenantUid":"uid-acme-0001"'}
@@ -120,7 +120,7 @@ tests:
   - it: keys absent - the permissions ConfigMap says the same
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
     documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
     asserts:
       - equal: {path: data.tenantUid, value: uid-acme-0001}
@@ -130,21 +130,21 @@ tests:
   - it: no namespace named by the platform - no permissions ConfigMap is rendered
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-external-models-tenants: acme.acme}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-external-models-tenants: acme.acme}}
     asserts:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'llm-permissions'}
     documentSelector: {path: kind, value: Vcluster}
   - it: the key still carries the permissions when no namespace is named
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-external-models-tenants: acme.acme}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-external-models-tenants: acme.acme}}
     documentSelector: {path: metadata.name, value: acme-llm-client-key}
     asserts:
       - matchRegex: {path: stringData.acme, pattern: '"externalModels":"allowed"'}
   - it: the permissions are not part of the vcluster configuration (no restart)
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme, llm-external-speech-tenants: acme.acme}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme, llm-external-speech-tenants: acme.acme}}
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'externalModels|externalSpeech|tenantUid|llm-permissions'}
@@ -152,7 +152,7 @@ tests:
   - it: the customer's own object cannot grant it - a field of the customer's agents values is refused
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
     set:
       childKrateo.agents.externalModels: allowed
     asserts:
@@ -160,7 +160,7 @@ tests:
   - it: the ConfigMap lands in the namespace the platform names and carries the label
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
     documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
     asserts:
       - equal: {path: metadata.namespace, value: llm-permissions}
@@ -170,7 +170,7 @@ tests:
     set: {instanceName: other}
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
     documentSelector: {path: metadata.name, value: tenant-other-other-llm-permissions}
     asserts:
       - equal: {path: data.tenantUid, value: uid-other-0002}
@@ -180,7 +180,7 @@ tests:
     set: {instanceName: ghost}
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
     asserts:
       - failedTemplate: {errorPattern: 'refusing to render the LLM client key.s permissions'}
   - it: an install without a readable namespace writes no UID field rather than an empty one
@@ -188,27 +188,27 @@ tests:
     set: {instanceName: ghost}
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
     documentSelector: {path: metadata.name, value: tenant-ghost-ghost-llm-permissions}
     asserts:
       - notExists: {path: data.tenantUid}
   - it: a bad namespace name in the platform key is refused
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: Not_A_Namespace}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: Not_A_Namespace}}
     asserts:
       - failedTemplate: {errorPattern: 'llm-permissions-namespace'}
   - it: the key itself is unchanged - the hash is the sha256 of the same raw key as before the permissions existed
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
     documentSelector: {path: metadata.name, value: acme-llm-client-key}
     asserts:
       - matchRegex: {path: stringData.acme, pattern: '"keyHash":"sha256:738f0bf860a5a8d889b750f98cf0ab59a64788a674e55ad25e5c8c5be7524dcf"'}
   - it: the customer's host Secret keeps the same raw key
     kubernetesProvider:
       objects:
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
     documentSelector: {path: metadata.name, value: acme-llm-client}
     asserts:
       - equal: {path: stringData.apiKey, value: stable-test-key}
