@@ -2,7 +2,8 @@
 # Controls for the typed-values guard's CLI cases (tests/kyverno/values-cases.json and credential-cases.json): each mutant of the RENDERED
 # policy is one deliberate defect, and the cases must fail on it. A mutant that survives means no case watches that line. Run with the
 # kyverno CLI on PATH, from anywhere. A mutation that changes nothing, or that matches twice, is itself a failure (the text drifted from the
-# policy). Shards: SHARD=<i>/<n> (default 0/1, all) runs the mutants whose position in this file is congruent to i modulo n; SHARD_JOB_INDEX
+# policy). The exit status of the cases is 0 (all pass), 1 (a case fails: the mutant is killed) or 3 (a kyverno call did not answer within its
+# limit: no verdict, so the mutant is NOT counted as killed and the run fails). Shards: SHARD=<i>/<n> (default 0/1, all) runs the mutants whose position in this file is congruent to i modulo n; SHARD_JOB_INDEX
 # (set by the workflow) must equal i; LIST=1 prints every mutant. Every mutant and the whole shard print how long they took. Mutations are literal replacements (hack/mutate.py), not regular expressions.
 set -euo pipefail
 shard="${SHARD:-0/1}"; shard_i="${shard%/*}"; shard_n="${shard#*/}"
@@ -19,8 +20,8 @@ helm template blueprint-sandbox "$work/chart" --show-only templates/values-guard
   --set valuesGuard.stepUpGroup=krateo:loa:2 > "$work/values-guard.yaml"
 run() { # <dir> -> exit status of the cases against the policy in <dir>
   local d="$1"; mkdir -p "$d/cases" "$d/cred"
-  python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/values-cases.json" "$d" "$d/cases" > "$d/out.txt" 2>&1 || return 1
-  python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/credential-cases.json" "$d" "$d/cred" >> "$d/out.txt" 2>&1 || return 1
+  python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/values-cases.json" "$d" "$d/cases" > "$d/out.txt" 2>&1 || return $?
+  python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/credential-cases.json" "$d" "$d/cred" >> "$d/out.txt" 2>&1 || return $?
 }
 run "$work" || { echo "FAIL: the cases do not pass on the unmutated policy"; cat "$work/out.txt"; exit 1; }
 echo "baseline: $((SECONDS - t0)) s"
@@ -30,7 +31,10 @@ mutant() { # <name> <old> <new>: every occurrence of the literal <old> becomes <
   [ $((k % shard_n)) = "$shard_i" ] || return 0
   ran=$((ran+1)); mkdir -p "$d"
   if ! python3 "$here/hack/mutate.py" "$work/values-guard.yaml" "$d/values-guard.yaml" "$2" "$3"; then echo "FAIL  $name: the mutation does not apply"; bad=$((bad+1)); return; fi
-  if run "$d"; then echo "FAIL  $name: SURVIVED (every case still passes) ($((SECONDS - t1)) s)"; bad=$((bad+1)); else echo "ok    $name: killed ($((SECONDS - t1)) s)"; fi
+  rc=0; run "$d" || rc=$?
+  if [ "$rc" = 0 ]; then echo "FAIL  $name: SURVIVED (every case still passes) ($((SECONDS - t1)) s)"; bad=$((bad+1))
+  elif [ "$rc" = 3 ]; then echo "FAIL  $name: no answer within the limit, not counted ($((SECONDS - t1)) s)"; bad=$((bad+1))
+  else echo "ok    $name: killed ($((SECONDS - t1)) s)"; fi
 }
 mutant "a delegated credential may write the values" ' && !("krateo:principal:delegated" in variables.groups)' ''
 mutant "an item may start with & * ! ?"       '[^\s\[{,&*!?"'"'"'#][^\s\[{,]*' '[^\s\[{,"'"'"'#][^\s\[{,]*'
