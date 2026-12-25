@@ -32,7 +32,12 @@ spec:
   policyTypes: [Ingress, Egress]
   egress:
     - {{ include "blueprint-sandbox.dnsEgress" . | nindent 6 | trim }}
+    {{- if eq (include "blueprint-sandbox.apiServerMode" .) "cilium" }}
+    {{- /* validates (addresses, ports, the kind served); the API server rule is the CiliumNetworkPolicy below */ -}}
+    {{- $_ := include "blueprint-sandbox.apiServerRule" (dict "root" . "who" "the runner") }}
+    {{- else }}
     - {{ include "blueprint-sandbox.apiServerRule" (dict "root" . "who" "the runner") | nindent 6 | trim }}
+    {{- end }}
 {{- if not (include "blueprint-sandbox.denyLB" .) }}
     - to:
         - ipBlock:
@@ -47,5 +52,9 @@ spec:
 {{- if .Values.networkPolicy.allowCIDRs }}
     - to:
 {{- include "blueprint-sandbox.cidrPeers" .Values.networkPolicy.allowCIDRs | nindent 8 }}
+{{- end }}
+{{- if eq (include "blueprint-sandbox.apiServerMode" .) "cilium" }}
+---
+{{ include "blueprint-sandbox.apiServerCilium" (dict "root" . "name" "sandbox-runner-api-server" "namespace" .Values.sandboxNamespace "selector" "matchExpressions:\n  - {key: krateo.io/sandbox-run-id, operator: Exists}") }}
 {{- end }}
 {{- end }}

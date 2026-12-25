@@ -87,6 +87,12 @@ networkPolicy:
   # 0 (0.0.0.0/0, ::/0, 1.2.3.4/0, 0::0/0 ...), which would open the pod to every address.
   # How the API server is named, an explicit choice: address (cidrs and/or to below; empty is refused) or port (port below alone, no
   # address; cidrs and to must be empty and port must not be 443). A lost address list never switches this.
+  #   cilium: a CiliumNetworkPolicy with toEntities kube-apiserver on apiServer.port (443 may stay: the rule selects the API server only), next to
+  #   the standard rules, which then carry no API server item. cidrs and to must be empty; the render is refused when the cluster does not
+  #   serve cilium.io/v2 CiliumNetworkPolicy.
+  # With Cilium, `address` does not reach the API server (measured on kind and on one OVH managed cluster, Kubernetes 1.36). `port` reaches it
+  # and also opens that port to other pods. `cilium` reaches the API server and nothing else. List only port 6443 with `port`: adding 443
+  # also opens 443 to the internet.
   apiServerEgress: address
   apiServer:
     cidrs: []

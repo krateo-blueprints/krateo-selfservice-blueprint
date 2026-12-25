@@ -1,7 +1,7 @@
 {{- /*
 One NetworkPolicy per job, selecting that job's pods. Ingress: none (the copier serves nothing). Egress: cluster DNS, the source
 endpoint and the destination endpoint, each on its port and to the peers the job names, and for a locked-versions job the API server
-(its Lease) at networkPolicy.apiServer (its addresses, or its port alone where no address can name it); nothing else, so not the node's metadata service, not another pod.
+(its Lease) at networkPolicy.apiServer (its addresses, its port alone where no address can name it, or with apiServerEgress cilium a CiliumNetworkPolicy by entity); nothing else, so not the node's metadata service, not another pod.
 */ -}}
 {{- $np := .Values.networkPolicy }}
 {{- range $j := .Values.jobs }}
@@ -37,12 +37,14 @@ spec:
            requires no peer and a port other than 443) the rule is that one port and NO `to`: any destination, for a network
            where the API server address is on every node and an ipBlock never selects it. */}}
     {{- $apiPeers := include "backup-copy.peers" (dict "egress" $np.apiServer) | fromYamlArray }}
+    {{- if ne ($np.apiServerEgress | default "address") "cilium" }}
     - {{- if ne ($np.apiServerEgress | default "address") "port" }}
       to:
         {{- include "backup-copy.peers" (dict "egress" $np.apiServer) | nindent 8 }}
       {{- end }}
       ports:
         - {protocol: TCP, port: {{ default 443 $np.apiServer.port }}}
+    {{- end }}
     {{- end }}
     {{- range $side := list "source" "destination" }}
     {{- $e := index $j $side }}
@@ -51,4 +53,24 @@ spec:
       ports:
         - {protocol: TCP, port: {{ include "backup-copy.port" $e }}}
     {{- end }}
+{{- if and (eq $j.layout "locked-versions") (eq ($np.apiServerEgress | default "address") "cilium") }}
+---
+{{- /* networkPolicy.apiServerEgress cilium: the API server by entity, on the one port, for this job's pods and nothing else; the standard rule above has no API server item. */}}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ printf "backup-copy-%s-api-server" $j.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "backup-copy.labels" $ | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      krateo.io/backup-copy-job: {{ $j.name | quote }}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - {port: {{ default 443 $np.apiServer.port | quote }}, protocol: TCP}
+{{- end }}
 {{- end }}

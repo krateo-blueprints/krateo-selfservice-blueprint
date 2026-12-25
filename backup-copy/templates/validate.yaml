@@ -107,8 +107,15 @@ was typed (a name, an address), only the position of the entry (jobs[N], counted
 {{-       if not $apiPeers -}}
 {{-         fail (printf "networkPolicy.apiServer needs cidrs or to for the locked-versions job jobs[%d]: the copier holds a Lease, so its pod must reach the API server (the NetworkPolicy lets it reach nothing else); give the address of the kubernetes Service or of the control plane, and port if it is not 443. Where no address can name the API server (it is on every node, so a NetworkPolicy ipBlock never selects it), set networkPolicy.apiServerEgress to port and networkPolicy.apiServer.port to the API server's own port, which is not 443: the rule is then that one port to any destination" (int $jn)) -}}
 {{-       end -}}
+{{-     else if eq ($.Values.networkPolicy.apiServerEgress | default "address") "cilium" -}}
+{{-       if $apiPeers -}}
+{{-         fail (printf "networkPolicy.apiServer.cidrs and networkPolicy.apiServer.to must be empty with apiServerEgress cilium for the locked-versions job jobs[%d]: the rule selects the API server by entity, not by address. Use apiServerEgress address to name addresses" (int $jn)) -}}
+{{-       end -}}
+{{-       if not ($.Capabilities.APIVersions.Has "cilium.io/v2/CiliumNetworkPolicy") -}}
+{{-         fail (printf "networkPolicy.apiServerEgress cilium for the locked-versions job jobs[%d] needs Cilium's CiliumNetworkPolicy CRD (cilium.io/v2), which this cluster does not serve. Use apiServerEgress address (or port), or install Cilium" (int $jn)) -}}
+{{-       end -}}
 {{-     else -}}
-{{-       fail "networkPolicy.apiServerEgress must be address or port" -}}
+{{-       fail "networkPolicy.apiServerEgress must be address, port or cilium" -}}
 {{-     end -}}
 {{-   end -}}
 {{-   if and (eq ($j.destination.conditionalWrite | default "") "gcsGeneration") (not (hasPrefix "https://" $j.destination.endpoint)) -}}
