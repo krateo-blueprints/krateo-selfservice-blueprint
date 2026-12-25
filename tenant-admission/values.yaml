@@ -35,3 +35,10 @@ platformWriters:
     - krateo-system
   accounts:
     - system:serviceaccount:krateo-system:installer-core-provider
+
+# Names the platform keeps for the objects it writes itself in a customer's host namespace (templates/reserved-host-names.yaml).
+# Off by default: switch it on after the read-only report (hack/reserved-host-names-report.sh) lists nothing unexpected.
+# Only the ServiceAccount <syncerServiceAccountPrefix><platform name> of the SAME namespace is let through, and only for names that end with its own platform name.
+# A platform must not be called workload-<something>: vc-workload-<name> is the account a customer's pods run under, which is never let through.
+reservedHostNames:
+  enabled: false

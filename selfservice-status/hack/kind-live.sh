@@ -49,9 +49,9 @@ GATEWAY_API_VERSION=v1.3.0
 ocirepo=oci://ghcr.io/krateo-platformops/charts
 ns=krateo-system
 tenant=tenant-ci
-img_busybox=public.ecr.aws/docker/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+img_busybox=mirror.gcr.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
 img_tools=docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
-img_nginx=public.ecr.aws/docker/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+img_nginx=mirror.gcr.io/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
 
 K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }

@@ -43,6 +43,7 @@ spec:
             - {name: GATE_LEVELS, value: {{ include "gate-writer.levels" . | quote }}}
             - {name: RECORD_NAMESPACE, value: {{ .Values.recordNamespace | quote }}}
             - {name: RECORD_PREFIX, value: {{ .Values.recordPrefix | quote }}}
+            - {name: GATE_EXEMPT_GROUPS, value: {{ .Values.exemptGroups | toJson | quote }}}
           ports:
             - {name: health, containerPort: 8081}
           livenessProbe: {httpGet: {path: /healthz, port: health}}

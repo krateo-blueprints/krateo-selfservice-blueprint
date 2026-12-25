@@ -99,6 +99,101 @@ func TestVerbMapping(t *testing.T) {
 	}
 }
 
+// The default exemption is, byte for byte, the rule this program wrote before the groups became a setting.
+func TestExemptDefaultIsUnchanged(t *testing.T) {
+	const before = "!(request.userInfo.username.startsWith('system:') || (has(request.userInfo.groups) && request.userInfo.groups.exists(g, g == 'system:masters')))"
+	c := capJSON("x", "urn:krateo:loa:2")
+	lv := levels["urn:krateo:loa:2"]
+	got := SpecFor(lv, c).MatchConditions[0].Expression
+	if got != before {
+		t.Fatalf("no setting: got %q", got)
+	}
+	d, err := ParseExempt("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := SpecFor(levels.WithExempt(d)["urn:krateo:loa:2"], c).MatchConditions[0].Expression; got != before {
+		t.Fatalf("default setting: got %q", got)
+	}
+	if Print(SpecFor(lv, c)) != Print(SpecFor(levels.WithExempt(d)["urn:krateo:loa:2"], c)) {
+		t.Fatal("the fingerprint of a slot changed with the default setting")
+	}
+}
+
+func TestExemptTwoGroups(t *testing.T) {
+	g, err := ParseExempt(`["kubeadm:cluster-admins","system:masters","kubeadm:cluster-admins"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := capJSON("x", "urn:krateo:loa:2")
+	got := SpecFor(levels.WithExempt(g)["urn:krateo:loa:2"], c).MatchConditions[0].Expression
+	want := "!(request.userInfo.username.startsWith('system:') || (has(request.userInfo.groups) && request.userInfo.groups.exists(g, g == 'kubeadm:cluster-admins' || g == 'system:masters')))"
+	if got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	// the same set in another order builds the same rule, and another set another fingerprint
+	g2, _ := ParseExempt(`["system:masters","kubeadm:cluster-admins"]`)
+	if Print(SpecFor(levels.WithExempt(g)["urn:krateo:loa:2"], c)) != Print(SpecFor(levels.WithExempt(g2)["urn:krateo:loa:2"], c)) {
+		t.Fatal("order changed the fingerprint")
+	}
+	if Print(SpecFor(levels["urn:krateo:loa:2"], c)) == Print(SpecFor(levels.WithExempt(g)["urn:krateo:loa:2"], c)) {
+		t.Fatal("a new setting must rewrite the slots")
+	}
+	// the denial text and the level check do not depend on the setting
+	sp := SpecFor(levels.WithExempt(g)["urn:krateo:loa:2"], c)
+	if sp.Validations[0].Message != Message(levels["urn:krateo:loa:2"], c) || !strings.Contains(sp.Validations[0].Expression, "g == 'krateo:loa:2'") {
+		t.Fatalf("validation changed: %+v", sp.Validations[0])
+	}
+}
+
+// An explicitly empty list exempts no group, and a "system:" user stays exempt; only a missing setting is the default.
+func TestExemptEmptyListExemptsNoGroup(t *testing.T) {
+	g, err := ParseExempt(`[]`)
+	if err != nil || g == nil || len(g) != 0 {
+		t.Fatalf("[] must be an empty list: %v %v", g, err)
+	}
+	c := capJSON("x", "urn:krateo:loa:2")
+	got := SpecFor(levels.WithExempt(g)["urn:krateo:loa:2"], c).MatchConditions[0].Expression
+	if want := "!(request.userInfo.username.startsWith('system:'))"; got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	if strings.Contains(got, "system:masters") || strings.Contains(got, "groups") {
+		t.Fatal("a group is still exempt")
+	}
+	if d, _ := ParseExempt("  "); len(d) != 1 || d[0] != "system:masters" {
+		t.Fatalf("a missing setting is the default: %v", d)
+	}
+}
+
+func TestExemptRefusesWhatCannotBeQuoted(t *testing.T) {
+	for _, in := range []string{
+		`["a'b"]`, `["a\"b"]`, `["a\\b"]`, `["a b"]`, `["*"]`, `["team-*"]`, `[""]`, `["a\nb"]`, `"system:masters"`, `{}`, `[1]`, `not json`,
+	} {
+		if g, err := ParseExempt(in); err == nil {
+			t.Errorf("%s was accepted: %v", in, g)
+		}
+	}
+	if g, err := ParseExempt(`["/platform/admins","oidc:admins"]`); err != nil || len(g) != 2 || g[0] != "/platform/admins" {
+		t.Fatalf("a leading slash is fine: %v %v", g, err)
+	}
+}
+
+// A person who is in no listed group is refused with the same text as before: the denial comes from the validation, which the setting does not touch.
+func TestExemptDoesNotTouchTheDenial(t *testing.T) {
+	c := capJSON("decommission", "urn:krateo:loa:2")
+	lv := levels["urn:krateo:loa:2"]
+	g, _ := ParseExempt(`["kubeadm:cluster-admins"]`)
+	a, b := SpecFor(lv, c), SpecFor(lv.withExemptForTest(g), c)
+	if a.Validations[0].Message != b.Validations[0].Message || a.Validations[0].Expression != b.Validations[0].Expression {
+		t.Fatal("the denial changed")
+	}
+	if b.Validations[0].Message != "krateo:step-up-required acr=gold capability=decommission; Deleting a widget" {
+		t.Fatalf("text: %q", b.Validations[0].Message)
+	}
+}
+
+func (l Level) withExemptForTest(g []string) Level { l.Exempt = g; return l }
+
 // ---- Plan
 
 func slotsOf(owners ...string) []Slot {

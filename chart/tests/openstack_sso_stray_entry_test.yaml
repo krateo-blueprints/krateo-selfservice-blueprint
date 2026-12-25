@@ -43,9 +43,11 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         os-interface: internal
         underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
         cluster-issuer: issuer
         openstack-sso-tenants: "acme.dev,nobody.here"
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin

@@ -5,9 +5,9 @@ krateo.io/sandbox-role: verdict, which the run policy puts on them, and allow no
   sandbox-verdict-default-deny  ingress and egress, no rule: the Job serves nothing and reaches nothing by default
   sandbox-verdict-dns           the cluster DNS pods, and networkPolicy.dnsCIDRs, on port 53 (as the run namespaces)
   sandbox-verdict-apiserver     networkPolicy.apiServerCIDRs on networkPolicy.apiServerPorts (or those ports with no address, see runner-networkpolicy.yaml): to get the runner Job and create the result
-  sandbox-verdict-clickhouse    the ClickHouse pods named by verdict.clickhouse (namespaceSelector, podSelector), on verdict.clickhouse.port
+  sandbox-verdict-clickhouse    the ClickHouse pods named by verdict.clickhouse (namespaceSelector, podSelector), on verdict.clickhouse.port, plus verdict.clickhouse.ports and, with verdict.clickhouse.tls.enabled, verdict.clickhouse.tls.port
 
-There is no default for the ClickHouse selectors or the port, and none for the API server's addresses: the chart refuses to render
+There is no default for the ClickHouse selectors or the port(s), and none for the API server's addresses: the chart refuses to render
 without them, as it does for the runner's policy.
 */}}
 {{- if eq .Values.runner.mode "real" }}
@@ -15,6 +15,12 @@ without them, as it does for the runner's policy.
 {{- $ch := $v.clickhouse | default dict }}
 {{- if not $ch.namespaceSelector }}{{ fail "blueprint-sandbox: runner.mode real needs verdict.clickhouse.namespaceSelector (the labels of ClickHouse's namespace): the verdict Job may reach nothing else" }}{{ end }}
 {{- if not $ch.podSelector }}{{ fail "blueprint-sandbox: runner.mode real needs verdict.clickhouse.podSelector (the labels of the ClickHouse server pods): the verdict Job may reach nothing else" }}{{ end }}
+{{- /* The ports the Job may reach: the single `port`, then every entry of `ports`, then the encrypted port when TLS is on; each once. */}}
+{{- $tls := $ch.tls | default dict }}
+{{- $ports := list }}
+{{- if $ch.port }}{{ $ports = append $ports ($ch.port | int) }}{{ end }}
+{{- range ($ch.ports | default list) }}{{ if not (has (. | int) $ports) }}{{ $ports = append $ports (. | int) }}{{ end }}{{ end }}
+{{- if and $tls.enabled (not (has ($tls.port | default 8443 | int) $ports)) }}{{ $ports = append $ports ($tls.port | default 8443 | int) }}{{ end }}
 {{- if not $ch.port }}{{ fail "blueprint-sandbox: runner.mode real needs verdict.clickhouse.port (ClickHouse's HTTP port)" }}{{ end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -39,6 +45,11 @@ spec:
   policyTypes: [Egress]
   egress:
     - {{ include "blueprint-sandbox.dnsEgress" . | nindent 6 | trim }}
+{{- if eq (include "blueprint-sandbox.apiServerMode" .) "cilium" }}
+{{- $_ := include "blueprint-sandbox.apiServerRule" (dict "root" . "who" "the verdict Job") }}
+---
+{{ include "blueprint-sandbox.apiServerCilium" (dict "root" . "name" "sandbox-verdict-apiserver" "namespace" $v.namespace "selector" "matchLabels:\n  krateo.io/sandbox-role: verdict") }}
+{{- else }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -52,6 +63,7 @@ spec:
   policyTypes: [Egress]
   egress:
     - {{ include "blueprint-sandbox.apiServerRule" (dict "root" . "who" "the verdict Job") | nindent 6 | trim }}
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -68,5 +80,7 @@ spec:
         - namespaceSelector: {{ $ch.namespaceSelector | toJson }}
           podSelector: {{ $ch.podSelector | toJson }}
       ports:
-        - {protocol: TCP, port: {{ $ch.port }}}
+{{- range $ports }}
+        - {protocol: TCP, port: {{ . }}}
+{{- end }}
 {{- end }}

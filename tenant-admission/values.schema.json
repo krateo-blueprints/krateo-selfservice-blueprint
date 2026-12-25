@@ -42,6 +42,19 @@
         }
       }
     },
+    "reservedHostNames": {
+      "type": "object",
+      "title": "Reserved host names",
+      "description": "Refuse a Secret or ConfigMap whose name is of the form the platform's syncer writes, unless the platform's own syncer account creates it. Off by default.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled",
+          "default": false
+        }
+      }
+    },
     "platformConfig": {
       "type": "object",
       "title": "Platform settings ConfigMap",

@@ -25,6 +25,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         os-interface: internal
         underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
         cluster-issuer: issuer
         llm-gateway-url: https://llm.example.test/v1
         agents-enabled: "true"
@@ -83,6 +84,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         os-interface: internal
         underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
         cluster-issuer: issuer
         llm-gateway-url: https://llm.example.test/v1
         agents-enabled: "true"
@@ -122,6 +124,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         os-interface: internal
         underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
         cluster-issuer: issuer
         llm-gateway-url: https://llm.example.test/v1
         agents-enabled: "true"
@@ -162,6 +165,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         os-interface: internal
         underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
         cluster-issuer: issuer
         llm-gateway-url: https://llm.example.test/v1
         agents-enabled: "false"

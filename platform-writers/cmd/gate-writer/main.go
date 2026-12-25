@@ -27,6 +27,12 @@ func main() {
 		serve.Log("error", "bad configuration", "err", err.Error())
 		os.Exit(2)
 	}
+	exempt, err := gatewriter.ParseExempt(os.Getenv("GATE_EXEMPT_GROUPS"))
+	if err != nil {
+		serve.Log("error", "bad configuration", "err", err.Error())
+		os.Exit(2)
+	}
+	levels = levels.WithExempt(exempt)
 	slots, err := strconv.Atoi(env("GATE_SLOTS", "20"))
 	if err != nil || slots < 1 || slots > 99 {
 		serve.Log("error", "GATE_SLOTS must be 1 to 99")

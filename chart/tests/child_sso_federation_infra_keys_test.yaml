@@ -35,6 +35,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -45,6 +46,7 @@ kubernetesProvider:
         parent-sso-hook-secret: identity-lifecycle-idp
         parent-sso-hook-secret-key: clientSecret
         underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
 tests:
   - it: the render fails naming the ConfigMap, the key and the value that keeps today's behaviour
     asserts:
@@ -86,6 +88,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -97,6 +100,7 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
         os-interface: ""
         underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
 tests:
   - it: an empty value is refused
     asserts:
@@ -138,6 +142,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -149,6 +154,7 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
         os-interface: "private"
         underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
 tests:
   - it: a value outside public, internal and admin is refused
     asserts:
@@ -190,6 +196,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -201,6 +208,7 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
         os-interface: "public"
         underlay-mtu: "1500"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
 tests:
   - it: public reaches the federation release values
     documentSelector: {path: kind, value: Vcluster}
@@ -242,6 +250,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -253,6 +262,7 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
         os-interface: "internal"
         underlay-mtu: "1500"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
 tests:
   - it: internal reaches the federation release values
     documentSelector: {path: kind, value: Vcluster}
@@ -294,6 +304,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -305,6 +316,7 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
         os-interface: "admin"
         underlay-mtu: "1500"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
 tests:
   - it: admin reaches the federation release values
     documentSelector: {path: kind, value: Vcluster}
@@ -346,6 +358,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -397,6 +410,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -449,6 +463,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -501,6 +516,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -512,6 +528,7 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
         os-interface: "internal"
         underlay-mtu: "1279"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
 tests:
   - it: 1279 is refused
     asserts:
@@ -553,6 +570,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -564,6 +582,7 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
         os-interface: "internal"
         underlay-mtu: "9217"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
 tests:
   - it: 9217 is refused
     asserts:
@@ -605,6 +624,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -657,6 +677,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -709,6 +730,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -720,6 +742,7 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
         os-interface: "internal"
         underlay-mtu: "1280"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
 tests:
   - it: 1280 reaches the federation release values
     documentSelector: {path: kind, value: Vcluster}
@@ -761,6 +784,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -772,6 +796,7 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
         os-interface: "internal"
         underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
 tests:
   - it: 1460 reaches the federation release values
     documentSelector: {path: kind, value: Vcluster}
@@ -813,6 +838,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -824,6 +850,7 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
         os-interface: "internal"
         underlay-mtu: "9216"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
 tests:
   - it: 9216 reaches the federation release values
     documentSelector: {path: kind, value: Vcluster}
@@ -865,6 +892,7 @@ kubernetesProvider:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin

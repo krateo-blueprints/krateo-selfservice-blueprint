@@ -37,6 +37,8 @@ kind create cluster --name "$cluster" --kubeconfig "$kc" --image "$node_image" -
 helm --kubeconfig "$kc" --kube-context "kind-$cluster" install kyverno kyverno --repo https://kyverno.github.io/kyverno \
   --version "$kyverno_chart" -n kyverno --create-namespace --wait --timeout 6m \
   --set cleanupController.enabled=false --set reportsController.enabled=false --set admissionController.replicas=1 || die "kyverno"
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl --kubeconfig "$kc" --context "kind-$cluster" || exit 1
 H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }
 H install core-provider-crds "oci://ghcr.io/krateo-platformops/charts/core-provider-crds" --version "$cpv" -n krateo-system --create-namespace --wait --timeout 3m || die "core-provider-crds"
 H install core-provider "oci://ghcr.io/krateo-platformops/charts/core-provider" --version "$cpv" -n krateo-system --wait --timeout 5m || die "core-provider"
