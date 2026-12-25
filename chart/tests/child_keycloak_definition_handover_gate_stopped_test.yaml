@@ -1,6 +1,5 @@
-# childKrateo.keycloak.definitionHandover: the Job that moves the Keycloak application from child-sso-federation's definitions to the platform
-# installer's. Off by default; its release name has no default. Fixtures use neutral names.
-suite: child keycloak definition handover, gate with a Pod - stopped
+# childKrateo.keycloak.definitionHandover: the gate of the federation chart version, one fixture per suite.
+suite: child keycloak definition handover gate, stopped
 templates:
   - templates/vcluster.yaml
 release:
@@ -20,6 +19,7 @@ kubernetesProvider:
     "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
     "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
     "v1/Pod": {gvr: {version: "v1", resource: "pods"}, namespaced: true}
+    "composition.krateo.io/v0-37-9/Vcluster": {gvr: {group: composition.krateo.io, version: v0-37-9, resource: vclusters}, namespaced: true}
   objects:
     - apiVersion: v1
       kind: Namespace
@@ -31,6 +31,9 @@ kubernetesProvider:
       metadata: {name: unrelated, namespace: elsewhere}
     - apiVersion: v1
       kind: Pod
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: composition.krateo.io/v0-37-9
+      kind: Vcluster
       metadata: {name: unrelated, namespace: elsewhere}
     - apiVersion: v1
       kind: ConfigMap
@@ -54,13 +57,14 @@ kubernetesProvider:
     - apiVersion: v1
       kind: Pod
       metadata:
-        name: p1
+        name: p4
         namespace: tenant-alpha
-        labels: {app.kubernetes.io/name: keycloak-definition-handover, vcluster.loft.sh/namespace: krateo-system}
+        labels: {app.kubernetes.io/name: keycloak-definition-handover, vcluster.loft.sh/namespace: krateo-system, vcluster.loft.sh/managed-by: dev}
       status:
+        phase: Succeeded
         containerStatuses:
           - name: handover
-            state: {terminated: {reason: Completed, message: "result=stopped reason=a definition changed"}}
+            state: {terminated: {reason: Completed, finishedAt: "2026-12-25T01:02:03Z", message: "result=stopped reason=a definition changed"}}
 
 tests:
   - it: "gate closed, the Pod says it stopped: held"
@@ -73,3 +77,4 @@ tests:
       childKrateo.keycloak.definitionHandover.installerRelease: rel-one
     asserts:
       - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].chart.version', value: "0.5.2"}
+      - exists: {path: 'metadata.annotations["selfservice.krateo.io/federation-held"]'}

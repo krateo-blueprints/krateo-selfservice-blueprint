@@ -42,12 +42,16 @@ Inside a child a refused render of a release with two or more revisions is retri
 refusal is not a safe stop. The platform therefore writes a pin of 0.6.0 or later into a child's init list only once that platform's own
 handover Job has reported:
 
-- the Job's Pod (vcluster syncs it to the platform's namespace on the host) has a container termination message `result=relabelled`;
+- the Job's Pod (vcluster syncs it to the platform's namespace on the host) belongs to this platform's vcluster and namespace, is
+  Succeeded with exit code 0, and its container termination message is exactly `result=relabelled definition=<name>` on its first line;
+- the answer is kept in a ConfigMap `<name>-federation-handover` in the platform's namespace (`state` held or open, `reason`, `definition`,
+  `seenAt` taken from the Pod), read at each render; once it says `open` it stays open whatever the Pod does later;
 - until then the init list carries 0.5.2, so it does not change and the child gets no new revision, and the Vcluster object carries the
   annotation `selfservice.krateo.io/federation-held`;
-- nothing readable (no Pod, no answer to the lookup, another message) keeps the gate closed;
+- a missing or not-open record while the live init list already names 0.6.0 or later stops the render with a sentence; an upgrade that cannot
+  read the live Vcluster stops too; the render never goes back to 0.5.2;
+- a deliberate rebuild of a child takes the ConfigMap with the release;
 - every platform goes through the Job, a new one too;
 - a pin of 0.6.0 or later with source installer needs `definitionHandover.enabled`; the render refuses it otherwise.
 
-The Job writes its verdict, `result=relabelled definition=<name>` or `result=stopped reason=<first reason>`, in every outcome. An admin of a
-child can write the same message from a Job of their own; that opens the gate for that child only.
+The Job writes its verdict, `result=relabelled definition=<name>` or `result=stopped reason=<first reason>`, in every outcome.
