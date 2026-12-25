@@ -528,7 +528,7 @@
             - chart:
                 name: child-sso-federation
                 repo: oci://ghcr.io/krateo-blueprints/charts
-                version: 0.5.1
+                version: 0.5.2
               release:
                 name: sso-federation
                 namespace: krateo-system

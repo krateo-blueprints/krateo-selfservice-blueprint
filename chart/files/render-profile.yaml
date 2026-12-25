@@ -291,7 +291,7 @@ spec:
       chart:
         name: child-sso-federation
         repo: oci://ghcr.io/krateo-blueprints/charts
-        version: 0.5.1
+        version: 0.5.2
       identityChart:
         name: child-sso-identity
         repo: oci://ghcr.io/krateo-blueprints/charts
