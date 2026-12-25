@@ -637,6 +637,12 @@ jobs:
       # descriptor and an attested blueprint are admitted, a planted violation of each rule is refused with its exact message.
       - name: pod identity label is never required (hack/check-pod-identity-required.sh)
         run: bash hack/check-pod-identity-required.sh
+      - name: the Keycloak handover accepts the same or a newer patch of the same major PostgreSQL version only (hack/check-handover-image.sh)
+        run: bash hack/check-handover-image.sh
+      - name: the PostgreSQL image of the preview and the CI scripts has one copy (hack/check-postgres-image-single.sh)
+        run: |
+          bash hack/check-postgres-image-single.sh --self-test
+          bash hack/check-postgres-image-single.sh
       - name: blueprint-contract kyverno test
         run: |
           set -euo pipefail

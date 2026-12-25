@@ -181,6 +181,9 @@ downtime with rolling updates" and installation guides.
    change to them does.
 2. **Handover Job** (first, before the installer's new releases can start):
    1. the `Cluster` must be healthy (the Job waits up to 5 minutes, then fails and retries; a child never moved while degraded);
+   1b. with the platform key `postgres-image` (child-sso-federation 0.5.0 and later; docs/configuration.md): the image it names must be of the same
+      major version as the running one and the same or a newer patch, read from the tags; an older patch, another major version or an unreadable
+      tag stops the Job with exit 1 before anything moves (a render cannot know what a running database runs; `hack/check-handover-image.sh` tests the comparison);
    2. a logical dump (`pg_dump -Fc`) of the `keycloak` database to the volume `keycloak-handover-dump`, listed back with `pg_restore -l`, with its
       sha-256 recorded; kept after the migration;
    3. `spec.imageName` pinned to the running image;

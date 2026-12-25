@@ -15,7 +15,7 @@ ConfigMap), so a re-applied Job costs nothing.
 {{- $image := index . 2 -}}
 {{- $cfg := index . 3 -}}
 {{- $script := $root.Files.Get "files/keycloak-handover.sh" -}}
-{{- $suffix := printf "%s%s%s" $script $cfg.mode $cfg.cluster | sha256sum | trunc 8 -}}
+{{- $suffix := printf "%s%s%s%s" $script $cfg.mode $cfg.cluster ($cfg.targetImage | default "") | sha256sum | trunc 8 -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -157,6 +157,9 @@ spec:
             - { name: STS, value: keycloak }
             - { name: DUMP_DIR, value: /dump }
             - { name: MODE, value: {{ $cfg.mode | quote }} }
+{{- with $cfg.targetImage }}
+            - { name: TARGET_IMAGE, value: {{ . | quote }} }
+{{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -528,7 +528,7 @@
             - chart:
                 name: child-sso-federation
                 repo: oci://ghcr.io/krateo-blueprints/charts
-                version: 0.4.1
+                version: 0.5.2
               release:
                 name: sso-federation
                 namespace: krateo-system
@@ -554,6 +554,8 @@
                   project: "acme"
                   osInterface: "internal"
                   underlayMTU: 1460
+                keycloakDatabase:
+                  imageName: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
             - chart:
                 name: child-sso-identity
                 repo: oci://ghcr.io/krateo-blueprints/charts
