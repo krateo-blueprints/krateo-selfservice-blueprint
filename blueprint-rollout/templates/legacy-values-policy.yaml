@@ -1,0 +1,42 @@
+{{- /*
+Only with valuesGuard.enabled: the record namespace holds records only, the typed sandbox test values live in {{ .Values.valuesNamespace }}. An object that
+is left behind in the record namespace (a blueprint-sandbox-values-<name> ConfigMap from before the move) is never read by the run policy or by approval rule 18b;
+this policy also refuses to create or change one, so nobody mistakes it for the live values. Deleting it is not matched (the namespace controller must always be able to).
+*/}}
+{{- if .Values.valuesGuard.enabled }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-blueprint-record-namespace-values
+  labels:
+    reports.kyverno.io/disabled: "true"
+    app.kubernetes.io/part-of: krateo-blueprint-rollout
+  annotations:
+    policies.kyverno.io/title: No typed sandbox values in the record namespace
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Values.recordNamespace | quote }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+  matchConditions:
+    - name: typed-values-name
+      expression: object.metadata.name.startsWith("blueprint-sandbox-values-")
+  validations:
+    - expression: "false"
+      message: "blueprint-rollout: the sandbox test's values live in a namespace of their own, not in the record namespace; write them there."
+{{- end }}

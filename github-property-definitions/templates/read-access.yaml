@@ -1,0 +1,29 @@
+{{- /* Read of exactly one object, ConfigMap cmp-tag-properties, for everybody signed in. Off by default (readForSignedIn). It needs the
+       ConfigMap to be written (publishToChildren). `get` only, on that one name: no list, no watch, no other object. The ConfigMap holds the tag
+       keys and their display names and nothing else, which a test enforces. A namespaced Role, so no ClusterRole is involved. */ -}}
+{{- if and .Values.publishToChildren .Values.readForSignedIn }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cmp-tag-properties-read
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["cmp-tag-properties"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cmp-tag-properties-read
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cmp-tag-properties-read
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: system:authenticated
+{{- end }}

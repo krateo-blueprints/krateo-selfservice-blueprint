@@ -6,20 +6,20 @@
 # The structure and names are exactly those the selfservice-krateo values.yaml carried before the profile existed,
 # and the defaults are the values it shipped, so a child renders as it did.
 
-# Nightly snapshots of an etcd child's disk (docs/etcd-backup.md). On only when the platform names a
+# Snapshots of an etcd child's disk, one about every 6 hours (the job runs hourly; in practice 7 hours apart, see docs/etcd-backup.md) (docs/etcd-backup.md). On only when the platform names a
 # VolumeSnapshotClass: ConfigMap selfservice-platform, key etcd-snapshot-class. Platform-owned: a CR that
 # sets it is refused.
 etcdSnapshots:
   image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
-  # How many ready snapshots are kept; a failed night never removes an older one.
-  keep: 7
+  # How many ready snapshots are kept (28 = a week at one every 6 to 7 hours); a failed run never removes an older one.
+  keep: 28
   # The job runs on this cron schedule (UTC); empty = every hour, at a minute that depends on the child's
   # namespace. Hourly because the cluster may have no nodes at night: the first hour it is up takes the backup.
   schedule: ""
   # A run takes a snapshot only when the newest ready one is older than this many hours; otherwise it skips.
-  maxAgeHours: 24
+  maxAgeHours: 6
   # An Alert fires when no good snapshot has been seen for this many hours (1 to 60).
-  alertAfterHours: 26
+  alertAfterHours: 8
 
 # The per-tenant log shipper (docs/log-shipper.md). Off unless the platform sets tenant-log-shipper in
 # krateo-system/selfservice-platform. compositionVersion is the served version of the OtelCollectorDaemonset
@@ -396,13 +396,13 @@ childKrateo:
     # child's installer through the composition update.
     version: "0.3.937"
   # OpenStack catalog blueprint registered (registerOnly) in the child.
-  # 0.3.77: the one OpenStack version of a child. The child-sso-federation chart bakes the federation componentValues onto the
+  # 0.3.82: the one OpenStack version of a child. The child-sso-federation chart bakes the federation componentValues onto the
   # Openstack CR at creation (DESIGN-A); this version is passed to it as openstack.compositionVersion, which derives the CR's
-  # apiVersion from it (0.3.77 -> composition.krateo.io/v0-3-77). The registered catalog version and the instantiated version
+  # apiVersion from it (0.3.82 -> composition.krateo.io/v0-3-82). The registered catalog version and the instantiated version
   # are therefore the same value by construction. child-sso-federation refuses a version below 0.3.74 (network.underlayMTU).
   openstack:
     kind: Openstack
-    version: "0.3.77"
+    version: "0.3.82"
     repo: oci://ghcr.io/krateo-blueprints/charts
     chart: openstack
   # installer 0.2.310+ ships NO krateo-auth-basic CompositionDefinition; register

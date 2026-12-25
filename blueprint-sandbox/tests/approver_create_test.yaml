@@ -20,7 +20,7 @@ tests:
       - documentIndex: 0
         isKind: {of: Role}
       - documentIndex: 0
-        equal: {path: metadata.namespace, value: krateo-blueprint-records}
+        equal: {path: metadata.namespace, value: krateo-blueprint-sandbox-values}
       - documentIndex: 0
         equal:
           path: rules
@@ -36,10 +36,10 @@ tests:
         equal: {path: "subjects[0].name", value: "platform:approvers"}
       - documentIndex: 2
         equal: {path: roleRef.name, value: blueprint-sandbox-approver-create}
-  - it: follows the configured record namespace
-    set: {recordNamespace: recs, valuesGuard: {enabled: true, stepUpGroup: g, rolloutRules: assumed}}
+  - it: follows the configured values namespace
+    set: {valuesNamespace: vals, valuesGuard: {enabled: true, stepUpGroup: g, rolloutRules: assumed}}
     asserts:
       - documentIndex: 0
-        equal: {path: metadata.namespace, value: recs}
+        equal: {path: metadata.namespace, value: vals}
       - documentIndex: 1
-        equal: {path: metadata.namespace, value: recs}
+        equal: {path: metadata.namespace, value: vals}

@@ -47,6 +47,7 @@ USERS = {
     "other-sa": {"username": "system:serviceaccount:other:kyverno-background-controller", "groups": ["system:serviceaccounts"]},
 }
 SBX, RECNS = "krateo-sandbox", "krateo-blueprint-records"
+VALNS = "krateo-blueprint-sandbox-values"  # the typed test values live in a namespace of their own
 DIGEST = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 UID = "384d2486-3456-46a0-bb1d-243b581d43c0"
 RID = "r384d24863456"
@@ -296,7 +297,7 @@ def values_object(c, user):
            "krateo.io/values-sha256": hashlib.sha256(doc.encode("utf-8")).hexdigest()}
     ann = merged(ann, c.get("annotations"))
     data = {"values.yaml": doc} if "data" not in c else c["data"]
-    o = cm(c.get("object", "blueprint-sandbox-values-" + bp), RECNS, data, labels=c.get("labels"), annotations=ann)
+    o = cm(c.get("object", "blueprint-sandbox-values-" + bp), VALNS, data, labels=c.get("labels"), annotations=ann)
     if c.get("binary"):
         o["binaryData"] = {"values.yaml": "YTogMQo="}
     return o
@@ -327,9 +328,9 @@ def build(c, d):
         if p == "run" and c.get("typed"):  # the blueprint's record is there in a real run; the CLI cannot list a namespace that holds nothing
             ctx.append(cm("blueprint-record-" + bp, RECNS, record("valid", bp)))
         if p == "run" and c.get("other_typed"):  # a values object of ANOTHER blueprint is there and must not be read
-            ctx.append(cm("blueprint-sandbox-values-api", RECNS, {"values.yaml": "x: 1\n"}))
+            ctx.append(cm("blueprint-sandbox-values-api", VALNS, {"values.yaml": "x: 1\n"}))
         if p == "run" and c.get("typed") and c.get("typed_doc") is not None:
-            ctx.append(cm("blueprint-sandbox-values-" + bp, RECNS, {"values.yaml": c["typed_doc"]}))
+            ctx.append(cm("blueprint-sandbox-values-" + bp, VALNS, {"values.yaml": c["typed_doc"]}))
         for i in range(c.get("running", 0)):
             ctx.append(namespace("bp-sbx-r%012d" % i))
         ctx.append(namespace("tenant-alice"))  # a namespace that is not a run namespace is not counted

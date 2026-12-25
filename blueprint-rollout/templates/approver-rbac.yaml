@@ -3,8 +3,9 @@ Approver RBAC: what the portal's Approve step needs from the caller's own identi
 approverGroups. Roles and RoleBindings only, never a ClusterRole: a tenant must never hold one.
 
   {{ .Values.recordNamespace }}   configmaps get, patch, unnamed (record names vary and RBAC has no prefix match;
-                                  the record guard decides every write). No list, no delete. No create: the approvers' create right
-                                  for the typed sandbox test values belongs to the blueprint-sandbox chart, next to the guard that limits it.
+                                  the record guard decides every write). No list, no delete. No create.
+  {{ .Values.valuesNamespace }}   only with valuesGuard.enabled: configmaps get, patch, unnamed (the typed sandbox test values; the guard of the
+                                  blueprint-sandbox chart decides every write, and its `create` right is that chart's)
   {{ .Values.config.namespace }}  configmaps get, named {{ .Values.config.name }}
   {{ .Values.settingsNamespace }} configmaps get, named {{ .Values.settingsName }}
 
@@ -12,7 +13,7 @@ Only namespaces this chart creates (the record namespace) or the platform guaran
 Read access to the onboarding page's widgets and RESTActions is granted by the page chart that owns the page namespace.
 
 Because approvers can patch every ConfigMap in the record namespace, that namespace must hold only records and
-image indexes, which have their own guards; settings.yaml refuses to render there. It also holds the blueprint-sandbox-values-* ConfigMaps (typed test values), guarded by the blueprint-sandbox chart.
+image indexes, which have their own guards; settings.yaml refuses to render there. The typed test values (blueprint-sandbox-values-*) are not there: they live in valuesNamespace.
 Binding names carry a hash of the group name: group names (platform:approvers) are not valid object names.
 */}}
 {{- if .Values.approverRbac.enabled }}
@@ -23,6 +24,9 @@ Binding names carry a hash of the group name: group names (platform:approvers) a
   (dict "name" "blueprint-rollout-approver-records" "ns" .Values.recordNamespace "rules" (list (dict "apiGroups" (list "") "resources" (list "configmaps") "verbs" (list "get" "patch"))))
   (dict "name" "blueprint-rollout-approver-rollout" "ns" .Values.config.namespace "rules" (list (dict "apiGroups" (list "") "resources" (list "configmaps") "resourceNames" $cfgNames "verbs" (list "get"))))
 }}
+{{- if .Values.valuesGuard.enabled }}
+{{- $roles = append $roles (dict "name" "blueprint-rollout-approver-values" "ns" .Values.valuesNamespace "rules" (list (dict "apiGroups" (list "") "resources" (list "configmaps") "verbs" (list "get" "patch")))) }}
+{{- end }}
 {{- if $splitSettings }}
 {{- $roles = append $roles (dict "name" "blueprint-rollout-approver-settings" "ns" .Values.settingsNamespace "rules" (list (dict "apiGroups" (list "") "resources" (list "configmaps") "resourceNames" (list .Values.settingsName) "verbs" (list "get")))) }}
 {{- end }}

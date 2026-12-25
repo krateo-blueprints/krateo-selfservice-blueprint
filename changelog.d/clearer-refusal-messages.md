@@ -1,2 +1,0 @@
-### Changed
-- **Clearer refusal messages.**

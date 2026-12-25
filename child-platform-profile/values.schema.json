@@ -33,14 +33,14 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 168,
-          "default": 24,
+          "default": 6,
           "description": "A run takes a snapshot only when the newest ready one of the child is older than this many hours."
         },
         "alertAfterHours": {
           "type": "integer",
           "minimum": 1,
           "maximum": 60,
-          "default": 26,
+          "default": 8,
           "description": "An Alert fires when no good snapshot of the child has been seen for this many hours. At least maxAgeHours."
         }
       }

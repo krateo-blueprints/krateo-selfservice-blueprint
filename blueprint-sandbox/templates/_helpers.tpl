@@ -168,14 +168,14 @@ stub never reads anything, so a stamp would claim values it never used). The run
 {{- end }}
 {{- /*
 "true" when the approvers' create right for the typed test values is rendered: the guard is on AND the guard policy is in the cluster (a lookup at
-install or upgrade; on a first install it is not yet there, so the right appears with the next upgrade) AND the record namespace exists (a Role needs
+install or upgrade; on a first install it is not yet there, so the right appears with the next upgrade) AND the values namespace exists (a Role needs
 it). valuesGuard.rolloutRules=assumed skips both lookups, for a rendering applied by another tool. Because it needs the guard to be installed, no order of
 installing this chart and blueprint-rollout leaves a create right without the guard that limits it.
 */}}
 {{- define "blueprint-sandbox.approverCreate" -}}
 {{- if .Values.valuesGuard.enabled -}}
 {{- if eq .Values.valuesGuard.rolloutRules "assumed" -}}true
-{{- else if and (lookup "policies.kyverno.io/v1" "ValidatingPolicy" "" "krateo-sandbox-values") (lookup "v1" "Namespace" "" .Values.recordNamespace) -}}true
+{{- else if and (lookup "policies.kyverno.io/v1" "ValidatingPolicy" "" "krateo-sandbox-values") (lookup "v1" "Namespace" "" .Values.valuesNamespace) -}}true
 {{- end -}}
 {{- end -}}
 {{- end }}

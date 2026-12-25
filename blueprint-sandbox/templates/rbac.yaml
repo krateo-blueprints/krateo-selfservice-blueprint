@@ -154,17 +154,17 @@ rules:
     verbs: [get, list, watch, delete]
 {{- end }}
 {{- if include "blueprint-sandbox.typedOn" . }}
-{{- /* The run policy reads blueprint-sandbox-values-<blueprint> once, as the background controller. A Role in the record namespace, get only on
-configmaps: the namespace holds nothing but records and these objects. The namespace is created by blueprint-rollout, so with a sandbox chart installed
+{{- /* The run policy reads blueprint-sandbox-values-<blueprint> once, as the background controller. A Role in the values namespace, get only on
+configmaps: the namespace holds nothing but these objects. The namespace is created by blueprint-rollout, so with a sandbox chart installed
 first there is nothing to bind yet: the Role is rendered when the namespace exists (a lookup) or valuesGuard.rolloutRules is assumed; until the next
 upgrade a run cannot read the values, which fails the run (the policy errors) and never lets a pass count for values it did not see. */}}
-{{- if or (eq .Values.valuesGuard.rolloutRules "assumed") (lookup "v1" "Namespace" "" .Values.recordNamespace) }}
+{{- if or (eq .Values.valuesGuard.rolloutRules "assumed") (lookup "v1" "Namespace" "" .Values.valuesNamespace) }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: krateo-sandbox-read-typed-values
-  namespace: {{ .Values.recordNamespace }}
+  namespace: {{ .Values.valuesNamespace }}
 rules:
   - apiGroups: [""]
     resources: [configmaps]
@@ -174,7 +174,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: krateo-sandbox-read-typed-values
-  namespace: {{ .Values.recordNamespace }}
+  namespace: {{ .Values.valuesNamespace }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

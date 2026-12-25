@@ -2,8 +2,8 @@
 The test values a person types in the portal (docs/blueprint-sandbox.md, "Test values typed in the portal"). OFF by default:
 with valuesGuard.enabled false NOTHING in this file renders.
 
-One ConfigMap per blueprint, blueprint-sandbox-values-<blueprint> in {{ .Values.recordNamespace }}, ONE data key values.yaml of at most 4800 bytes.
-Approvers already hold get and patch on every ConfigMap of that namespace and, with this guard on, create (the blueprint-rollout chart): this
+One ConfigMap per blueprint, blueprint-sandbox-values-<blueprint> in {{ .Values.valuesNamespace }}, a namespace of its own, ONE data key values.yaml of at most 4800 bytes.
+Approvers hold get and patch on every ConfigMap of that namespace (the blueprint-rollout chart) and, with this guard on, create (this chart): this
 guard is the only limit on WHICH ConfigMap they may create and on what the typed object holds. Two policies:
 
   krateo-sandbox-values-stamp  MutatingPolicy, CREATE and UPDATE (PATCH included): sets, from the platform and never from the writer,
@@ -25,7 +25,7 @@ Refusals, in the order the first one is reported. Message: blueprint-sandbox-val
   too-deep       nested more than 16 levels (refused, never skipped, so depth is no way round the credential check)
   credential     a string value looks like a credential (the check is in its own commit)
   stamp-forged   a stamp is not what the platform sets
-  create-name    CREATE of any other ConfigMap by an approver, except a record {{ .Values.recordPrefix }}<name>, which the record guard alone judges
+  create-name    CREATE of any other ConfigMap by an approver
 
 NOT-YAML. CEL cannot catch a parse error: yaml.parse that throws makes the policy's own evaluation fail, and with failurePolicy Fail the write is
 REFUSED (never let through), with the evaluator's error text instead of our code. Everything that comes before (step-up ... oversize) is evaluated
@@ -33,7 +33,8 @@ first and lazily, so a writer who is not allowed gets the right refusal whatever
 */ -}}
 {{- if .Values.valuesGuard.enabled }}
 {{- if not .Values.valuesGuard.stepUpGroup }}{{ fail "blueprint-sandbox: valuesGuard.enabled needs valuesGuard.stepUpGroup (the group the installer maps acr gold to); there is no default that switches the check off" }}{{- end }}
-{{- $rec := .Values.recordNamespace }}
+{{- if eq .Values.valuesNamespace .Values.recordNamespace }}{{ fail "blueprint-sandbox: valuesNamespace must be a namespace of its own, not recordNamespace" }}{{- end }}
+{{- $rec := .Values.valuesNamespace }}
 {{- $depth := 17 }}
 apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
@@ -91,7 +92,7 @@ metadata:
     policies.kyverno.io/title: Sandbox typed values
     policies.kyverno.io/description: >-
       Only a rollout approver who stepped up may write the test values of a blueprint that has a record, and only as one small YAML map
-      without credentials; an approver may create no other ConfigMap in the record namespace.
+      without credentials; an approver may create no other ConfigMap in the values namespace.
 spec:
   validationActions: [Deny]
   failurePolicy: Fail
@@ -139,7 +140,7 @@ spec:
     - name: record
       expression: >-
         variables.validName
-        ? dyn(resource.Get("v1", "configmaps", {{ $rec | quote }}, {{ .Values.recordPrefix | quote }} + variables.bp))
+        ? dyn(resource.Get("v1", "configmaps", {{ .Values.recordNamespace | quote }}, {{ .Values.recordPrefix | quote }} + variables.bp))
         : null
     - name: annotations
       expression: >-
@@ -212,8 +213,8 @@ spec:
     - name: violations
       expression: >-
         !variables.isValues
-        ? (variables.isCreate && variables.isApprover && !object.metadata.name.startsWith({{ .Values.recordPrefix | quote }})
-           ? ["blueprint-sandbox-values[create-name]: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace; a blueprint record is written by its own guard."]
+        ? (variables.isCreate && variables.isApprover
+           ? ["blueprint-sandbox-values[create-name]: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace."]
            : [])
         : !variables.hasStepUp
         ? ["krateo:step-up-required acr=gold capability=blueprint.sandbox-values.write; Changing the values a blueprint is tested with"]

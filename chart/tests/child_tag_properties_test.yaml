@@ -180,3 +180,111 @@ tests:
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "kinds: \\[Repository, PullRequest, RepoCustomPropertyValue\\]"}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "github-provider-kog-config:\\n    kinds: \\[Repository, PullRequest, RepoCustomPropertyValue\\]"}
+---
+# The open path: the constant cannot be overridden from a test (a value to override it would be the operator knob the platform deliberately
+# does not have), so these run at the profile default, which is at or above it.
+suite: the parent publishes keys and names, and a third entry that must not travel
+templates:
+  - templates/vcluster.yaml
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: cmp-tag-properties, namespace: krateo-system}
+      data:
+        keys: "billing,owner"
+        names: '{"billing":{"en":"Billing","it":"Fatturazione"}}'
+        planted: not-a-tag-entry
+tests:
+  - it: copies the key list and the names, and nothing else of the parent's ConfigMap
+    documentSelector: {path: metadata.name, value: acme-tag-properties}
+    asserts:
+      - equal:
+          path: data
+          value:
+            keys: "billing,owner"
+            names: '{"billing":{"en":"Billing","it":"Fatturazione"}}'
+---
+# The open path: the constant cannot be overridden from a test (a value to override it would be the operator knob the platform deliberately
+# does not have), so these run at the profile default, which is at or above it.
+suite: a published key with a dot is left out of the copy, the render does not fail
+templates:
+  - templates/vcluster.yaml
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: cmp-tag-properties, namespace: krateo-system}
+      data:
+        keys: "billing,team.name,owner"
+        names: '{"billing":{"en":"Billing"},"team.name":{"en":"Team"}}'
+        planted: not-a-tag-entry
+tests:
+  - it: copies the good keys in order, leaves the bad one out, names its position and no key, drops the name of the left-out key
+    documentSelector: {path: metadata.name, value: acme-tag-properties}
+    asserts:
+      - equal: {path: data.keys, value: "billing,owner"}
+      - equal: {path: data.names, value: '{"billing":{"en":"Billing"}}'}
+      - equal: {path: 'metadata.annotations["krateo.io/tag-keys-skipped"]', value: "2"}
+  - it: still renders the Vcluster, whose configuration does not depend on it
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - isKind: {of: Vcluster}

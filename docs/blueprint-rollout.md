@@ -384,7 +384,7 @@ Unless `approverRbac.enabled` is `false`, the chart renders, for each group in `
 | `config.namespace` | `configmaps` named `config.name` (and `settingsName` when `settingsNamespace` is the same namespace) | `get` |
 | `settingsNamespace`, when it is not `config.namespace` | `configmaps` named `settingsName` | `get` |
 
-**No create right here.** The approvers' `create` on ConfigMaps in `recordNamespace`, for the test values typed in the portal, is rendered by the `blueprint-sandbox` chart next to the guard that limits it (`docs/blueprint-sandbox.md`, "Test values typed in the portal"), and only while that guard is installed in the cluster. This chart renders none, so installing the charts in either order opens nothing.
+**The typed sandbox test values** live in a namespace of their own, `valuesNamespace` (default `krateo-blueprint-sandbox-values`), rendered with the approvers' `get` and `patch` there only with `valuesGuard.enabled`; the record namespace holds records only, and a policy refuses to create or change a `blueprint-sandbox-values-*` object in it. **No create right here.** The approvers' `create` on ConfigMaps in `valuesNamespace` is rendered by the `blueprint-sandbox` chart next to the guard that limits it (`docs/blueprint-sandbox.md`, "Test values typed in the portal"), and only while that guard is installed in the cluster. This chart renders none, so installing the charts in either order opens nothing.
 
 The chart grants RBAC only in namespaces it creates (the record namespace) or the platform guarantees (`krateo-system`). The
 page's widget and RESTAction reads are not granted here: the page chart that owns the page namespace grants them. A test
@@ -403,11 +403,103 @@ approver group to show the guard still evaluates the write.
 
 ## Other RBAC is not this chart's job
 
-Apart from the approver RBAC, the chart creates no other Role, and never a ClusterRole. For the policy to read what it needs, Kyverno's
+Apart from the approver RBAC, the chart creates no other Role, and never a ClusterRole (the one exception is the read-only role of the optional definition delete guard, below, rendered only when that guard is on). For the policy to read what it needs, Kyverno's
 **admission controller** must be able to `get` ConfigMaps in the record namespace and `list`
 Namespaces. Kyverno's default aggregated roles already grant both; if you restrict them, grant it
 where the rest of Kyverno's access is granted. The background controller
 needs nothing from this chart: it is only the identity allowed to write the test keys.
+
+## The definition delete guard
+
+A blueprint's definition can't be deleted while applications of it exist. This is an optional part of the chart, **off by default**
+(`definitionGuard.enabled: false`; with it off none of the guard is rendered, and the settings ConfigMap only gains `activeRules: []`).
+
+**Why admission.** Kubernetes accepts the delete of a `CompositionDefinition`. core-provider sees it afterwards and, when it was the last definition
+of its kind, uninstalls every application of the kind and removes the generated CRD (measured on core-provider 2.13.187: the delete returned after
+109 seconds, the CRD, the application and its ConfigMap were gone). core-provider cannot refuse after the fact; only an admission policy can. A
+`ValidatingAdmissionPolicy` cannot count other objects, so the guard is a Kyverno `ValidatingPolicy` (`krateo-definition-delete-guard`, Kyverno 1.19.2, the
+same engine as the rest of this chart) that lists them.
+
+**What it reads, live, on every DELETE of a definition.**
+
+- The definition's own `status`: `kind`, `apiVersion` and `resource` (the plural) of the CRD core-provider generated for it.
+- The applications: a list of that kind in all namespaces, selected by the labels core-provider puts on every application,
+  `krateo.io/composition-definition-name` and `krateo.io/composition-definition-namespace` (measured: core-provider adds them itself). An application that
+  is already being deleted still counts until it is gone.
+- The other definitions: the delete is **allowed** when another definition exists that is not being deleted, is not remote (`spec.deploy.targetRef` unset)
+  and has the same group and kind (`status.managed`, or `status.kind` with the group of `status.apiVersion`). This is core-provider's own condition for
+  taking applications over when a definition disappears (`adopterFor` in its compositiondefinitions controller: the oldest live local definition of
+  the kind adopts them and moves them to a version it serves). Measured: with a second definition of the same chart, the delete was accepted and
+  the two applications were re-labelled to the second definition and kept. A definition that has not reconciled yet has no status and does not count: the
+  guard refuses rather than guess.
+
+**The rule, and its text.** One fixed sentence, with the number of applications and nothing else from the request:
+
+> A blueprint's definition can't be deleted while applications of it exist (2 left). Delete the applications first, or keep another definition of the same kind. [rule 71]
+
+If the definition has a generated kind in its history (the annotation `krateo.io/external-create-succeeded`) but its `status.kind` is gone, the
+applications cannot be looked up and the delete is refused with "The applications of this blueprint's definition could not be checked, so it can't be
+deleted. [rule 71]". A definition that never generated a kind (no `status.kind` and no such annotation) is deleted as usual.
+
+**Allowed without a count.**
+
+- Accounts in `definitionGuard.exemptUsers` (exact user names; a service account is `system:serviceaccount:<namespace>:<name>`; no wildcard; empty by
+  default). The check is in the webhook's own match conditions, so the API server does not call Kyverno for them. Name the service account of the
+  platform's installer step here, or an update that removes a blueprint on purpose is refused as well.
+- A definition annotated `krateo.io/deletion-policy: orphan`. Measured: core-provider then removes the definition and leaves the generated CRD, the
+  applications and their objects in place, so there is nothing for the rule to protect.
+
+**Fail closed.** `failurePolicy: Fail`, `Deny`. If the list cannot be read, the delete is refused. The engine cannot catch an error inside the policy, so
+the person sees Kyverno's text, not ours: `admission webhook "vpol.validate.kyverno.svc-fail-finegrained-krateo-definition-delete-guard" denied the
+request: Policy krateo-definition-delete-guard error: error: failed to list resource: permission denied: <plural>.composition.krateo.io is forbidden ...`
+(measured with the ClusterRole removed; the count comes back with our own sentence when it is restored). The webhook is scoped to the DELETE of
+`compositiondefinitions` only (match constraints), so Kyverno being down blocks nothing else. Measured with Kyverno's pod gone and its webhook
+configurations in place (a crash or a lost node): the delete of a definition is refused in about 90 ms with `failed calling webhook ...: connection refused`,
+and an unrelated write is not. A graceful stop (the admission controller scaled to 0) is different: Kyverno removes its own webhook configurations, and
+with Kyverno **uninstalled** or stopped that way the delete is accepted (measured): the guard is only as present as Kyverno.
+
+**The order a portal follows.** Switch the guard on only with a portal version that deletes a blueprint's applications before its definition; an older one
+shows the refusal. Measured: with one application still being deleted the definition's delete is refused (HTTP 400, reason from Kyverno's webhook, not
+403) with the text `admission webhook "vpol.validate.kyverno.svc-fail-finegrained-krateo-definition-delete-guard" denied the request: Policy
+krateo-definition-delete-guard failed: A blueprint's definition can't be deleted while applications of it exist (1 left). Delete the applications first, or keep another definition of the same kind. [rule 71]`
+(the `message` of the Status; the status `code` is 400). An application created between the two steps is refused the same way. Once every application is gone the delete
+goes through, the generated CRD goes with the definition, and nothing of the applications is left.
+
+**Taking over.** Measured with a second definition of the same chart at another version: after the first definition was deleted the applications were the same
+objects (same UIDs, their release objects untouched), labelled to the second definition and moved to the version it serves.
+
+**Open limit.** Two definitions of one kind deleted at the same moment could each count the other as its successor. Measured once (one with applications, one
+without, deleted in parallel): the one with applications was refused. The window exists only while both requests are admitted before either is marked as being deleted.
+
+**Telling a page that it is on.** The read-only settings ConfigMap (`blueprint-rollout-settings`) has the key `activeRules`, a JSON array of numbers in
+ascending order, built from the same value as the policy: it contains 71 exactly when `definitionGuard.enabled` is true (`[]` otherwise). It lists only rules that a
+switch turns on; always-on rules are not in it.
+
+**Rights.** One read-only ClusterRole `krateo-definition-delete-guard`, aggregated into Kyverno's admission controller by the label
+`rbac.kyverno.io/aggregate-to-admission-controller: "true"`: `list` on every resource of the group `composition.krateo.io` (the kinds are generated, so
+there is no name list; a Role cannot list across the tenants' namespaces) and `list` on `compositiondefinitions.core.krateo.io`. No `get`, no `watch`, no
+right on Secrets, and a tenant is bound to nothing. This is the only ClusterRole the chart renders, and only with the guard on.
+
+**Speed.** `definitionGuard.timeoutSeconds` (1 to 30, default 10) is the API server's wait for the policy. Measured on a small machine in three runs, a server-side
+dry-run delete: 70 to 100 ms allowed with 0 applications; refused in 140 to 160 ms with 1 and with 50 applications and in 150 to 260 ms with 500 (the
+count in the sentence was exact each time), against the 10 second default. The list is the only cost, so the time grows with the number of applications of that one definition, not of the platform.
+
+**Deleting a namespace or the whole platform.**
+
+- Deleting the namespace that holds a definition while its applications live in other namespaces: the namespace controller's delete of the definition is
+  refused, so the namespace stays `Terminating` with its applications untouched, and its condition `NamespaceDeletionContentFailure` carries our sentence, so the
+  cause is readable on the namespace. Deleting the applications lets it finish by itself (measured). With the
+  guard off the same namespace delete is accepted and the applications go with it. The guard does not exempt the namespace controller: doing so would make
+  every namespace delete uninstall the applications of its definitions. Delete the applications first, or annotate the definition `orphan`.
+- Deleting the whole platform: delete the applications first (or the namespaces that hold them, then the definitions), or remove the guard (`helm uninstall`
+  of the chart, or `definitionGuard.enabled: false`) before the definitions. Removing Kyverno itself removes the guard with it (above).
+
+**Verified.** `blueprint-rollout/tests/definition_guard_test.yaml` (helm-unittest: off by default, the policy, the exempt accounts, the text, the
+role); `hack/kyverno-definition-guard-test.sh` (Kyverno CLI cases, every refusal's text byte for byte); `hack/kyverno-definition-guard-controls.sh` (every
+rule removed in turn, the cases must fail); `hack/kind-definition-guard.sh` (live on kind with Kyverno 3.9.2 and core-provider 2.13.187, two tiny blueprints:
+refused with applications, allowed without, allowed with a second definition, allowed for the exempt account and with the orphan annotation, refused when
+the list is unreadable, dry-run, `--cascade=foreground`, `background` and `orphan`, deletecollection, the namespace, scale at 0, 1, 50 and 500
+applications, Kyverno's pod gone and Kyverno removed; every refusal has a control run without the rule, and `PLANT=1` installs no guard so the rows must go red).
 
 ## Install
 

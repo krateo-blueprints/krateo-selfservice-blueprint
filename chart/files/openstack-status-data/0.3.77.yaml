@@ -1,8 +1,8 @@
-# The statusDataTemplate of the Openstack CompositionDefinition, copied verbatim from the release asset compositiondefinition-openstack.yaml of
-# krateo-blueprints/krateo-openstack-blueprint at `version` (spec.statusDataTemplate). The child's installer registers the OpenStack component with
-# it (templates/vcluster.yaml). ONE copy: the entries are passed only when `version` is childKrateo.openstack.version, and hack/check-openstack-status-data.py
-# (CI) fails when the entries differ from the release asset. To update: replace the entries with the release's, set `version`, and set
-# childKrateo.openstack.version in the profile to the same value.
+# The statusDataTemplate of the Openstack CompositionDefinition of release 0.3.77, copied verbatim from the release asset compositiondefinition-openstack.yaml of
+# krateo-blueprints/krateo-openstack-blueprint (spec.statusDataTemplate). The child's installer registers the OpenStack component with it (templates/vcluster.yaml).
+# ONE FILE PER OPENSTACK VERSION, named <version>.yaml: the chart passes the file of the version it is given (childKrateo.openstack.version) and no other, so the order in
+# which the chart and the profile move does not matter. hack/check-openstack-status-data.py (CI) fails when a file differs from its release asset, when the version
+# inside differs from the file name, or when the profile's version has no file. To add a version: add its file, keep the older ones while a platform may still register them.
 version: "0.3.77"
 statusDataTemplate:
   - forPath: health

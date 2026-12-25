@@ -158,9 +158,37 @@ GONE under vcluster's syncer.
 {{-   $tagPropsWiring = false -}}
 {{- end -}}
 {{- $tagPropsKeys := "" -}}
+{{- $tagPropsNames := "" -}}
+{{- $tagPropsSkipped := list -}}
 {{- if $tagPropsWiring -}}
 {{-   with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "cmp-tag-properties") -}}
 {{-     $tagPropsKeys = (.data | default dict).keys | default "" | trim -}}
+{{-     $tagPropsNames = (.data | default dict).names | default "" | trim -}}
+{{- /* A published key that breaks the rule (letters, digits, - and _, 1 to 63 characters, a letter or digit at both ends: no dot, no slash) is
+            left out of the copy and the others are copied in their order; the render never fails for it. The position of each left-out key is
+            written to the annotation krateo.io/tag-keys-skipped of the host copy (positions only, never a key). The writer chart refuses such a
+            key, so this only meets a hand-edited ConfigMap. */ -}}
+{{-     $kept := list -}}
+{{-     range $tagIdx, $tagKey := (regexSplit "[,\\s]+" $tagPropsKeys -1 | compact) -}}
+{{-       if regexMatch "^[A-Za-z0-9]([-A-Za-z0-9_]{0,61}[A-Za-z0-9])?$" $tagKey -}}
+{{-         $kept = append $kept $tagKey -}}
+{{-       else -}}
+{{-         $tagPropsSkipped = append $tagPropsSkipped (add1 $tagIdx | toString) -}}
+{{-       end -}}
+{{-     end -}}
+{{-     $tagPropsKeys = join "," $kept -}}
+{{-     if and $tagPropsNames $tagPropsSkipped -}}
+{{-       $parsed := fromJson $tagPropsNames -}}
+{{-       if or (hasKey $parsed "Error") (not (kindIs "map" $parsed)) -}}
+{{-         $tagPropsNames = "" -}}
+{{-       else -}}
+{{-         $left := dict -}}
+{{-         range $tagNameKey, $tagNameVal := $parsed -}}
+{{-           if has $tagNameKey $kept -}}{{- $_ := set $left $tagNameKey $tagNameVal -}}{{- end -}}
+{{-         end -}}
+{{-         $tagPropsNames = ternary (toJson $left) "" (gt (len $left) 0) -}}
+{{-       end -}}
+{{-     end -}}
 {{-   end -}}
 {{- end -}}
 {{- $tagPropsKind := "" -}}
@@ -240,15 +268,22 @@ GONE under vcluster's syncer.
 {{- $serviceDeskFeature := "" -}}
 {{- $serviceDeskOwned := "" -}}
 {{- $serviceDeskValues := "" -}}
-{{- /* The OpenStack component is registered with the statusDataTemplate of its release (chart/files/openstack-status-data.yaml, one copy, vendored
-       from the release's compositiondefinition-openstack.yaml): it projects status.url and status.urlLabel, which the portal's "open" button reads,
-       and the health, credentialDrift and credentialRotation fields. The copy names the release it came from and is passed only when that is the
-       version the platform registers (childKrateo.openstack.version); any other version is registered as it always was, because its release may not
-       write these fields. hack/check-openstack-status-data.py (CI) holds the copy equal to its release and to the registered default. */ -}}
-{{- $osData := .Files.Get "files/openstack-status-data.yaml" | fromYaml -}}
+{{- /* The OpenStack component is registered with the statusDataTemplate of its release (chart/files/openstack-status-data/<version>.yaml, one file per OpenStack
+       version, each vendored from the release's compositiondefinition-openstack.yaml): it projects status.url and status.urlLabel, which the portal's "open" button
+       reads, and the health, credentialDrift and credentialRotation fields (and, from 0.3.82, ticketing.queue). The file passed is the one of the version the platform
+       registers (childKrateo.openstack.version), exactly and no other, so the chart and the profile can move in either order. A version with no file is registered without
+       the fields, as it always was (its release may not write them), and the Vcluster says so in the annotation selfservice.krateo.io/openstack-status: the render never stops
+       for it. hack/check-openstack-status-data.py (CI) holds every file equal to its release and the registered default version to have one. */ -}}
+{{- $osVersion := $ck.openstack.version | toString -}}
+{{- $osData := dict -}}
+{{- if regexMatch "^[0-9A-Za-z][0-9A-Za-z.+-]*$" $osVersion -}}
+{{-   $osData = .Files.Get (printf "files/openstack-status-data/%s.yaml" $osVersion) | fromYaml | default dict -}}
+{{- end -}}
 {{- $osStatusData := "" -}}
-{{- if eq ($osData.version | toString) ($ck.openstack.version | toString) -}}
+{{- $osStatusMissing := true -}}
+{{- if and $osData.statusDataTemplate (eq ($osData.version | toString) $osVersion) -}}
 {{-   $osStatusData = printf "\n    statusDataTemplate:%s" (toYaml $osData.statusDataTemplate | nindent 4) -}}
+{{-   $osStatusMissing = false -}}
 {{- end -}}
 {{- $serviceDeskComponent := "" -}}
 {{- $sdVerifyId := "" -}}
@@ -745,6 +780,19 @@ componentValues:
 {{/* Assistants need the agent gateway (helper assistantsNeedGateway). The installer values just built are read back (helper
      assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
 {{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}
+{{/* alert-provider's analysis agent. alert-provider runs on every platform (feature portal), the assistants only where they are switched on. While
+     they are off the address is written EMPTY, which is alert-provider's own mode for "no agent": one open incident per alert, for a person.
+     Written as one alert-provider node, which merges with whatever else componentValues holds for it. With assistants on nothing is written and
+     the installer fills the address. The installer applies componentValues as a merge patch, where an omitted key is kept, and it fills an
+     address only while none is written, so the key is then taken out through componentValuesUnset (installer 0.3.854 and later know it; a path
+     whose parent is absent is a no-op). */}}
+{{- if $coreAgents -}}
+{{-   if not (semverCompare "<0.3.854" $ck.installer.version) -}}
+{{-     $installerValues = include "selfservice-krateo.addUnsetPath" (list $installerValues "alert-provider.config.autopilotA2aUrl") -}}
+{{-   end -}}
+{{- else -}}
+{{-   $installerValues = replace "  # The platform creates the checks namespace (see the init manifests).\n" "  # No assistant is installed here: no analysis agent for alert-provider (empty = one open incident per alert, for a person).\n  alert-provider:\n    config:\n      autopilotA2aUrl: \"\"\n  # The platform creates the checks namespace (see the init manifests).\n" $installerValues -}}
+{{- end -}}
 {{/* incident-provider closedReason.writers (the account the alert pipeline writes closed-reason annotations as). Without it, from
      incident-provider 0.22.0 an incident closed after a failed analysis is recorded as "closed by a person". The child installer's
      schema declares the key from 0.3.980 and refuses it (additionalProperties: false) below, so older installers get nothing rendered. */}}
@@ -1579,6 +1627,10 @@ metadata:
     # The platform parts this child is meant to run, for the status (docs/child-cause.md): childPlatform counts a part that has no pod
     # as not ready, and health names it. They follow the features: all three belong to features.portal; "-" means none expected.
     selfservice.krateo.io/expected-parts: {{ if $ck.features.portal }}"frontend,authn,snowplow"{{ else }}"-"{{ end }}
+    {{- /* Only for an OpenStack version the chart carries no status fields for (files/openstack-status-data/), so a platform on a carried version renders as it always did. */}}
+    {{- if $osStatusMissing }}
+    selfservice.krateo.io/openstack-status: "The OpenStack addresses are not available for this OpenStack version."
+    {{- end }}
     {{- /* Only with a class asked or applied, so a platform without one renders as it always did. */}}
     {{- if or $sc.asked $sc.applied }}
     selfservice.krateo.io/storage-class: {{ dict "asked" $sc.asked "applied" $sc.applied "reason" $sc.reason | toJson | quote }}
@@ -1710,10 +1762,19 @@ kind: ConfigMap
 metadata:
   name: {{ include "selfservice-krateo.clusterName" . }}-tag-properties
   namespace: {{ .Release.Namespace }}
+  {{- if $tagPropsSkipped }}
+  annotations:
+    krateo.io/tag-keys-skipped: {{ join "," $tagPropsSkipped | quote }}
+  {{- end }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 data:
   keys: {{ $tagPropsKeys | quote }}
+  {{- /* The display names of the keys (JSON text, key -> {en, it}), copied as they are when the parent publishes them. Data only: the
+         vcluster configuration never reads it. Nothing else of the parent's ConfigMap is copied. */}}
+  {{- if $tagPropsNames }}
+  names: {{ $tagPropsNames | quote }}
+  {{- end }}
 {{- end }}
 {{- if $coreAgents }}
 {{- /* One accepted-key Secret per hash: one in steady state, two while a key rotation is under way (selfservice-krateo.llmKeyRotation,

@@ -54,11 +54,11 @@ tests:
   - it: the reference profile passes its openstack version to the federation release
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.77"\n  project: "dev"\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.82"\n  project: "dev"\n'}
   - it: the version registered in the child and the one passed are the same value
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'kind: Openstack\n(.*\n)*?\s+version: "?0\.3\.77"?'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'kind: Openstack\n(.*\n)*?\s+version: "?0\.3\.82"?'}
   - it: a profile that pins another openstack version passes that one
     documentSelector: {path: kind, value: Vcluster}
     profile:
@@ -101,7 +101,7 @@ tests:
     profile:
       childKrateo.ssoFederation.openstack.adoptExisting: true
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.77"\n  project: "dev"\n  adoptExisting: true\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.82"\n  project: "dev"\n  adoptExisting: true\n'}
   - it: a tenant cannot set adoptExisting, the composition schema refuses it
     set:
       childKrateo.ssoFederation.openstack.adoptExisting: true
