@@ -1,0 +1,75 @@
+# childKrateo.keycloak.definitionHandover: the Job that moves the Keycloak application from child-sso-federation's definitions to the platform
+# installer's. Off by default; its release name has no default. Fixtures use neutral names.
+suite: child keycloak definition handover, gate with a Pod - other-namespace
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "v1/Pod": {gvr: {version: "v1", resource: "pods"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Pod
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+    - apiVersion: v1
+      kind: Pod
+      metadata:
+        name: p2
+        namespace: tenant-alpha
+        labels: {app.kubernetes.io/name: keycloak-definition-handover, vcluster.loft.sh/namespace: other}
+      status:
+        containerStatuses:
+          - name: handover
+            state: {terminated: {exitCode: 0, reason: Completed, message: "result=relabelled definition=keycloak"}}
+
+tests:
+  - it: "gate closed, a Pod of another namespace of the child says relabelled: held"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.6.0"
+      childKrateo.keycloak.definitionHandover.enabled: true
+      childKrateo.keycloak.definitionHandover.installerRelease: rel-one
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].chart.version', value: "0.5.2"}
