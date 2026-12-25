@@ -217,7 +217,7 @@ spec:
           {valueKey:"approvedBy",kind:"jsonSchemaType",type:"string",stringValue:(if .approvedBy == "" then "-" else .approvedBy end)},
           {valueKey:"expiresAt",kind:"jsonSchemaType",type:"string",stringValue:(if .expiresAt == "" then "-" else .expiresAt end)},
           {valueKey:"readsSecrets",kind:"tag",stringValue:(if .readsSecrets then "Can read Secrets" else "No" end),stringValueKey:(if .readsSecrets then "app.breakglass.reads-secrets.yes" else "app.breakglass.reads-secrets.no" end),color:(if .readsSecrets then "red" else "gray" end)},
-          {valueKey:"access",kind:"jsonSchemaType",type:"string",stringValue:(if .access == "" then "-" else .access end)},
+          ({valueKey:"access",kind:"jsonSchemaType",type:"string",stringValue:(if .access == "" then "-" else .access end)} + (if .access == "Through the access gateway only" then {stringValueKey:"app.breakglass.access.gateway"} else {} end)),
           {valueKey:"canDecide",kind:"jsonSchemaType",type:"string",stringValue:(if $u != "" and .phase == "Requested" and .requester != $u then "true" else "false" end)},
           {valueKey:"canRevoke",kind:"jsonSchemaType",type:"string",stringValue:(if $u != "" and (.phase == "Approved" or .phase == "Active") then "true" else "false" end)} ] ] }
     {{- /* The signed-in person, as snowplow took it from the token, as the plain string the decision records. The policy checks it equals the authenticated user. */}}

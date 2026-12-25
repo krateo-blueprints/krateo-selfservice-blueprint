@@ -46,7 +46,7 @@ check "a grant with no phase yet is Requested" "$(jq -r '.rows[] | select(.name 
 check "the asked fields on a row" "$(jq -c '.rows[] | select(.name == "live") | del(.access)' <<<"$out")" \
   '{"name":"live","requester":"alice","scope":"cluster-admin","reason":"why live","duration":"1h","phase":"Active","approvedBy":"bob","expiresAt":"2026-12-02T12:00:00Z","readsSecrets":false}'
 check "only an Active grant carries the gateway-route line" "$(jq -c '[.rows[] | {name, access}]' <<<"$out")" \
-  '[{"name":"fresh","access":""},{"name":"live","access":"Through the PAM gateway route only"},{"name":"nope","access":""},{"name":"old","access":""}]'
+  '[{"name":"fresh","access":""},{"name":"live","access":"Through the access gateway only"},{"name":"nope","access":""},{"name":"old","access":""}]'
 check "no object internals survive (managedFields, created)" "$(jq -c '[.rows[] | keys] | add | unique' <<<"$out")" \
   '["access","approvedBy","duration","expiresAt","name","phase","readsSecrets","reason","requester","scope"]'
 # a scope that can read Secrets is shown, and the reason a grant ended or did not start replaces the route line

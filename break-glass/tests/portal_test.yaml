@@ -70,9 +70,9 @@ tests:
     asserts:
       - equal: {path: 'spec.widgetData.rowActionsDisplay', value: buttons}
       - lengthEqual: {path: spec.widgetData.rowActions, count: 3}
-      - equal: {path: 'spec.widgetData.rowActions[0]', value: {actionId: approve, label: Approve, icon: fa-check, type: primary, visibleWhenKey: canDecide}}
-      - equal: {path: 'spec.widgetData.rowActions[1]', value: {actionId: deny, label: Deny, icon: fa-xmark, type: default, danger: true, visibleWhenKey: canDecide}}
-      - equal: {path: 'spec.widgetData.rowActions[2]', value: {actionId: revoke, label: Revoke, icon: fa-ban, type: default, danger: true, visibleWhenKey: canRevoke}}
+      - equal: {path: 'spec.widgetData.rowActions[0]', value: {actionId: approve, label: Approve, labelKey: app.breakglass.table.row-approve, icon: fa-check, type: primary, visibleWhenKey: canDecide}}
+      - equal: {path: 'spec.widgetData.rowActions[1]', value: {actionId: deny, label: Deny, labelKey: app.breakglass.table.row-deny, icon: fa-xmark, type: default, danger: true, visibleWhenKey: canDecide}}
+      - equal: {path: 'spec.widgetData.rowActions[2]', value: {actionId: revoke, label: Revoke, labelKey: app.breakglass.table.row-revoke, icon: fa-ban, type: default, danger: true, visibleWhenKey: canRevoke}}
       - lengthEqual: {path: spec.widgetData.actions.rest, count: 3}
       - equal: {path: 'spec.widgetData.actions.rest[0].id', value: approve}
       - equal: {path: 'spec.widgetData.actions.rest[1].id', value: deny}
@@ -343,3 +343,11 @@ tests:
       - equal: {path: spec.widgetData.noticeParams, value: {groups: admins}}
       - equal: {path: spec.widgetData.schema.properties.reason.titleKey, value: app.breakglass.form.reason-title}
       - equal: {path: spec.widgetData.buttonConfig.primary.labelKey, value: app.breakglass.form.submit}
+
+  - it: the table's access cell carries a key for the gateway line, and the phase and Secrets tags carry theirs
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-table}
+    asserts:
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'stringValueKey:"app.breakglass.access.gateway"'}
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'stringValueKey:\("app.breakglass.phase." \+ .phase\)'}
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'app.breakglass.reads-secrets.yes'}

@@ -382,7 +382,7 @@ Behind `portal.enabled` (default **false**; the page needs the portal's widget C
 | `page-break-glass` | Flex | the page, with the `krateo.io/nav-*` annotations that make its menu entry |
 | `breakglass-header` | PageHeader | title, and the statement that access exists only while a grant is Active and only through the PAM gateway route |
 | `breakglass-new` | Button | "Request access": opens the request form in a drawer |
-| `breakglass-table` | Table | every grant (with the row actions Approve, Deny and Revoke, below): name, requester, scope, reason, duration, **phase as a pill** (Requested orange, Approved blue, Active green, Expired grey, Revoked and Denied red), approvedBy, expiresAt, and, on an Active grant, the line "Through the PAM gateway route only" |
+| `breakglass-table` | Table | every grant (with the row actions Approve, Deny and Revoke, below): name, requester, scope, reason, duration, **phase as a pill** (Requested orange, Approved blue, Active green, Expired grey, Revoked and Denied red), approvedBy, expiresAt, and, on an Active grant, the line "Through the access gateway only" |
 | `breakglass-request-form` | Form | scope (the scopes declared in values), reason, duration (`portal.durations`, at most 4h, default `defaultDuration`) |
 | `breakglass-admin-list`, `breakglass-admin-form` | RESTAction | list: the rows (newest first, `portal.maxRows`) and the signed-in username; form: the username and whether grants are readable |
 
@@ -489,5 +489,4 @@ Every visible text of the admin page and of the request form has a catalogue key
 no entry. The approver groups and the row's values are passed as parameters (`subtitleParams`, `noticeParams`, `titleParams`,
 `messageParams`). The menu entry and the header title carry their key only while `portal.nav.label` is the default, so a label an
 installation changed is shown as written. `tests/translation-keys.txt` is the list of keys the chart uses (`tests/filters.sh` keeps it equal
-to the render); the English and Italian texts live in the frontend's catalogue. One text is not covered: the "Access" cell's line for an Active
-grant is built by the list RESTAction and stays English.
+to the render); the English and Italian texts live in the frontend's catalogue. The "Access" cell's line for an Active grant ("Through the access gateway only") is built by the list RESTAction and carries `app.breakglass.access.gateway`.

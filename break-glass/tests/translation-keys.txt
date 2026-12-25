@@ -1,3 +1,4 @@
+app.breakglass.access.gateway
 app.breakglass.approve.message
 app.breakglass.approve.ok
 app.breakglass.approve.success
