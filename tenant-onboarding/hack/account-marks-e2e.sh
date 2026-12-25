@@ -51,6 +51,8 @@ step "0. Kyverno 3.9.2 with the platform values from saas, then this checkout's 
 git clone -q --depth 1 --branch "${SAAS_TAG:-v0.7.18}" https://github.com/krateo-platformops/saas "$WORK/saas" 2>/dev/null || { echo "FAIL clone saas"; exit 2; }
 helm upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno/ --version 3.9.2 -n kyverno --create-namespace \
   -f "$WORK/saas/policies/kyverno/kyverno-values.yaml" --wait --timeout 10m >"$WORK/kyverno.log" 2>&1 || { tail -20 "$WORK/kyverno.log"; exit 2; }
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl || exit 1
 k create namespace krateo-system >/dev/null
 cp -R "$root/tenant-onboarding" "$WORK/to"; rm -rf "$WORK/to/hack" "$WORK/to/tests"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$WORK/to/Chart.yaml"; rm -f "$WORK/to/Chart.yaml.bak"
 inst tenant-onboarding "$WORK/to" -n krateo-system --set-json 'tenantGroups=["/tenants"]' || { echo "FAIL install"; exit 2; }

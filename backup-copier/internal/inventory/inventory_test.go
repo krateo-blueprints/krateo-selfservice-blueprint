@@ -205,3 +205,40 @@ func TestMainConfigErrorsNeverPrintACredential(t *testing.T) {
 		t.Fatal("a secret is in the error")
 	}
 }
+
+func TestMainNamesTheSecretWhenTheKeyIsEmpty(t *testing.T) {
+	base := map[string]string{"LAYOUT": "barman", "SRC_ENDPOINT": "http://s.ns:9000", "SRC_BUCKET": "b", "SRC_CREDENTIAL_SECRET": "restore-check-s3-reader",
+		"SRC_CREDENTIAL_NAMESPACE": "krateo-system", "SRC_CREDENTIAL_ID_KEY": "ACCESS_KEY_ID", "SRC_CREDENTIAL_SECRET_KEY": "ACCESS_SECRET_KEY"}
+	cases := []struct {
+		name string
+		set  map[string]string
+		want string
+	}{
+		{"both empty (the Secret is not there)", map[string]string{},
+			"the read-only key is empty: the Secret restore-check-s3-reader is not in the namespace krateo-system, or it has neither of the keys ACCESS_KEY_ID and ACCESS_SECRET_KEY\n"},
+		{"the id key is missing from a Secret that is there", map[string]string{"SRC_SECRET_ACCESS_KEY": "s3cr3t-value"},
+			"the read-only key is incomplete: the Secret restore-check-s3-reader in the namespace krateo-system has no key ACCESS_KEY_ID\n"},
+		{"the secret key is missing from a Secret that is there", map[string]string{"SRC_ACCESS_KEY_ID": "id"},
+			"the read-only key is incomplete: the Secret restore-check-s3-reader in the namespace krateo-system has no key ACCESS_SECRET_KEY\n"},
+	}
+	for _, c := range cases {
+		var out, errb bytes.Buffer
+		env := map[string]string{}
+		for k, v := range base {
+			env[k] = v
+		}
+		for k, v := range c.set {
+			env[k] = v
+		}
+		rc := Main(func(k string) string { return env[k] }, &out, &errb)
+		if rc != 2 || out.Len() != 0 || errb.String() != c.want {
+			t.Errorf("%s: rc=%d out=%q err=%q", c.name, rc, out.String(), errb.String())
+		}
+	}
+	// without the names (any other caller) the old message stays
+	var out, errb bytes.Buffer
+	rc := Main(func(k string) string { return map[string]string{"LAYOUT": "barman"}[k] }, &out, &errb)
+	if rc != 2 || !strings.Contains(errb.String(), "SRC_ACCESS_KEY_ID is not set") {
+		t.Errorf("rc=%d err=%q", rc, errb.String())
+	}
+}

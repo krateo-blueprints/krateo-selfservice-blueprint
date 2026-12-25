@@ -702,7 +702,9 @@ an issuer of their choosing. Keys:
                                    full.path of the client's groups mapper.
   parent-sso-step-up-flow-alias    OPTIONAL. Alias of the parent realm's step-up (acr ladder) browser flow,
                                    bound to every child's sign-in client so a child user asking for acr=gold gets
-                                   the OTP level. Default krateo-portal-stepup (the platform realm's ladder).
+                                   the OTP level. No default: with step-up on and no alias the render stops (the installer writes it from 0.3.1023 on);
+                                   with parent-sso-step-up "false" and no alias the flow binding is not rendered.
+                                   The flow is called krateo-portal-stepup-levels when the realm chart's stepUpLadder.realmFlow is on and krateo-portal-stepup when it is off; the wrong name never gets Ready, so whoever switches realmFlow changes this key in the same step.
 All other keys are required once the switch is on: nothing here falls back to a chart default.
 
 Names. owner is the host namespace without its tenant- prefix: the namespace is the only tenant
@@ -772,8 +774,11 @@ Used by parent-sso.yaml (parent side) and vcluster.yaml (the child's OIDCConfig)
 {{-   if not (has $stepUp (list "true" "false")) -}}
 {{-     fail "krateo-system/selfservice-platform parent-sso-step-up must be \"true\" or \"false\"" -}}
 {{-   end -}}
-{{-   $flow := include "selfservice-krateo.platformKey" (list $ $p "parent-sso-step-up-flow-alias") | default "krateo-portal-stepup" | toString -}}
-{{-   if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._-]*$" $flow) -}}
+{{-   $flow := include "selfservice-krateo.platformKey" (list $ $p "parent-sso-step-up-flow-alias") | toString -}}
+{{-   if and (not $flow) (eq $stepUp "true") -}}
+{{-     fail "krateo-system/selfservice-platform has step-up on and no parent-sso-step-up-flow-alias: write the key with the alias of the parent realm's step-up browser flow (the installer writes it from 0.3.1023 on), or decide against step-up knowingly with parent-sso-step-up set to \"false\"" -}}
+{{-   end -}}
+{{-   if and $flow (not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._-]*$" $flow)) -}}
 {{-     fail "krateo-system/selfservice-platform parent-sso-step-up-flow-alias may contain only letters, digits, ., _ and - (and start with a letter or digit)" -}}
 {{-   end -}}
 {{-   $portal := printf "https://%s.%s" $instance $domain -}}

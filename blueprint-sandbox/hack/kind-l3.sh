@@ -40,7 +40,7 @@ set -uo pipefail
 : "${SCRATCH:?}" "${RUNNER_REPO:?}" "${FIXTURE_DIR:?}" "${CLICKHOUSE_IMAGE:?}" "${CHART_PUSH:?}"
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 NAME=${NAME:-bpsbx-l3}
-NGINX_IMAGE=${NGINX_IMAGE:-public.ecr.aws/docker/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce}
+NGINX_IMAGE=${NGINX_IMAGE:-mirror.gcr.io/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce}
 HRNS=helmrepo
 HELM_HOST="helmrepo.$HRNS.svc"
 REGISTRY_IMAGE=${REGISTRY_IMAGE:-mirror.gcr.io/library/registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a}
@@ -209,6 +209,8 @@ kind create cluster --name "$NAME" --kubeconfig "$KC" --image "${KIND_NODE_IMAGE
 kind load docker-image "$RUNNER_IMAGE" --name "$NAME" > "$S/load.log" 2>&1 && pass "runner image $RUNNER_IMAGE loaded into the cluster" || { tail -3 "$S/load.log"; fail "image load"; exit 1; }
 h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
   && pass "Kyverno chart 3.9.2" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl --kubeconfig "$KC" --context "$CTX" || exit 1
 for d in kyverno-admission-controller kyverno-background-controller kyverno-cleanup-controller kyverno-reports-controller; do
   k -n kyverno rollout status "deployment/$d" --timeout=180s >/dev/null 2>&1 && pass "$d is rolled out" || { fail "$d did not roll out"; exit 1; }
 done

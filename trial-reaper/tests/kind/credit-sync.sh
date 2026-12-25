@@ -43,6 +43,8 @@ docker pull -q "$node_image" >/dev/null
 kind create cluster --name "$cluster" --kubeconfig "$kc" --image "$node_image" --wait 120s
 H install kyverno kyverno --repo https://kyverno.github.io/kyverno --version "$kyverno_chart" -n kyverno --create-namespace --wait --timeout 6m \
   --set cleanupController.enabled=false --set admissionController.replicas=1
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl --kubeconfig "$kc" --context "kind-$cluster" || exit 1
 ok "Kyverno chart $kyverno_chart installed"
 
 # The selfservice chart's inputs: the CRDs and the platform objects the release image gate renders against.
