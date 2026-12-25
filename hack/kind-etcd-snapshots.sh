@@ -19,7 +19,7 @@
 # Needs kind, kubectl, jq, git, docker. Env: KIND_NODE_IMAGE, REALTIME=0 to leave phase 6 out.
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 tools="docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887"
 snapshotter=v8.7.1; hostpath=v1.19.0
 cluster="etcdsnap-$$"; work="$(mktemp -d)"; kc="$work/kubeconfig"; ns=tenant-snap; name=kid; N=0; BAD=0
@@ -79,7 +79,7 @@ spec:
     spec:
       containers:
         - name: etcd
-          image: docker.io/library/busybox:1.38.0
+          image: mirror.gcr.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
           command: ["sh", "-c", "echo made-up > /data/marker; sleep 100000"]
           volumeMounts: [{name: data, mountPath: /data}]
   volumeClaimTemplates:
