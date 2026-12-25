@@ -349,6 +349,8 @@ def evaluate(row, prior, now, allowance, spend, overrides=None):
         "spentUsd": round(usd, 6), "allowanceUsd": amount, "allowanceSource": source,
         "owner": row["owner"], "checkedAt": iso(now),
     }
+    if row.get("namespaceUID"):
+        ent["namespaceUID"] = row["namespaceUID"]
     # What the portal shows: the amount with two decimals, and when it was last published. usedAt is NOT the time of the pass: it moves
     # when the shown amount or the state changes, or when the last value is an hour old, so the copy in the customer's namespace is not
     # rewritten on every pass just for a clock.
@@ -544,6 +546,9 @@ def reconcile(tmp, cfg=None, spend=None):
         try:
             prior = json.loads(data[name]) if name in data else None
         except ValueError:
+            prior = None
+        if isinstance(prior, dict) and row.get("namespaceUID") and prior.get("namespaceUID") not in (None, "", row["namespaceUID"]):
+            log("ns/%s: the entry was written for another namespace of this name: starting a new one" % name)
             prior = None
         try:
             ent = evaluate(row, prior, now, cfg["allowance"], spend, overrides)

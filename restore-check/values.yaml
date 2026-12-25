@@ -51,8 +51,9 @@ probe:
   schedule: "40 4 * * *"
 
 # The credential the scratch copy reads the backup with. READ-ONLY on the bucket: this chart never references a writer credential.
-# The Secret lives in the scratch namespace. With externalSecret.enabled the chart renders the ExternalSecret that makes it; without,
-# create a Secret of that name and keys there yourself (the chart never holds a value either way).
+# The Secret must exist in TWO namespaces: the scratch namespace (the copy's pod reads it) and the release namespace (the job's inventory step
+# reads it). With externalSecret.enabled the chart renders an ExternalSecret in each; without, create a Secret of that name and keys in both
+# yourself (the chart never holds a value either way). A missing Secret is reported in one sentence naming it and its namespace.
 s3Reader:
   secretName: restore-check-s3-reader
   accessKeyIdKey: ACCESS_KEY_ID

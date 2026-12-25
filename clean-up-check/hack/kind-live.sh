@@ -19,6 +19,8 @@ trap cleanup EXIT
 kind create cluster --name "$CL" --image "${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}" --wait 180s >/dev/null || { echo "FAIL: kind"; exit 1; }
 helm repo add kyverno https://kyverno.github.io/kyverno >/dev/null 2>&1; helm repo update >/dev/null 2>&1
 helm install kyverno kyverno/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 10m >/dev/null 2>&1 || { echo "FAIL: kyverno install"; exit 1; }
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl || exit 1
 imgs=$(kubectl -n kyverno get deploy -o jsonpath='{range .items[*]}{.spec.template.spec.containers[*].image}{"\n"}{end}')
 printf '%s\n' "$imgs" | grep -q 'cleanup-controller:v1.19.2' && pass "Kyverno cleanup controller is v1.19.2" || fail "cleanup controller image is not v1.19.2: $imgs"
 SA=$(kubectl -n kyverno get sa -o name | grep cleanup | head -1 | cut -d/ -f2)

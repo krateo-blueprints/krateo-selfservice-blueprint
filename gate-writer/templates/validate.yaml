@@ -22,6 +22,11 @@
 {{- fail "gate-writer: every entry of levels needs an acr and a group, written without quotes, backslash, semicolon or space" }}
 {{- end }}
 {{- end }}
+{{- range .Values.exemptGroups }}
+{{- if or (not (kindIs "string" .)) (eq . "") (regexMatch "['\"\\\\*\\s]" .) }}
+{{- fail "gate-writer: every entry of exemptGroups needs at least one character and no quote, backslash, space or *" }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if .Values.check.enabled }}
 {{- $every := int (include "gate-writer.seconds" .Values.interval) }}

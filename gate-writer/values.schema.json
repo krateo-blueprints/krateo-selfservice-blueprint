@@ -72,6 +72,17 @@
         }
       }
     },
+    "exemptGroups": {
+      "type": "array",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253,
+        "pattern": "^[^'\"\\\\* \\t\\n\\r]+$"
+      }
+    },
     "interval": {
       "type": "string",
       "pattern": "^[0-9]+(s|m)$"

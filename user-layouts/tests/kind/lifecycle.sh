@@ -100,6 +100,8 @@ for i in kyverno kyvernopre background-controller cleanup-controller reports-con
 done
 H install kyverno kyverno --repo https://kyverno.github.io/kyverno --version "$kyverno_chart" -n kyverno --create-namespace --wait --timeout 8m \
   --set admissionController.replicas=1
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl --kubeconfig "$kc" --context "kind-$cluster" || exit 1
 K create namespace krateo-system >/dev/null
 applyc() { local f="$1" deadline=$((SECONDS + 240)); until K apply -f "$f" >"$work/apply.out" 2>&1; do [ "$SECONDS" -lt "$deadline" ] || die "did not apply: $(tail -c 600 "$work/apply.out")"; sleep 5; done; }
 

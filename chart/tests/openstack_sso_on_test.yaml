@@ -47,6 +47,7 @@ kubernetesProvider:
         cluster-issuer: issuer
         openstack-sso-tenants: " acme.dev , other.one"
         parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
         parent-sso-client-configuration: keycloak-admin
@@ -72,6 +73,8 @@ tests:
       - equal: {path: 'spec.attributes["pkce.code.challenge.method"]', value: S256}
       - equal: {path: 'spec.attributes["backchannel.logout.url"]', value: "https://horizon.dev.cmp.example.test/auth/backchannel-logout/"}
       - equal: {path: 'spec.attributes["backchannel.logout.session.required"]', value: "true"}
+      - equal: {path: 'spec.attributes["oauth2.device.authorization.grant.enabled"]', value: "false"}
+      - equal: {path: 'spec.attributes["oidc.ciba.grant.enabled"]', value: "false"}
       - equal: {path: 'spec.protocolMappers[0].config["full.path"]', value: "false"}
   - it: the portal's own client and the group are unchanged, and there is one more client
     template: templates/parent-sso.yaml

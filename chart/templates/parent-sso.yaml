@@ -70,6 +70,8 @@ spec:
   attributes:
     "pkce.code.challenge.method": "S256"
     "post.logout.redirect.uris": {{ $sso.postLogoutRedirectURI | quote }}
+    "oauth2.device.authorization.grant.enabled": "false"
+    "oidc.ciba.grant.enabled": "false"
   protocolMappers:
     - name: groups
       protocol: openid-connect
@@ -81,6 +83,7 @@ spec:
         "access.token.claim": "true"
         "userinfo.token.claim": "true"
 ---
+{{- if $sso.stepUpFlowAlias }}
 apiVersion: keycloak.ogen.krateo.io/v1
 kind: KeycloakClientFlowBinding
 metadata:
@@ -95,6 +98,7 @@ spec:
   clientId: {{ $sso.clientId | quote }}
   type: browser
   flowAlias: {{ $sso.stepUpFlowAlias | quote }}
+{{- end }}
 {{- $pd := dict -}}
 {{- with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}
 {{-   $pd = .data | default dict -}}
@@ -167,6 +171,8 @@ spec:
     "backchannel.logout.url": {{ $os.backchannelLogoutURL | quote }}
     "backchannel.logout.session.required": "true"
     "backchannel.logout.revoke.offline.tokens": "false"
+    "oauth2.device.authorization.grant.enabled": "false"
+    "oidc.ciba.grant.enabled": "false"
   protocolMappers:
     - name: groups
       protocol: openid-connect
