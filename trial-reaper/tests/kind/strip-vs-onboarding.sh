@@ -42,6 +42,8 @@ docker pull -q "$node_image" >/dev/null 2>&1 || { for _ in 1 2 3 4 5; do sleep 2
 kind create cluster --name "$cluster" --kubeconfig "$kc" --image "$node_image" --wait 120s >/dev/null || { echo "FAIL: kind"; exit 1; }
 H install kyverno kyverno --repo https://kyverno.github.io/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m \
   --set cleanupController.enabled=false --set reportsController.enabled=false --set admissionController.replicas=1 >/dev/null 2>"$work/k.err" || { cat "$work/k.err"; exit 1; }
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl --kubeconfig "$kc" --context "kind-$cluster" || exit 1
 K create namespace krateo-system >/dev/null
 cp -R "$here/tenant-onboarding" "$work/onb"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/onb/Chart.yaml"; rm -rf "$work/onb/hack" "$work/onb/Chart.yaml.bak"
 installed=0; for _ in $(seq 1 12); do
