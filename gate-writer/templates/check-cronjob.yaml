@@ -1,0 +1,68 @@
+{{- if .Values.check.enabled }}
+{{- $c := .Values.check }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: gate-check
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+spec:
+  schedule: {{ printf "*/%d * * * *" (int $c.everyMinutes) | quote }}
+  suspend: {{ $c.suspend }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: {{ $c.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $c.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $c.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "gate-writer.labels" . | nindent 12 }}
+          annotations:
+            # The node collector takes service.name from this annotation: the lines carry a fixed name, which the Alerts filter on.
+            resource.opentelemetry.io/service.name: krateo-gate-check
+        spec:
+          restartPolicy: Never
+          serviceAccountName: gate-check
+          automountServiceAccountToken: true
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: check
+              image: "{{ $c.image.repository }}:{{ $c.image.tag }}"
+              imagePullPolicy: {{ $c.image.pullPolicy }}
+              command: [sh, /scripts/check.sh]
+              env:
+                - {name: EVALUATE_JQ, value: /scripts/evaluate.jq}
+                - {name: WORK_DIR, value: /work}
+                - {name: GW_NS, value: {{ .Release.Namespace | quote }}}
+                - {name: REC_NS, value: {{ .Values.recordNamespace | quote }}}
+                - {name: REC_PREFIX, value: {{ .Values.recordPrefix | quote }}}
+                - {name: SLOTS, value: {{ .Values.slots | quote }}}
+                - {name: ABSTAIN_AFTER, value: {{ $c.abstainAfterSeconds | int | quote }}}
+                - {name: KUBECTL_TIMEOUT, value: {{ $c.kubectlTimeoutSeconds | int | quote }}}
+                # kubectl writes its cache under $HOME at every call, and the root file system is read-only.
+                - {name: HOME, value: /work}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: work, mountPath: /work}
+              resources:
+                {{- toYaml $c.resources | nindent 16 }}
+              securityContext:
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65534
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}
+          volumes:
+            - name: scripts
+              configMap:
+                name: gate-check
+                defaultMode: 0555
+            - name: work
+              emptyDir: {sizeLimit: 64Mi}
+{{- end }}

@@ -810,6 +810,8 @@ jobs:
         run: |
           set -euo pipefail
           helm lint --strict gate-writer --set enabled=true
+          helm lint --strict gate-writer --set check.enabled=true --set check.alerts.enabled=true
+          bash gate-writer/hack/check-evaluate.sh
           helm template gate-writer gate-writer > "$RUNNER_TEMP/gw-default.yaml"
           if grep -q '[^[:space:]]' "$RUNNER_TEMP/gw-default.yaml"; then echo "::error::gate-writer renders objects while disabled"; exit 1; fi
           helm template gate-writer gate-writer --set enabled=true --set slots=3 -n gw > "$RUNNER_TEMP/gw.yaml"

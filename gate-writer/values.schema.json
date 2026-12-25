@@ -3,7 +3,10 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "global": {"type": "object", "additionalProperties": true},
+    "global": {
+      "type": "object",
+      "additionalProperties": true
+    },
     "enabled": {
       "type": "boolean"
     },
@@ -75,6 +78,90 @@
     },
     "resources": {
       "type": "object"
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "everyMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 59
+        },
+        "suspend": {
+          "type": "boolean"
+        },
+        "activeDeadlineSeconds": {
+          "type": "integer",
+          "minimum": 30
+        },
+        "kubectlTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 5
+        },
+        "abstainAfterSeconds": {
+          "type": "integer",
+          "minimum": 60
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": {
+              "type": "string"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "pullPolicy": {
+              "enum": [
+                "Always",
+                "IfNotPresent",
+                "Never"
+              ]
+            }
+          }
+        },
+        "successfulJobsHistoryLimit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failedJobsHistoryLimit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resources": {
+          "type": "object"
+        },
+        "alerts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "namespace": {
+              "type": "string"
+            },
+            "waitRuns": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            },
+            "severity": {
+              "enum": [
+                "Low",
+                "Medium",
+                "High",
+                "Critical"
+              ]
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -101,6 +101,18 @@ A slot that has a policy but no binding does not enforce anything, so it is trea
 
 The slots are hook objects, so an uninstall leaves them (and any gate in force), and `gate-writer-releases`, and a fresh install over them creates only what is missing (measured on a real core-provider: the Deployment, ServiceAccount and Role went with the composition; the gate stayed in its slot with the slot's resourceVersion unchanged; the new install was ready 6 seconds later and the program found the gate in place). They carry the release's Helm ownership marks, so installing the previous chart (slots in the release manifest) over them is not refused; it brings the old behaviour back, in which the chart controller resets a filled slot on each of its passes (seen as "drift detected and self-healed" in the controller's log) and the program fills it again within one interval.
 
+## The check and its Alerts
+
+Off by default (`check.enabled`, and `check.alerts.enabled` for the Alerts, which need the Alert kind). A read-only CronJob (every 5 minutes) reads the program's status and releases ConfigMaps, the slots one by one and the records, and prints JSON lines that the Alerts read; it writes nothing. Its rights are in `templates/check-rbac.yaml` and are tested: `get` of the policies by slot name, `get` and `list` of ConfigMaps in the records namespace, `get` of the two ConfigMaps of the program by name; no Secret, no list of policies, no writing verb.
+
+| Line (`event`) | Says | Alert |
+|---|---|---|
+| `krateo.gate.writer` | `result` ok, abstaining, absent or unreadable; `abstainingSeconds`; `abstainedTooLong` (longer than `check.abstainAfterSeconds`, 600 by default); `missing` (slots that do not exist); `findings`; `badFindings` (a slot or binding changed by hand, a foreign slot, no free slot) | `gate-writer-abstaining` (too long, at once), `gate-slots-trouble` (a missing slot or a bad finding, at once), `gate-check-unreadable` (absent or unreadable, in more than one run) |
+| `krateo.gate.record` | for every gate an approved record asks for: `placed`, `released` (the administrator's release is in force) or `notPlaced`; `result: unreadable` when a slot or the records could not be read | `gate-not-placed` (in more than one run: the program writes a gate within one interval) |
+| `krateo.gate.run` | `success`, or `unknown` when a part could not be read | `gate-check-silent` (no success in the last runs) |
+
+A part that cannot be read is its own result, never "ok" and never "not placed". The check does not compare a slot's rule with the declaration (the program does, every round, and reports `SlotChangedByHand`) and does not compare the installer's own gated entries; both are not built.
+
 ## A released gate
 
 A key `<record>.<capability>` in `gate-writer-releases` lifts that gate. While the key is there the gate is not written again, whether its record still approves it or not; the program reports it as `Released`. Remove the key to have the gate written again from the record.
