@@ -6,20 +6,20 @@
 # The structure and names are exactly those the selfservice-krateo values.yaml carried before the profile existed,
 # and the defaults are the values it shipped, so a child renders as it did.
 
-# Nightly snapshots of an etcd child's disk (docs/etcd-backup.md). On only when the platform names a
+# Snapshots of an etcd child's disk, one about every 6 hours (the job runs hourly; in practice 7 hours apart, see docs/etcd-backup.md) (docs/etcd-backup.md). On only when the platform names a
 # VolumeSnapshotClass: ConfigMap selfservice-platform, key etcd-snapshot-class. Platform-owned: a CR that
 # sets it is refused.
 etcdSnapshots:
   image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
-  # How many ready snapshots are kept; a failed night never removes an older one.
-  keep: 7
+  # How many ready snapshots are kept (28 = a week at one every 6 to 7 hours); a failed run never removes an older one.
+  keep: 28
   # The job runs on this cron schedule (UTC); empty = every hour, at a minute that depends on the child's
   # namespace. Hourly because the cluster may have no nodes at night: the first hour it is up takes the backup.
   schedule: ""
   # A run takes a snapshot only when the newest ready one is older than this many hours; otherwise it skips.
-  maxAgeHours: 24
+  maxAgeHours: 6
   # An Alert fires when no good snapshot has been seen for this many hours (1 to 60).
-  alertAfterHours: 26
+  alertAfterHours: 8
 
 # The per-tenant log shipper (docs/log-shipper.md). Off unless the platform sets tenant-log-shipper in
 # krateo-system/selfservice-platform. compositionVersion is the served version of the OtelCollectorDaemonset
