@@ -44,7 +44,7 @@ case "$res" in
 esac
 
 # 2/3. definitions
-defs="$(kubectl get compositiondefinition -n "$NS" -o json)"
+defs="$(kubectl get compositiondefinitions.core.krateo.io -n "$NS" -o json)"
 pick() { # pick <url suffix> -> name of the first definition of that chart not annotated by the federation release (or by name when same as ours), else ""
   echo "$defs" | jq -r --arg s "$1" --arg fed "$FED_RELEASE" '[.items[] | select(.spec.chart.url | endswith($s))
      | select((.metadata.annotations["meta.helm.sh/release-name"] // "") != $fed) | .metadata.name][0] // ""'
@@ -81,6 +81,12 @@ uids() { { echo "keycloak=$(kubectl get keycloaks.composition.krateo.io keycloak
            kubectl get pvc -n "$NS" -l "cnpg.io/cluster=$CLUSTER" -o jsonpath='{range .items[*]}pvc-{.metadata.name}={.metadata.uid}{"\n"}{end}'; } | sort; }
 before="$(uids)"; say "UIDs recorded: $(echo "$before" | tr '\n' ' ')"
 
+# 5b. no definition changes in the same step: the two definitions read again right before the first change must be what the checks saw
+# (same resourceVersion, same chart and version, none being deleted). A difference stops the Job with nothing changed.
+sig() { echo "$1" | jq -c --arg a "$kcdef" --arg b "$kogdef" '[.items[] | select(.metadata.name==$a or .metadata.name==$b) | {n: .metadata.name, rv: .metadata.resourceVersion, c: .spec.chart, d: .metadata.deletionTimestamp}] | sort'; }
+defs2="$(kubectl get compositiondefinitions.core.krateo.io -n "$NS" -o json)" || stop "the definitions could not be read again before the change"
+[ "$(sig "$defs")" = "$(sig "$defs2")" ] || stop "a definition ($kcdef or $kogdef) changed while the checks ran: not moving in the same step"
+
 # 6. ownership
 mark() { # mark <kind.group> <name> [namespaced]
   kubectl annotate "$1" "$2" -n "$NS" --overwrite "meta.helm.sh/release-name=$INSTALLER_RELEASE" "meta.helm.sh/release-namespace=$NS" >/dev/null
@@ -88,9 +94,9 @@ mark() { # mark <kind.group> <name> [namespaced]
   say "$1 $2 is marked as owned by release $INSTALLER_RELEASE"
 }
 if [ "$kogdef" = keycloak-config-kog ]; then
-  kubectl annotate compositiondefinition "$kogdef" -n "$NS" --overwrite helm.sh/resource-policy=keep >/dev/null
-  [ "$(kubectl get compositiondefinition "$kogdef" -n "$NS" -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}')" = keep ] || stop "keep did not read back on $kogdef"
-  mark compositiondefinition "$kogdef"
+  kubectl annotate compositiondefinitions.core.krateo.io "$kogdef" -n "$NS" --overwrite helm.sh/resource-policy=keep >/dev/null
+  [ "$(kubectl get compositiondefinitions.core.krateo.io "$kogdef" -n "$NS" -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}')" = keep ] || stop "keep did not read back on $kogdef"
+  mark compositiondefinitions.core.krateo.io "$kogdef"
 fi
 mark keycloaks.composition.krateo.io keycloak
 kubectl get keycloakconfigkogs.composition.krateo.io keycloak-config-kog -n "$NS" >/dev/null 2>&1 && mark keycloakconfigkogs.composition.krateo.io keycloak-config-kog

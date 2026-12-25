@@ -15,8 +15,8 @@ case "$a" in
   "get configmap keycloak-definition-handover"*) [ -e "$FAKE/done" ]; exit $? ;;
   "get configmap keycloak-handover"*"dumpSha256"*) echo -n abc; exit 0 ;;
   "get configmap keycloak-handover"*) [ -s "$FAKE/hocm" ] && printf '%s' "$(cat "$FAKE/hocm")"; exit 0 ;;
-  "get compositiondefinition -n"*"-o json"*) cat "$FAKE/cds.json" ;;
-  "get compositiondefinition keycloak-config-kog"*) cat "$FAKE/keep" 2>/dev/null; exit 0 ;;
+  "get compositiondefinitions.core.krateo.io -n"*"-o json"*) if [ -e "$FAKE/cds2.json" ] && [ -e "$FAKE/seen" ]; then cat "$FAKE/cds2.json"; else touch "$FAKE/seen"; cat "$FAKE/cds.json"; fi ;;
+  "get compositiondefinitions.core.krateo.io keycloak-config-kog"*) cat "$FAKE/keep" 2>/dev/null; exit 0 ;;
   "get crd keycloaks.composition.krateo.io"*) cat "$FAKE/crdvers" ;;
   "get keycloaks.composition.krateo.io keycloak"*"Ready"*) echo -n True ;;
   "get keycloaks.composition.krateo.io keycloak"*"metadata.uid"*) echo -n uid-app ;;
@@ -72,4 +72,12 @@ setup; echo vacuum > "$FAKE/crdvers"; check 1 no "the kind only has the placehol
 setup; sed -i.bak 's/"clusterName":"keycloak-db"/"clusterName":"other-db"/' "$FAKE/app.json"; check 1 no "a field differs (clusterName): nothing is repaired"
 setup; sed -i.bak 's/"create":false/"create":true/' "$FAKE/app.json"; check 1 no "a field differs (bootstrapAdmin.secret.create)"
 setup; sed -i.bak 's/"size":"2Gi"}}/"size":"1Gi"}}/' "$FAKE/cluster.json"; check 1 no "the Cluster's storage size differs from the application's"
+setup; python3 - "$FAKE/cds.json" "$FAKE/cds2.json" <<'P'
+import json,sys; d=json.load(open(sys.argv[1])); d['items'][0]['spec']['chart']['version']='0.17.0'; json.dump(d,open(sys.argv[2],'w'))
+P
+check 1 no "a definition changes version between the checks and the change: not moving in the same step"
+setup; python3 - "$FAKE/cds.json" "$FAKE/cds2.json" <<'P'
+import json,sys; d=json.load(open(sys.argv[1])); d['items'][2]['metadata']['resourceVersion']='99'; json.dump(d,open(sys.argv[2],'w'))
+P
+check 1 no "the config definition is touched between the checks and the change"
 echo "== definition handover: $fails failing"; [ "$fails" = 0 ]
