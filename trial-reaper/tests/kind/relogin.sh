@@ -34,6 +34,8 @@ for i in kyverno kyvernopre background-controller; do
 done
 H install kyverno kyverno --repo https://kyverno.github.io/kyverno --version "$kyverno_chart" -n kyverno --create-namespace --wait --timeout 6m \
   --set cleanupController.enabled=false --set reportsController.enabled=false --set admissionController.replicas=1
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl --kubeconfig "$kc" --context "kind-$cluster" || exit 1
 deadline=$((SECONDS + 180))
 until K apply --dry-run=server -f - >/dev/null 2>"$work/probe.err" <<'YAML'
 apiVersion: policies.kyverno.io/v1

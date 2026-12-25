@@ -89,6 +89,8 @@ step "0. Kyverno chart $KYVERNO_CHART and the chart tenant-onboarding with tenan
 h upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno --version "$KYVERNO_CHART" -n kyverno \
   --create-namespace --set admissionController.replicas=1 --wait --timeout 10m > "$WORK/kyverno.log" 2>&1 \
   && pass "kyverno chart $KYVERNO_CHART installed" || { fail "kyverno install"; tail -20 "$WORK/kyverno.log"; exit 1; }
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl --kubeconfig "$KC" || exit 1
 k create namespace krateo-system >/dev/null
 cp -R "$here" "$WORK/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$WORK/chart/Chart.yaml"; rm -rf "$WORK/chart/hack" "$WORK/chart/Chart.yaml.bak"
 # Kyverno's policy-validation webhook can still refuse connections right after the chart reports Ready: retry the install.

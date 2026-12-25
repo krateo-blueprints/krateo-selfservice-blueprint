@@ -91,6 +91,8 @@ kind create cluster --name "$NAME" --kubeconfig "$KC" --image "${KIND_NODE_IMAGE
 [ "$(k config current-context)" = "$CTX" ] && pass "context $CTX" || fail "context"
 h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
   && pass "Kyverno chart 3.9.2" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl --kubeconfig "$KC" --context "$CTX" || exit 1
 k create ns krateo-system >/dev/null 2>&1
 h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait --set valuesGuard.enabled=true --set "reservedNames={openstack}" > "$S/rollout.log" 2>&1 \
   && pass "blueprint-rollout (working tree, valuesGuard on)" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
