@@ -84,8 +84,13 @@ ver="$(echo "$defs" | jq -r --arg n "$kcdef" '.items[] | select(.metadata.name==
 [ "$(printf '%s\n%s\n' 0.14.0 "$ver" | sort -V | head -1)" = 0.14.0 ] || stop "the definition $kcdef is at $ver, below 0.14.0"
 echo "$defs" | jq -e '.items[] | select((.spec.chart.url | endswith("/keycloak") or endswith("/keycloak-config-kog")) and .metadata.deletionTimestamp)' >/dev/null \
   && stop "a definition of the Keycloak charts is being deleted: not a state to move from"
-crdout="$(kubectl get crd keycloaks.composition.krateo.io -o jsonpath='{range .spec.versions[?(@.served==true)]}{.name}{"\n"}{end}' 2>&1)" || stop "the CRD keycloaks.composition.krateo.io could not be read: $(echo "$crdout" | head -n 1 | cut -c1-200)"
-served="$(echo "$crdout" | grep -v '^vacuum$' || true)"
+# The served versions of the kind come from API discovery (every authenticated user may read it), not from the CRD: a CRD is cluster-scoped and
+# the Job holds no cluster-wide right.
+versions="$(kubectl api-versions 2>&1)" || stop "the API versions could not be read: $(echo "$versions" | head -n 1 | cut -c1-200)"
+served=""
+for v in $(echo "$versions" | grep '^composition\.krateo\.io/' | cut -d/ -f2 | grep -v '^vacuum$' || true); do
+  kubectl get --raw "/apis/composition.krateo.io/$v" 2>/dev/null | jq -e '.resources[]? | select(.name=="keycloaks")' >/dev/null 2>&1 && served="$served$v"$'\n'
+done
 [ -n "$served" ] || stop "the kind Keycloak is served at no version"
 say "installer's definitions: $kcdef $ver, $kogdef; kind served at: $(echo "$served")"
 

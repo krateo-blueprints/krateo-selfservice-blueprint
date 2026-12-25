@@ -20,7 +20,8 @@ case "$a" in
   "get compositiondefinitions.core.krateo.io -n"*"-o json"*) if [ -e "$FAKE/cds2.json" ] && [ -e "$FAKE/seen" ]; then cat "$FAKE/cds2.json"; else touch "$FAKE/seen"; cat "$FAKE/cds.json"; fi ;;
   "get compositiondefinitions.core.krateo.io keycloak-config-kog"*) cat "$FAKE/keep" 2>/dev/null; exit 0 ;;
   "get jobs.batch -n"*"csso.krateo.io/step=preflight"*) if [ -e "$FAKE/jobs.json" ]; then cat "$FAKE/jobs.json"; else echo '{"items":[{"metadata":{"name":"csso-preflight-1"},"status":{"conditions":[{"type":"Complete","status":"True"}]}}]}'; fi ;;
-  "get crd keycloaks.composition.krateo.io"*) cat "$FAKE/crdvers" ;;
+  "api-versions"*) [ -e "$FAKE/crdvers" ] || { echo "error: discovery failed" >&2; exit 1; }; echo v1; while read -r v; do [ -n "$v" ] && echo "composition.krateo.io/$v"; done < "$FAKE/crdvers"; exit 0 ;;
+  "get --raw /apis/composition.krateo.io/"*) echo '{"resources":[{"name":"keycloaks"},{"name":"keycloakconfigkogs"}]}' ;;
   "get keycloaks.composition.krateo.io keycloak"*"Ready"*) echo -n True ;;
   "get keycloaks.composition.krateo.io keycloak"*"metadata.uid"*) echo -n uid-app ;;
   "get keycloaks.composition.krateo.io keycloak"*"composition-definition-name"*) grep -o 'composition-definition-name=[^ ]*' "$FAKE/log" | tail -1 | cut -d= -f2 | tr -d '\n' ;;
@@ -75,7 +76,7 @@ check 1 no "the installer's definition is not Ready"
 setup; sed -i.bak 's/"name":"keycloak-operator-blueprint"/"name":"keycloak-operator-blueprint","deletionTimestamp":"2026-12-24T00:00:00Z"/' "$FAKE/cds.json"; check 1 no "a definition is being deleted"
 setup; : > "$FAKE/crdvers"; check 1 no "the kind is served nowhere"
 setup; echo vacuum > "$FAKE/crdvers"; check 1 no "the kind only has the placeholder version"
-setup; rm -f "$FAKE/crdvers"; check 1 no "the CRD cannot be read at all"
+setup; rm -f "$FAKE/crdvers"; check 1 no "discovery cannot be read at all"
 setup; sed -i.bak 's/"clusterName":"keycloak-db"/"clusterName":"other-db"/' "$FAKE/app.json"; check 1 no "a field differs (clusterName): nothing is repaired"
 setup; sed -i.bak 's/"create":false/"create":true/' "$FAKE/app.json"; check 1 no "a field differs (bootstrapAdmin.secret.create)"
 setup; sed -i.bak 's/"size":"2Gi"}}/"size":"1Gi"}}/' "$FAKE/cluster.json"; check 1 no "the Cluster's storage size differs from the application's"
