@@ -18,6 +18,8 @@ adminGroups:
 tenantCapability:
   aggregateTo:
     - tenant-reader
+  # The translation key of the capability's title "Read announcements" (annotation krateo.io/title-key). Empty: no annotation.
+  titleKey: app.capabilities.titles.announcements-read
 
 # What the platform calls the owner of a namespace, and how it recognizes one. `word` picks the wording of the page's texts:
 # `tenant` (the default, a customer's own platform) or `organization` (the main platform, where each customer is an organization).
