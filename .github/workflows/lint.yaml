@@ -137,6 +137,11 @@ jobs:
       - name: Every chart renders from its default values
         run: bash hack/check-default-render.sh
 
+      - name: krateo.io/creates equals the render (hack/check-creates.sh)
+        run: |
+          python3 -m pip install --quiet pyyaml
+          bash hack/check-creates.sh
+
       - name: The administrator groups exempt from the ledger are equal in three charts (hack/check-access-state-admin-groups.py)
         run: python3 -I hack/check-access-state-admin-groups.py
 
