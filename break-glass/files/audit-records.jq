@@ -74,9 +74,16 @@ def acted_by($g; $s):
 def scope_now($g):
   (($g.status // {}).reason // "") as $why
   | if ($why | startswith("ScopeChanged")) or ($why | startswith("ScopeRemoved")) then null else scopecfg($g.spec.scope) end;
+# the controller itself took the access away before its time (status.reason says why, at once): a revoke the program did, not an expiry
+def ended_early($g; $s): $s == "expired" and ((($g.status // {}).reason // "") != "");
+def action_step($g; $s): if ended_early($g; $s) then "revoked" else $s end;
+# a person did the step (request, approval, denial) or somebody revoked it: the name is on the record, or its absence is marked
+def person_step($g; $s): $s == "requested" or $s == "approved" or $s == "denied" or $s == "revoked";
 def record($g; $s; $w):
   ($g.status // {}) as $st
+  | action_step($g; $s) as $as
   | acted_by($g; $s) as $by
+  | (person_step($g; $s) and $by == "") as $unnamed
   | scope_now($g) as $sc
   | access($sc) as $acc
   | ($st.approvedAt | epoch) as $nb
@@ -86,15 +93,16 @@ def record($g; $s; $w):
       observedTimeUnixNano: ($now | ns),
       severityNumber: 9,
       severityText: "INFO",
-      body: ($names.bodies[$s] | str),
+      body: ($names.bodies[$as] | str),
       attributes: [
         kv("eventName"; $names.eventName | str),
         kv("schemaVersion"; $names.schemaVersion | str),
-        kv("action"; $names.actions[$s] | str),
+        kv("action"; $names.actions[$as] | str),
         kv("actor"; $actor | str),
         kv("actorClass"; "controller" | str),
         (($g.spec.requester // "") | if . != "" then kv("affectedUser"; str) else empty end),
         (if $by != "" then kv("actedBy"; $by | str), kv("actedBySource"; $names.actedBySource | str) else empty end),
+        (if $unnamed then kv("incomplete"; $names.markers.actedByName | str) else empty end),
         kv("verb"; (if $s == "requested" then "create" else "patch" end) | str),
         kv("outcome"; "success" | str),
         kv("recordPhase"; "result" | str),

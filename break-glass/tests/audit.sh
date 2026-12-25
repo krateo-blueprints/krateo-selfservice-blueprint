@@ -183,8 +183,8 @@ ok "an old end at the due time: no time (expiresAt says when it was due, not whe
 ok "an old end still carries expires_at (and not_before)" eq "$(a expiresAt <<<"$r")/$(a notBefore <<<"$r")" "$(ago 82400)/$(ago 86000)"
 ok "an end: the actor is the controller, class controller" eq "$(a actor <<<"$r")/$(a actorClass <<<"$r")" "$AUDIT_ACTOR/controller"
 ok "an end: nobody acted (no acted_by, no source), the requester is affected" eq "$(a actedBy <<<"$r")/$(a actedBySource <<<"$r")/$(a affectedUser <<<"$r")" ABSENT/ABSENT/alice
-r=$(rec u6 expired)
-ok "an old early end (a scope reason): no time" eq "$(jq -r '.timeUnixNano // "none"' <<<"$r")/$(a timeSource <<<"$r")" none/unknown
+r=$(rec u6 revoked)
+ok "an old early end (a scope reason): written as a revoke by the program, no time" eq "$(jq -r '.timeUnixNano // "none"' <<<"$r")/$(a timeSource <<<"$r")" none/unknown
 ok "an end for ScopeRemoved: neither scope nor target_namespace, the scope's name stays" eq "$(a scope <<<"$r")/$(a targetNamespace <<<"$r")/$(a scopeName <<<"$r")" ABSENT/ABSENT/view
 ok "old grants: requested and approved carry their stored times" eq "$(jq -r .timeUnixNano <<<"$(rec u3 requested)")/$(jq -r .timeUnixNano <<<"$(rec u3 approved)")" "$(ns_of "$(ago 259200)")/$(ns_of "$(ago 259000)")"
 ok "no record carries today's time as its event time" eq "$(sent | jq --arg lo "$((NOW - 60))000000000" '[.[] | select(.timeUnixNano != null and (.timeUnixNano | tonumber) >= ($lo | tonumber))] | length')" 0
@@ -297,7 +297,7 @@ ok "a declared access: view" eq "$(a scope <<<"$(rec u15 requested)")" view
 ok "cluster-admin: change" eq "$(a scope <<<"$(rec u16 requested)")" change
 ok "a scope no longer declared: no scope, no namespace (never a guess), its name stays" eq "$(a scope <<<"$(rec u17 requested)")/$(a targetNamespace <<<"$(rec u17 requested)")/$(a scopeName <<<"$(rec u17 requested)")" ABSENT/ABSENT/gone
 reset; SCOPE=ops grant g20 u20 300 "$(jq -nc --arg a "$(ago 290)" --arg e "$(ago -10)" '{phase:"Expired",approvedBy:"bob",approvedAt:$a,expiresAt:$e,reason:"ScopeChanged: the role of scope ops changed",audit:{times:{expired:"'"$(ago 5)"'"}}}')" | setlist; run_audit
-r=$(rec u20 expired)
+r=$(rec u20 revoked)
 ok "an end for ScopeChanged: neither scope nor target_namespace (the values describe another role now)" eq "$(a scope <<<"$r")/$(a targetNamespace <<<"$r")/$(a scopeName <<<"$r")" ABSENT/ABSENT/ops
 ok "every record: scope_name on all; target_namespace never without scope" eq "$(sent | jq --arg s "$(K scope)" --arg t "$(K targetNamespace)" --arg n "$(K scopeName)" '[.[] | [.attributes[].key] | select((index($n) == null) or ((index($t) != null) and (index($s) == null)))] | length')" 0
 jq '.keys.scopeName = null' "$NAMES" > "$T/names-off.json"
@@ -305,9 +305,27 @@ jq '.keys.scopeName = null' "$NAMES" > "$T/names-off.json"
 reset; grant g21 u21 5 '{"phase":"Requested"}' | setlist; KEEP_SENT= AUDIT_NAMES="$T/names-off.json" run_audit; r=$(rec u21 requested)
 ok "scope_name set to null in the names file: left off, no attribute without a key" eq "$(jq -r '[.attributes[] | select(.key == null or .key == "krateo.audit.grant.scope_name")] | length' <<<"$r")/$(a scope <<<"$r")" 0/view
 
-echo "== a decision with no name on the grant (the policy was not in force): no acted_by, never a guess"
-reset; grant g18 u18 172800 '{"phase":"Denied"}' | setlist; KEEP_SENT= run_audit; r=$(rec u18 denied)
-ok "no name: neither acted_by nor its source" eq "$(a actedBy <<<"$r")/$(a actedBySource <<<"$r")" ABSENT/ABSENT
+echo "== a step with no name on the grant (the policy was not in force): no acted_by, never a guess, the gap marked"
+reset; { grant g18 u18 172800 '{"phase":"Denied"}'; grant g22 u22 172800 '{"phase":"Revoked"}'; } | setlist; run_audit
+r=$(rec u18 denied)
+ok "a denial with no name: no acted_by, no source, the marker acted_by_name" eq "$(a actedBy <<<"$r")/$(a actedBySource <<<"$r")/$(a incomplete <<<"$r")" ABSENT/ABSENT/acted_by_name
+r=$(rec u22 revoked)
+ok "a revoke with no name: the action is grant.revoke, no acted_by, the marker acted_by_name" eq "$(a action <<<"$r")/$(a actedBy <<<"$r")/$(a incomplete <<<"$r")" grant.revoke/ABSENT/acted_by_name
+r=$(rec u22 requested)
+ok "a request is named by its requester: no marker" eq "$(a actedBy <<<"$r")/$(a incomplete <<<"$r")" alice/ABSENT
+echo "== who ended it: time ran out (grant.expire, no name, no marker); the controller itself, early (grant.revoke, no name, no marker); a person (grant.revoke, the name)"
+reset; mkdir -p "$T/audit"
+{ grant g24 u24 600 "$(jq -nc --arg a "$(ago 590)" --arg e "$(ago -10)" '{phase:"Expired",approvedBy:"bob",approvedAt:$a,expiresAt:$e,audit:{times:{expired:"'"$(ago 5)"'"}}}')"
+  grant g25 u25 600 "$(jq -nc --arg a "$(ago 590)" --arg e "$(ago -10)" '{phase:"Expired",approvedBy:"bob",approvedAt:$a,expiresAt:$e,reason:"ScopeRoleMissing: the role of the scope is gone",audit:{times:{expired:"'"$(ago 5)"'"}}}')"
+  grant g26 u26 600 "$(jq -nc --arg a "$(ago 590)" --arg e "$(ago -10)" '{phase:"Revoked",approvedBy:"bob",approvedAt:$a,expiresAt:$e,revokedBy:"carol",audit:{times:{revoked:"'"$(ago 5)"'"}}}')"
+} | setlist; run_audit
+r=$(rec u24 expired)
+ok "time ran out: grant.expire, no acted_by, no marker" eq "$(a action <<<"$r")/$(a actedBy <<<"$r")/$(a incomplete <<<"$r")" grant.expire/ABSENT/ABSENT
+r=$(rec u25 revoked)
+ok "the controller ended it early: grant.revoke, no acted_by, no marker" eq "$(a action <<<"$r")/$(a actedBy <<<"$r")/$(a actedBySource <<<"$r")/$(a incomplete <<<"$r")" grant.revoke/ABSENT/ABSENT/ABSENT
+ok "the controller ended it early: no grant.expire record for it" eq "$(count_id u25 expired)" 0
+r=$(rec u26 revoked)
+ok "a person revoked it: grant.revoke, the name, no marker" eq "$(a action <<<"$r")/$(a actedBy <<<"$r")/$(a incomplete <<<"$r")" grant.revoke/carol/ABSENT
 echo "== the controller's own name missing (a broken install): user.name absent, the gap marked"
 reset; grant g19 u19 5 '{"phase":"Requested"}' | setlist; SAVED_ACTOR=$AUDIT_ACTOR; AUDIT_ACTOR=""; run_audit
 ok "no actor: nothing is sent" eq "$(nsent)" 0

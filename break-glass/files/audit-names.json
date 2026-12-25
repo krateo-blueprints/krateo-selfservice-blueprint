@@ -47,8 +47,10 @@
     "expiresAt": "krateo.audit.grant.expires_at",
     "justificationGiven": "krateo.audit.grant.justification_given",
     "timeSource": "krateo.audit.time_source",
-    "scopeName": "krateo.audit.grant.scope_name"
+    "scopeName": "krateo.audit.grant.scope_name",
+    "incomplete": "krateo.audit.incomplete"
   },
+  "markers": {"actedByName": "acted_by_name"},
   "actedBySource": "admission",
   "requestIdPrefix": "grant:"
 }

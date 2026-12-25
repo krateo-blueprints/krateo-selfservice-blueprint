@@ -66,4 +66,7 @@ mutant "a removed scope is guessed as change" $J '  if $sc == null then null' ' 
 mutant "a failed send does not stop the pass's sends (no bound)" $C '    else audit_failed "$chunk"; break; fi' '    else audit_failed "$chunk"; fi'
 mutant "the unsent count ignores the pending grants" $C 'AUDIT_UNSENT=$(jq -s '"'"'[.[][].records[]] | length'"'"' "$AUDIT_DIR/pending.json" "$AUDIT_DIR/orphans.json")' 'AUDIT_UNSENT=$(jq '"'"'[.[].records[]] | length'"'"' "$AUDIT_DIR/orphans.json")'
 mutant "grants are taken oldest first" $J 'sort_by(-(.created // 0))' 'sort_by(.created // 0)'
+mutant "an early end by the controller is written as an expiry" $J 'def action_step($g; $s): if ended_early($g; $s) then "revoked" else $s end;' 'def action_step($g; $s): $s;'
+mutant "a step with no name is not marked" $J '        (if $unnamed then kv("incomplete"; $names.markers.actedByName | str) else empty end),' ''
+mutant "an end that ran out of time is marked as unnamed" $J '$s == "revoked";' '$s == "revoked" or $s == "expired";'
 echo; echo "$KILLED killed, $SURV survived or broken"; [ "$SURV" = 0 ]
