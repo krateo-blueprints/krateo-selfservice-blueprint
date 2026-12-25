@@ -25,8 +25,31 @@
       "description": "The label every tenant host namespace carries. The policy binding selects namespaces by it.",
       "additionalProperties": false,
       "properties": {
-        "key": {"type": "string", "title": "Key", "minLength": 1, "default": "krateo.io/tenant"},
-        "value": {"type": "string", "title": "Value", "minLength": 1, "default": "true"}
+        "key": {
+          "type": "string",
+          "title": "Key",
+          "minLength": 1,
+          "default": "krateo.io/tenant"
+        },
+        "value": {
+          "type": "string",
+          "title": "Value",
+          "minLength": 1,
+          "default": "true"
+        }
+      }
+    },
+    "reservedHostNames": {
+      "type": "object",
+      "title": "Reserved host names",
+      "description": "Refuse a Secret or ConfigMap whose name is of the form the platform's syncer writes, unless the platform's own syncer account creates it. Off by default.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled",
+          "default": false
+        }
       }
     },
     "platformConfig": {

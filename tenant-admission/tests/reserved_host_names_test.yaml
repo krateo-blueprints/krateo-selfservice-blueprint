@@ -1,0 +1,47 @@
+# The rendered policy and binding. The CEL itself is proved against a real apiserver by hack/reserved-host-names-proof.sh (helm-unittest cannot run CEL).
+suite: reserved host names
+templates:
+  - templates/reserved-host-names.yaml
+tests:
+  - it: renders nothing by default
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders one policy and one binding, fail-closed, on create of secrets and configmaps only
+    set: {reservedHostNames: {enabled: true}}
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: ValidatingAdmissionPolicy}
+        documentIndex: 0
+      - isKind: {of: ValidatingAdmissionPolicyBinding}
+        documentIndex: 1
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 0
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: ["v1"]
+              operations: ["CREATE"]
+              resources: ["secrets", "configmaps"]
+        documentIndex: 0
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 1
+      - equal: {path: 'spec.matchResources.namespaceSelector.matchLabels["krateo.io/tenant"]', value: "true"}
+        documentIndex: 1
+  - it: refuses with the public sentence
+    set: {reservedHostNames: {enabled: true}}
+    documentIndex: 0
+    asserts:
+      - equal: {path: 'spec.validations[0].message', value: "This name is reserved for objects of the platform inside this customer platform. Choose another name."}
+  - it: reads the platform's name from the account of the same namespace, never from the namespace's name
+    set: {reservedHostNames: {enabled: true}}
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'spec.variables[0].expression', pattern: "startsWith\\('system:serviceaccount:' \\+ request.namespace \\+ ':'\\)"}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '!variables.account.startsWith\("vc-workload-"\)'}
+      - matchRegex: {path: 'spec.validations[0].expression', pattern: "endsWith\\('-x-' \\+ variables.platform\\)"}
+  - it: takes the account prefix from the values
+    set: {reservedHostNames: {enabled: true}, syncerServiceAccountPrefix: "sync-"}
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: 'startsWith\("sync-"\) && !variables.account.startsWith\("sync-workload-"\)'}
