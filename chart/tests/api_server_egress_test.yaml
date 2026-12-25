@@ -260,3 +260,66 @@ tests:
       - hasDocuments: {count: 1}
       - exists: {path: 'spec.ingress[2].from[0].ipBlock'}
       - equal: {path: 'spec.ingress[2].from[0].ipBlock.cidr', value: 0.0.0.0/0}
+
+  - it: cilium renders a CiliumNetworkPolicy that selects the API server by entity on the own port, for platform pods only, and no NetworkPolicy API rule
+    capabilities: {apiVersions: [cilium.io/v2/CiliumNetworkPolicy]}
+    set:
+      tenantIsolation.apiServerEgress: cilium
+      tenantIsolation.apiServerPorts: [6443]
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: NetworkPolicy}
+        documentIndex: 0
+      - equal: {path: spec.podSelector, value: {}}
+        documentIndex: 0
+      - isKind: {of: CiliumNetworkPolicy}
+        documentIndex: 1
+      - equal: {path: metadata.name, value: acme-api-server-egress}
+        documentIndex: 1
+      - equal:
+          path: spec.endpointSelector
+          value: {matchExpressions: [{key: vcluster.loft.sh/managed-by, operator: DoesNotExist}]}
+        documentIndex: 1
+      - equal:
+          path: spec.egress
+          value:
+            - toEntities: [kube-apiserver]
+              toPorts:
+                - ports:
+                    - {port: "6443", protocol: TCP}
+        documentIndex: 1
+
+  - it: cilium on a cluster that does not serve CiliumNetworkPolicy is refused, with the reason
+    set:
+      tenantIsolation.apiServerEgress: cilium
+      tenantIsolation.apiServerPorts: [6443]
+    asserts:
+      - failedTemplate:
+          errorPattern: "does not serve cilium.io/v2 CiliumNetworkPolicy"
+
+  - it: cilium without a port is refused
+    capabilities: {apiVersions: [cilium.io/v2/CiliumNetworkPolicy]}
+    set:
+      tenantIsolation.apiServerEgress: cilium
+    asserts:
+      - failedTemplate:
+          errorPattern: "apiServerPorts is empty"
+
+  - it: cilium with 443 alone is refused
+    capabilities: {apiVersions: [cilium.io/v2/CiliumNetworkPolicy]}
+    set:
+      tenantIsolation.apiServerEgress: cilium
+      tenantIsolation.apiServerPorts: [443]
+    asserts:
+      - failedTemplate:
+          errorPattern: "lists only 443"
+
+  - it: cilium with an address is refused
+    capabilities: {apiVersions: [cilium.io/v2/CiliumNetworkPolicy]}
+    set:
+      tenantIsolation.apiServerEgress: cilium
+      tenantIsolation.apiServerPorts: [6443]
+      tenantIsolation.apiServerCIDRs: [10.3.0.1/32]
+    asserts:
+      - failedTemplate:
+          errorPattern: "selects the API server by entity"

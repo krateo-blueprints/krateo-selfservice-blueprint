@@ -304,12 +304,33 @@ spec:
          node, so an address rule blocks the API server. apiServerPorts must be set (an empty list would
          render a rule that allows everything), must be the API server's own port, and must not list 443
          (a port without an address would open every HTTPS destination, the internet included).
-         apiServerCIDRs must be empty: both at once is a mistake and is refused. */ -}}
+         apiServerCIDRs must be empty: both at once is a mistake and is refused.
+       - cilium: a CiliumNetworkPolicy (cilium.io/v2) that selects the API server by ENTITY (toEntities kube-apiserver) on
+         apiServerPorts, for the same platform pods, in place of the NetworkPolicy below. For a Cilium cluster: the destination is
+         the API server and nothing else, where `port` opens the port to every destination. apiServerPorts is required and is the
+         API server's OWN port, the one in the EndpointSlice of the kubernetes Service (6443 where the API server sits on the nodes):
+         Cilium decides after the Service address is translated to the endpoint, so 443 alone is blocked there. apiServerCIDRs
+         must be empty, and the cluster must serve the kind cilium.io/v2 CiliumNetworkPolicy: a cluster that does not is refused
+         at render, not left without the rule. */ -}}
 {{- $apiMode := $ti.apiServerEgress | default "address" }}
 {{- $apiCIDRs := $ti.apiServerCIDRs | default list }}
 {{- $apiPorts := $ti.apiServerPorts | default list }}
-{{- if not (has $apiMode (list "address" "port")) }}
-{{-   fail "tenantIsolation.apiServerEgress must be address or port" }}
+{{- if not (has $apiMode (list "address" "port" "cilium")) }}
+{{-   fail "tenantIsolation.apiServerEgress must be address, port or cilium" }}
+{{- end }}
+{{- if and $full (eq $apiMode "cilium") }}
+{{-   if not $apiPorts }}
+{{-     fail "tenantIsolation.apiServerEgress is cilium and tenantIsolation.apiServerPorts is empty: list the API server's own port (the one in the EndpointSlice of the kubernetes Service), 443 alone is blocked by Cilium" }}
+{{-   end }}
+{{-   if and (eq (len $apiPorts) 1) (eq (int (index $apiPorts 0)) 443) }}
+{{-     fail "tenantIsolation.apiServerEgress is cilium and tenantIsolation.apiServerPorts lists only 443: Cilium decides after the Service address is translated to the API server's own port, so 443 alone blocks the API server; list the port in the EndpointSlice of the kubernetes Service" }}
+{{-   end }}
+{{-   if $apiCIDRs }}
+{{-     fail "tenantIsolation.apiServerEgress is cilium and tenantIsolation.apiServerCIDRs is not empty: the rule selects the API server by entity, not by address; leave apiServerCIDRs empty" }}
+{{-   end }}
+{{-   if not ($.Capabilities.APIVersions.Has "cilium.io/v2/CiliumNetworkPolicy") }}
+{{-     fail "tenantIsolation.apiServerEgress is cilium but this cluster does not serve cilium.io/v2 CiliumNetworkPolicy: use apiServerEgress address or port, or install Cilium" }}
+{{-   end }}
 {{- end }}
 {{- if and $full (eq $apiMode "port") }}
 {{-   if not $apiPorts }}
@@ -323,6 +344,31 @@ spec:
 {{-       fail "tenantIsolation.apiServerPorts lists 443 with apiServerEgress port: a port without an address opens that port to every destination, the internet included. List the API server's own port, which is not 443 where the API server sits on the nodes" }}
 {{-     end }}
 {{-   end }}
+{{- end }}
+{{- if and $full (eq $apiMode "cilium") }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "selfservice-krateo.clusterName" . }}-api-server-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  # Platform pods only: every pod the syncer created carries this label.
+  endpointSelector:
+    matchExpressions:
+      - key: vcluster.loft.sh/managed-by
+        operator: DoesNotExist
+  egress:
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            {{- range $apiPorts }}
+            - port: {{ . | int | quote }}
+              protocol: TCP
+            {{- end }}
 {{- end }}
 {{- if and $full (or (and (eq $apiMode "address") $apiCIDRs) (eq $apiMode "port")) }}
 ---

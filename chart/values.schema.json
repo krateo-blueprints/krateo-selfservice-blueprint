@@ -615,8 +615,8 @@
         },
         "apiServerEgress": {
           "type": "string",
-          "enum": ["address", "port"],
-          "description": "How the host API rule names the API server: address (apiServerCIDRs on apiServerPorts; an empty list renders no rule) or port (apiServerPorts alone, which must be set and not list 443, with apiServerCIDRs empty)."
+          "enum": ["address", "port", "cilium"],
+          "description": "How the host API rule names the API server: address (apiServerCIDRs on apiServerPorts; an empty list renders no rule), port (apiServerPorts alone, which must be set and not list 443, with apiServerCIDRs empty) or cilium (a CiliumNetworkPolicy that selects the API server by entity on apiServerPorts, which must be set to the API server's own port; apiServerCIDRs empty; the cluster must serve cilium.io/v2 CiliumNetworkPolicy)."
         },
         "apiServerPorts": {
           "type": "array",
@@ -625,7 +625,7 @@
             "minimum": 1,
             "maximum": 65535
           },
-          "description": "TCP ports of the host API rule. With apiServerEgress address: those ports to those addresses. With port: those ports to any destination (the API server's own port, 6443 on a Cilium cluster whose API server sits on the nodes); 443 is refused at render."
+          "description": "TCP ports of the host API rule. With apiServerEgress address: those ports to those addresses. With port: those ports to any destination (the API server's own port, 6443 on a Cilium cluster whose API server sits on the nodes); 443 is refused at render. With cilium: those ports to the API server entity only (the same own port)."
         },
         "tenantPolicy": {
           "type": "object",

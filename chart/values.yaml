@@ -335,7 +335,9 @@ tenantIsolation:
   apiServerPorts: []
   # How the host API rule names the API server: address (apiServerCIDRs on apiServerPorts; empty list: no rule) or port
   # (apiServerPorts alone, no address: must be set, must not list 443, and apiServerCIDRs must be empty). A lost address list
-  # never switches this. Change it together with tenantIsolationDefaults in _helpers.tpl.
+  # never switches this. cilium: a CiliumNetworkPolicy selects the API server by entity (kube-apiserver) on apiServerPorts, the API
+  # server's OWN port (the EndpointSlice of the kubernetes Service; 443 alone is blocked), apiServerCIDRs empty, and the cluster must serve
+  # cilium.io/v2 CiliumNetworkPolicy. Change it together with tenantIsolationDefaults in _helpers.tpl.
   apiServerEgress: address
   # Cluster DNS address(es), allowed on port 53 only: the kube-dns Service IP and, with
   # NodeLocal DNSCache, its link-local address (169.254.20.10). Required on GKE, where
