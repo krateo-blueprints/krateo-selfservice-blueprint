@@ -151,6 +151,12 @@ jobs:
       - name: The cause shown for a customer's platform names the field and the reason, not the rejected value (hack/check-cause-redact.sh)
         run: bash hack/check-cause-redact.sh
 
+      - name: Every kind script waits for Kyverno to serve before it applies a policy (hack/wait-kyverno-ready.sh, hack/check-kyverno-wait.sh)
+        run: |
+          bash hack/wait-kyverno-ready.sh --self-test
+          bash hack/check-kyverno-wait.sh --self-test
+          bash hack/check-kyverno-wait.sh
+
       - name: Error messages are fixed text (hack/check-error-message-text.py)
         run: |
           python3 -I hack/check-error-message-text.py --self-test
