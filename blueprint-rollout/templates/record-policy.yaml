@@ -510,7 +510,7 @@ spec:
       expression: >-
         !variables.appChanged || variables.appMissing ? true
         : cel.bind(cfg, dyn(resource.Get("v1", "configmaps", {{ .Values.config.namespace | quote }}, {{ .Values.config.name | quote }})),
-        cel.bind(cur, dyn(resource.Get("v1", "configmaps", {{ .Values.recordNamespace | quote }}, "blueprint-sandbox-values-" + variables.name)),
+        cel.bind(cur, dyn(resource.Get("v1", "configmaps", {{ .Values.valuesNamespace | quote }}, "blueprint-sandbox-values-" + variables.name)),
         cel.bind(doc, cur != null && has(cur.data) && "values.yaml" in cur.data ? string(cur.data["values.yaml"]) : "",
         (cfg != null && has(cfg.data) && (variables.name + ".tested-values-typed") in cfg.data ? string(cfg.data[variables.name + ".tested-values-typed"]) : "none")
         == (doc == "" ? "none" : hash.sha256(doc)))))

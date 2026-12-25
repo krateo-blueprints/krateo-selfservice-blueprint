@@ -1,2 +1,0 @@
-### Changed
-- **Before you upgrade: a new customer needs an identity-lifecycle that declares `spec.expectedUserId`.** From this version on, a **new** customer needs an identity-lifecycle whose membership kind declares `spec.expectedUserId` (0.22.0 or later; older versions stop the render) and an owner who has signed in once; otherwise the render stops and says so. Existing customers: nothing changes.

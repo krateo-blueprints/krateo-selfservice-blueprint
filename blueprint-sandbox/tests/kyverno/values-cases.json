@@ -266,11 +266,11 @@
    "p": "values",
    "object": "other",
    "result": "fail",
-   "msg": "blueprint-sandbox-values[create-name]: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace; a blueprint record is written by its own guard.",
+   "msg": "blueprint-sandbox-values[create-name]: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace.",
    "user": "approver-gold"
   },
   {
-   "name": "create-name-record-left-to-record-guard",
+   "name": "create-name-record-refused-here",
    "p": "values",
    "object": "blueprint-record-x",
    "annotations": {
@@ -279,15 +279,16 @@
    "data": {
     "chart.url": "oci://x/y"
    },
-   "result": "pass",
-   "user": "approver-gold"
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[create-name]: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace."
   },
   {
    "name": "create-name-admin-other-refused",
    "p": "values",
    "object": "blueprint-sandbox",
    "result": "fail",
-   "msg": "blueprint-sandbox-values[create-name]: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace; a blueprint record is written by its own guard.",
+   "msg": "blueprint-sandbox-values[create-name]: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace.",
    "user": "approver-gold"
   },
   {
@@ -303,7 +304,7 @@
    "user": "approver",
    "object": "other",
    "result": "fail",
-   "msg": "blueprint-sandbox-values[create-name]: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace; a blueprint record is written by its own guard."
+   "msg": "blueprint-sandbox-values[create-name]: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace."
   },
   {
    "name": "create-name-update-of-other-not-judged",
@@ -331,7 +332,7 @@
    "name": "values-stamp-hash-of-bytes-not-characters",
    "p": "values-stamp",
    "user": "approver-gold",
-   "doc": "k: éé\n",
+   "doc": "k: \u00e9\u00e9\n",
    "result": "pass"
   },
   {
@@ -611,6 +612,12 @@
    "user": "approver-gold",
    "msg": "blueprint-sandbox-values[not-plain-yaml]: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
   },
-{"name": "values-delegated-credential-of-an-approver-with-the-level-refused", "p": "values", "user": "approver-gold-agent", "result": "fail", "msg": "blueprint-sandbox-values[not-approver]: only rollout approvers can change the values a blueprint is tested with."}
-]
+  {
+   "name": "values-delegated-credential-of-an-approver-with-the-level-refused",
+   "p": "values",
+   "user": "approver-gold-agent",
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[not-approver]: only rollout approvers can change the values a blueprint is tested with."
+  }
+ ]
 }

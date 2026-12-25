@@ -97,3 +97,37 @@ tests:
         template: templates/settings.yaml
       - equal: {path: 'spec.variables[?(@.name == "levelKeys")].expression', value: '["urn:krateo:loa:2","urn:krateo:loa:3"]'}
         template: templates/record-policy.yaml
+
+  - it: refuses a values namespace that is the record namespace
+    template: templates/settings.yaml
+    set:
+      valuesNamespace: krateo-blueprint-records
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses a values namespace that is the settings namespace
+    template: templates/settings.yaml
+    set:
+      settingsNamespace: vals
+      valuesNamespace: vals
+    asserts:
+      - failedTemplate: {}
+
+  - it: activeRules is an empty list by default, as JSON
+    template: templates/settings.yaml
+    asserts:
+      - equal: {path: data.activeRules, value: '[]'}
+
+  - it: activeRules lists 71 when the definition delete guard is on (the same value that renders the guard)
+    template: templates/settings.yaml
+    set:
+      definitionGuard: {enabled: true}
+    asserts:
+      - equal: {path: data.activeRules, value: '[71]'}
+
+  - it: activeRules lists no 71 when the guard is switched off explicitly
+    template: templates/settings.yaml
+    set:
+      definitionGuard: {enabled: false, exemptUsers: [someone]}
+    asserts:
+      - equal: {path: data.activeRules, value: '[]'}
