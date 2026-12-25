@@ -1,5 +1,6 @@
-# The child's OpenStack component is registered with the statusDataTemplate of its release (chart/files/openstack-status-data.yaml), so the portal gets
-# status.url and status.urlLabel (its "open" button). The file names the release it came from; a platform that registers another version gets the component without them.
+# The child's OpenStack component is registered with the statusDataTemplate of the release it is given (chart/files/openstack-status-data/<version>.yaml, one file per
+# version), so the portal gets status.url and status.urlLabel (its "open" button) whichever of the carried versions the platform registers, in either order of moving the
+# chart and the profile. ticketing.queue exists from 0.3.82 only. A version with no file is registered without the fields and the Vcluster carries a neutral annotation.
 suite: child OpenStack component status data
 templates:
   - templates/vcluster.yaml
@@ -49,18 +50,53 @@ kubernetesProvider:
         parent-sso-hook-secret: identity-lifecycle-idp
         parent-sso-hook-secret-key: clientSecret
 tests:
-  - it: the component is registered with the release's five entries, in order, url and urlLabel among them
+  - it: "0.3.77: the component is registered with the release's entries, in order, url and urlLabel among them, no ticketing.queue"
     documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.openstack.version: "0.3.77"
+    asserts:
+      - matchRegex:
+          path: 'spec.experimental.deploy.vcluster.helm[3].values'
+          pattern: '  - name: openstack\n    kind: Openstack\n    version: "0.3.77"\n    tier: catalog\n    registerOnly: true\n    repo: oci://ghcr.io/krateo-blueprints/charts\n    chart: openstack\n    statusDataTemplate:\n    - expression: (.*\n)*?      forPath: health\n(.*\n)*?      forPath: credentialDrift\n(.*\n)*?      forPath: credentialRotation\n(.*\n)*?      forPath: url\n(.*\n)*?      forPath: urlLabel\n(.*\n)*?  - name: krateo-auth-basic\n'
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'spec\.console\.url'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'ticketing'}
+      - notExists: {path: 'metadata.annotations["selfservice.krateo.io/openstack-status"]'}
+  - it: "0.3.82: the component is registered with the release's entries, in order, url and urlLabel among them, and ticketing.queue"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.openstack.version: "0.3.82"
     asserts:
       - matchRegex:
           path: 'spec.experimental.deploy.vcluster.helm[3].values'
           pattern: '  - name: openstack\n    kind: Openstack\n    version: "0.3.82"\n    tier: catalog\n    registerOnly: true\n    repo: oci://ghcr.io/krateo-blueprints/charts\n    chart: openstack\n    statusDataTemplate:\n    - expression: (.*\n)*?      forPath: health\n(.*\n)*?      forPath: credentialDrift\n(.*\n)*?      forPath: credentialRotation\n(.*\n)*?      forPath: url\n(.*\n)*?      forPath: urlLabel\n(.*\n)*?  - name: krateo-auth-basic\n'
-      - matchRegex:
-          path: 'spec.experimental.deploy.vcluster.helm[3].values'
-          pattern: 'spec\.console\.url'
-  - it: a platform that registers another OpenStack version than the copy names gets the component as before, with no entries
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'spec\.console\.url'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'forPath: ticketing\.queue'}
+      - notExists: {path: 'metadata.annotations["selfservice.krateo.io/openstack-status"]'}
+  - it: the profile's default version has fields, the annotation is absent and ticketing.queue is there
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'forPath: ticketing\.queue'}
+      - notExists: {path: 'metadata.annotations["selfservice.krateo.io/openstack-status"]'}
+  - it: a version the chart carries no file for is registered as before, with no entries, the render does not stop, and the Vcluster says so
     documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.openstack.version: "0.3.80"
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: '  - name: openstack\n    kind: Openstack\n    version: "0.3.80"\n    tier: catalog\n    registerOnly: true\n    repo: oci://ghcr.io/krateo-blueprints/charts\n    chart: openstack\n  - name: krateo-auth-basic\n'}
+      - equal:
+          path: metadata.annotations["selfservice.krateo.io/openstack-status"]
+          value: The OpenStack addresses are not available for this OpenStack version.
+  - it: the version is not taken to the nearest one - 0.3.81 gets nothing, not the fields of 0.3.82 or 0.3.77
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.openstack.version: "0.3.81"
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'statusDataTemplate'}
+      - exists: {path: 'metadata.annotations["selfservice.krateo.io/openstack-status"]'}
+  - it: a version that is not a plain version string gets nothing and the render does not stop
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.openstack.version: "../0.3.77"
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'statusDataTemplate'}
+      - exists: {path: 'metadata.annotations["selfservice.krateo.io/openstack-status"]'}
