@@ -30,4 +30,19 @@ for n in $names; do
 done
 PATH="$work/quick:$PATH" KYVERNO_CALL_TIMEOUT=3 python3 "$here/hack/kyverno_cases.py" "$work/two-cases.json" "$work" "$work/o2" > "$work/quick.out" 2>&1
 if grep -q "did not answer within" "$work/quick.out"; then echo "FAIL  control: a kyverno that answers at once produced the timeout message"; bad=1; else echo "PASS  control: a kyverno that answers at once produces no timeout message"; fi
+# The planted fault: the same helper WITHOUT its limit. Against the stand-in that never answers it must still be running after the limit plus a margin
+# (that is what the limit prevents); the test then ends it by its process group and counts it as caught. A variant that has ended by itself would mean
+# the stand-in does not hang, and the checks above would prove nothing.
+sed 's/, timeout=CALL_TIMEOUT)/)/' "$here/hack/kyverno_cases.py" > "$work/kyverno_cases_unlimited.py"
+cmp -s "$work/kyverno_cases_unlimited.py" "$here/hack/kyverno_cases.py" && { echo "FAIL  planted: the limit was not found in the helper to remove"; bad=1; }
+PATH="$work/slow:$PATH" KYVERNO_CALL_TIMEOUT=3 setsid python3 "$work/kyverno_cases_unlimited.py" "$work/two-cases.json" "$work" "$work/o3" > "$work/unlimited.out" 2>&1 &
+pid=$!
+sleep 8
+if kill -0 "$pid" 2>/dev/null; then
+  echo "PASS  planted: the variant without the limit is still running after 8 s (limit 3 s + 5 s); ended by its process group"
+  kill -TERM -- "-$pid" 2>/dev/null; sleep 1; kill -KILL -- "-$pid" 2>/dev/null
+else
+  echo "FAIL  planted: the variant without the limit ended by itself within 8 s, so the stand-in does not hang"; bad=1
+fi
+wait "$pid" 2>/dev/null
 [ "$bad" = 0 ]
