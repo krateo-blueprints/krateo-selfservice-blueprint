@@ -1,4 +1,4 @@
 # The core-provider image whose `crdcheck` subcommand hack/crdcheck-official.sh runs: the official offline check of whether the CRD
 # generated from a chart would be accepted (generation as the CompositionDefinition controller does it, then the apiserver's own CRD
 # validation, CEL cost estimate included). Pinned by digest. Bump it with hack/crdgen/core-provider.version.
-ghcr.io/krateo-platformops/core-provider:2.13.192@sha256:bb46ee795e8633ee525c370d76b56e2f7d5d4f566e8e0332c4079f9c22209688
+ghcr.io/krateo-platformops/core-provider:2.13.194@sha256:c98390de633727891978b90622642b5205744ac363bddff2fab2cf22c275f7e8
