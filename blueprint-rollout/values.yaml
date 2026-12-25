@@ -103,3 +103,14 @@ gatedActions:
     "urn:krateo:loa:2":
       acr: gold
       group: krateo:loa:2
+
+# Refuse deleting a blueprint's definition (a CompositionDefinition) while applications of it exist (docs/blueprint-rollout.md, The definition delete guard).
+# OFF by default: with it off nothing here is rendered. Switch this on only with a portal version that deletes a blueprint's applications before its
+# definition; an older one shows the refusal. On, it renders one Kyverno policy and one read-only ClusterRole for Kyverno's admission controller.
+definitionGuard:
+  enabled: false
+  # Accounts that may always delete a definition: exact names, no wildcard. Name the service account of the platform's installer step here, or an
+  # update that removes a blueprint on purpose is refused as well.
+  exemptUsers: []
+  # The API server's wait for the policy (failurePolicy Fail): a delete that takes longer fails.
+  timeoutSeconds: 10

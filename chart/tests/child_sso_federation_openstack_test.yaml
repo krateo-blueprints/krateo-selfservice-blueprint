@@ -52,7 +52,7 @@ tests:
   - it: by default neither feature is passed, the values end at openstack.project
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.77"\n  project: "dev"\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.82"\n  project: "dev"\n'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'tenantServiceUser|platformNeutron|readerGroups|networksNamespace'}
       - equal: {path: 'spec.experimental.deploy.vcluster.helm[4].release.name', value: sso-federation}
   - it: explicit false is the same as unset
@@ -67,7 +67,7 @@ tests:
     set:
       childKrateo.ssoFederation.openstack.tenantServiceUser.enabled: true
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.77"\n  project: "dev"\n  tenantServiceUser:\n    enabled: true\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.82"\n  project: "dev"\n  tenantServiceUser:\n    enabled: true\n'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'platformNeutron'}
   - it: platformNeutron.enabled alone, readerGroups defaults to the tenant's own group with no namespace override
     documentSelector: {path: kind, value: Vcluster}
@@ -92,7 +92,7 @@ tests:
       childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  tenantServiceUser:\n    enabled: true\n  platformNeutron:\n    enabled: true\n'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.77"\n  project: "dev"\n  tenantServiceUser'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.82"\n  project: "dev"\n  tenantServiceUser'}
   - it: networksNamespace and readerGroups set while platformNeutron is off are not passed
     documentSelector: {path: kind, value: Vcluster}
     set:

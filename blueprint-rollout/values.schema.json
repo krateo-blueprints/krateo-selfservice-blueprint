@@ -117,6 +117,31 @@
         "enabled": {"type": "boolean", "title": "Render the approver RBAC", "default": true}
       }
     },
+    "definitionGuard": {
+      "type": "object",
+      "title": "Refuse deleting a blueprint's definition while applications of it exist",
+      "description": "Adds a Kyverno policy that refuses to delete a CompositionDefinition while applications (compositions) of its kind exist and no other live definition of that kind would take them over, and the read-only ClusterRole it needs. Off by default (docs/blueprint-rollout.md, The definition delete guard).",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "title": "Enable the guard", "description": "Switch this on only with a portal version that deletes a blueprint's applications before its definition; an older one shows the refusal.", "default": false},
+        "exemptUsers": {
+          "type": "array",
+          "title": "Accounts that may always delete a definition",
+          "description": "Exact user names (a service account is system:serviceaccount:<namespace>:<name>); no wildcard.",
+          "items": {"type": "string", "minLength": 1, "pattern": "^[^*]+$"},
+          "uniqueItems": true,
+          "default": []
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "title": "Admission timeout",
+          "description": "How long the API server waits for the policy before the delete fails (failurePolicy Fail).",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 10
+        }
+      }
+    },
     "valuesGuard": {
       "type": "object",
       "title": "Typed sandbox test values",
