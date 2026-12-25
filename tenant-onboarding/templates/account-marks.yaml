@@ -3,8 +3,8 @@ The owner's membership is bound to the account's id. The marks krateo.io/tenant-
 namespace are written only by the onboarding policy.
 This policy lets only the accounts in
 accountMarks.writers (the onboarding policy's own, Kyverno's background controller) set, change or remove them, on create and on update,
-and the marker krateo.io/tenant-account-conflict with them. Every other request on a namespace is not touched: the rule fires only
-when one of the three values differs between the old and the new object (an empty value counts as absent). A change of owner is a
+and the marker krateo.io/tenant-account-conflict with them, and the annotation krateo.io/tenant-request-uid (the account request the namespace came from). Every other request on a namespace is not touched: the rule fires only
+when one of the four values differs between the old and the new object (an empty value counts as absent). A change of owner is a
 separate procedure by an administrator, who adds their account to accountMarks.writers for the length of that procedure.
 The annotation krateo.io/tenant-username has its own rule: it may be set on CREATE by whoever may create a namespace (a prepared
 area carries it from the start), but on an existing namespace every change, removal or later addition is refused unless the requester is in
@@ -25,7 +25,7 @@ spec:
         resources: ["namespaces"]
   variables:
     - name: marks
-      expression: '["krateo.io/tenant-account-issuer", "krateo.io/tenant-account-id", "krateo.io/tenant-account-conflict"]'
+      expression: '["krateo.io/tenant-account-issuer", "krateo.io/tenant-account-id", "krateo.io/tenant-account-conflict", "krateo.io/tenant-request-uid"]'
     - name: before
       expression: 'oldObject == null ? {} : oldObject.metadata.?annotations.orValue({})'
     - name: after
