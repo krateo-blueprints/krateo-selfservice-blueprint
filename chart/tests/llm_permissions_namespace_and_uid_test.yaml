@@ -123,7 +123,6 @@ tests:
     kubernetesProvider:
       objects:
         - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: "other.other, acme.acme/not-a-uid"}}
-    documentSelector: {path: kind, value: Vcluster}
     asserts:
       - failedTemplate: {errorPattern: 'entry 2 is not <owner>.<instance>'}
       - failedTemplate: {errorPattern: 'llm-external-models-tenants'}
@@ -131,7 +130,6 @@ tests:
     kubernetesProvider:
       objects:
         - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: "other.other, acme.acme/0A1B2C3D-0000-4000-8000-000000000001"}}
-    documentSelector: {path: kind, value: Vcluster}
     asserts:
       - failedTemplate: {errorPattern: 'entry 2 is not <owner>.<instance>'}
       - failedTemplate: {errorPattern: 'llm-external-models-tenants'}
@@ -139,7 +137,6 @@ tests:
     kubernetesProvider:
       objects:
         - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: "other.other, acme.acme/0a1b2c3d-0000-4000-8000-000000000001/x"}}
-    documentSelector: {path: kind, value: Vcluster}
     asserts:
       - failedTemplate: {errorPattern: 'entry 2 is not <owner>.<instance>'}
       - failedTemplate: {errorPattern: 'llm-external-models-tenants'}
@@ -147,7 +144,6 @@ tests:
     kubernetesProvider:
       objects:
         - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: "other.other, acme.acme/"}}
-    documentSelector: {path: kind, value: Vcluster}
     asserts:
       - failedTemplate: {errorPattern: 'entry 2 is not <owner>.<instance>'}
       - failedTemplate: {errorPattern: 'llm-external-models-tenants'}
@@ -155,6 +151,5 @@ tests:
     kubernetesProvider:
       objects:
         - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: "acme/0a1b2c3d-0000-4000-8000-000000000001"}}
-    documentSelector: {path: kind, value: Vcluster}
     asserts:
       - failedTemplate: {errorPattern: 'an entry must be <owner>.<instance>'}
