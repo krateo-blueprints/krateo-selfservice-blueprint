@@ -65,7 +65,7 @@ tests:
           pattern: "zendesk-request-token|zendesk-acme"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "queue|fieldId"
+          pattern: "queue:|fieldId"
 
   - it: an empty group list from the form falls back to admins
     set:

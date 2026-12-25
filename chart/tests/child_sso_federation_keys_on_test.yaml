@@ -55,7 +55,7 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'mfa:\n  enabled: true\n  username: "owner-one"\n  adminGroup: "child:alpha.dev:member"\n'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.77"\n  project: "dev"\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.82"\n  project: "dev"\n'}
   - it: passes none of the names the pinned release refuses or no longer reads
     documentSelector: {path: kind, value: Vcluster}
     asserts:

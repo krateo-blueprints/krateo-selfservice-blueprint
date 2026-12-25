@@ -1,0 +1,23 @@
+{{- /*
+What the definition delete guard (templates/definition-guard.yaml) needs from Kyverno's admission controller: list, and nothing else.
+One ClusterRole, because a Role cannot list across namespaces and the applications live in every tenant namespace; it is aggregated into the
+admission controller's role by Kyverno's own label. No get, no watch, no Secret. Only the platform's service account gets it; a tenant never does.
+  composition.krateo.io  *                        list   the applications of any generated kind (the kinds are generated, so no name list is possible)
+  core.krateo.io         compositiondefinitions   list   the other definitions of the kind
+*/}}
+{{- if .Values.definitionGuard.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-definition-delete-guard
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-rollout
+    rbac.kyverno.io/aggregate-to-admission-controller: "true"
+rules:
+  - apiGroups: [composition.krateo.io]
+    resources: ["*"]
+    verbs: [list]
+  - apiGroups: [core.krateo.io]
+    resources: [compositiondefinitions]
+    verbs: [list]
+{{- end }}
