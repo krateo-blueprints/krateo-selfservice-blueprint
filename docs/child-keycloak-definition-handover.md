@@ -1,0 +1,35 @@
+---
+type: Decision
+title: The Keycloak application moves to the installer's definitions (handover Job)
+description: The one-shot Job, off by default, that hands the Keycloak application of a child from child-sso-federation's definitions to the platform installer's.
+tags: [keycloak, installer, child, sso-federation, handover]
+timestamp: 2026-12-25T00:00:00Z
+---
+
+# The Keycloak application moves to the installer's definitions
+
+`childKrateo.keycloak.definitionHandover` (default `enabled: false`) seeds one Job in the child, next to the database handover Job. It needs
+`childKrateo.keycloak.source: installer`. `installerRelease`, the Helm release name of the installer's objects in the child, has no default:
+the render refuses `enabled: true` without it.
+
+## What the Job does
+
+Every check runs before the first change, and any failed check stops the Job with nothing changed. It repairs nothing and deletes nothing.
+
+1. The database handover Job has recorded `moved` or `fresh`.
+2. The installer's definitions exist and are Ready: the Keycloak chart at 0.14.0 or later (compared as versions) and the config definition.
+3. No definition of either chart is being deleted, and the Keycloak kind serves a version other than the placeholder `vacuum`.
+4. Every field the render writes for the installer (the same `componentValues.keycloak` node, so the two cannot drift apart) equals the same
+   field of the live application. All differences are printed.
+5. The UIDs of the application, the CloudNativePG Cluster and its volume claims are recorded.
+
+Then, in this order: the live annotation `helm.sh/resource-policy: keep` on the definition both sides name `keycloak-config-kog` (read back);
+the ownership marks of the installer's release on that definition and on the two applications; the application's definition label. After
+settling, the UIDs are compared again and the result is written to the ConfigMap `keycloak-definition-handover`.
+
+## Order
+
+database copy, then this Job, then child-sso-federation 0.6.0 (which removes its own definitions). The Job moves nothing in a step in which a
+definition is removed or changes version.
+
+Checked by `hack/check-definition-handover.sh` (every stop leaves zero changes) and `chart/tests/child_keycloak_definition_handover_test.yaml`.

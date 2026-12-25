@@ -794,6 +794,20 @@
                             ],
                             "description": "profile (default): operators.cnpg and operators.keycloak as init-helm entries, as before. installer: the installer's keycloak feature, with a one-shot handover of the live objects. Refused unless installerSource.federationMinVersion is set and ssoFederation.chart.version is at least it."
                           },
+                          "definitionHandover": {
+                            "type": "object",
+                            "description": "Moves the Keycloak application from child-sso-federation's definitions to the platform installer's. Off by default; needs source installer. See docs/child-keycloak-definition-handover.md.",
+                            "properties": {
+                              "enabled": {
+                                "type": "boolean",
+                                "description": "Seed the handover Job."
+                              },
+                              "installerRelease": {
+                                "type": "string",
+                                "description": "Helm release name of the platform installer's objects in the child. No default; required when enabled."
+                              }
+                            }
+                          },
                           "revertHandover": {
                             "type": "boolean",
                             "description": "With source profile: run the handover Job in revert mode (CloudNativePG CRDs back to the profile's release). The Job refuses once the Keycloak server runs a migrated database."

@@ -550,6 +550,8 @@ GONE under vcluster's syncer.
 {{- end -}}
 {{- $kcSrc := $kcCfg.installerSource | default dict -}}
 {{- $kcInstaller := false -}}
+{{- $kcNode := dict -}}
+{{- $kcCluster := "" -}}
 {{- if and (eq $kcSource "installer") $ck.ssoFederation.enabled $ck.ingress.domain (not $osSso) -}}
 {{-   $kcInstaller = true -}}
 {{-   $kcFloor := $kcSrc.federationMinVersion | default "" -}}
@@ -560,13 +562,13 @@ GONE under vcluster's syncer.
 {{-     fail "childKrateo.keycloak.source installer needs childKrateo.ssoFederation.chart.version to be at least childKrateo.keycloak.installerSource.federationMinVersion" -}}
 {{-   end -}}
 {{-   $kcBase := printf "%s.%s" (required "instanceName is required for ssoFederation" .Values.instanceName) $ck.ingress.domain -}}
-{{-   $kcCluster := $kcSrc.clusterName | default "keycloak-db" -}}
+{{-   $kcCluster = $kcSrc.clusterName | default "keycloak-db" -}}
 {{/*  What child-sso-federation 0.1.x puts on its Keycloak CR (templates/10-job-preflight-image-freshness.yaml), restated as the installer's
       componentValues so the composition's move from the 0.1.3 chart to the installer's pin changes the server image and nothing else:
       the same hostname, plain HTTP behind the edge, the same proxy headers, and the same Cluster (name, owner, instances and the LIVE
       storage size: the keycloak chart's own default is 1Gi and a volume cannot shrink). bootstrapAdmin is not set: the installer's
       schema does not declare it. */}}
-{{-   $kcNode := dict
+{{-   $kcNode = dict
         "keycloak" (dict
           "name" "keycloak"
           "instances" 1
@@ -1085,6 +1087,21 @@ metadata:
 {{- else if and $kcCfg.revertHandover $ck.ssoFederation.enabled $ck.ingress.domain (not $osSso) -}}
 {{-   $_ := set $kcJobCfg "mode" "revert" -}}
 {{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.keycloakHandover" (list $ $childNs $kcTools $kcJobCfg)) -}}
+{{- end -}}
+{{/* childKrateo.keycloak.definitionHandover (default off): the Job that moves the Keycloak application from child-sso-federation's
+     definitions to the platform installer's. Needs source installer. installerRelease is REQUIRED and has no default: the Job marks the
+     objects as belonging to that Helm release, and a wrong name would make the installer's Helm refuse them. Its expected values are the
+     $kcNode written above, so the check and the render cannot drift apart. */}}
+{{- $kcDh := $kcCfg.definitionHandover | default dict -}}
+{{- if $kcDh.enabled -}}
+{{-   if not $kcInstaller -}}
+{{-     fail "childKrateo.keycloak.definitionHandover.enabled needs childKrateo.keycloak.source installer (with SSO federation active)" -}}
+{{-   end -}}
+{{-   if not $kcDh.installerRelease -}}
+{{-     fail "childKrateo.keycloak.definitionHandover.enabled needs childKrateo.keycloak.definitionHandover.installerRelease: the name of the Helm release of the platform installer's objects in the child; it has no default" -}}
+{{-   end -}}
+{{-   $dhCfg := dict "cluster" $kcCluster "federationRelease" "sso-federation" "installerRelease" $kcDh.installerRelease "expected" $kcNode -}}
+{{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.keycloakDefinitionHandover" (list $ $childNs $kcTools $dhCfg)) -}}
 {{- end -}}
 {{/* Service desk verification Job (childKrateo.serviceDesk.verifyRequest.id), applied INSIDE the child. */}}
 {{- if and $sd.enabled $sdVerifyId -}}
