@@ -16,6 +16,9 @@ cluster="rollout-e2e-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
 cleanup() { kind delete cluster --name "$cluster" --kubeconfig "$kc" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
+# set -e must never end this script without saying where: the failing command and its line (a command in a condition or after || does not trigger it).
+set -E
+trap 'rc=$?; echo "FAIL (unexpected exit $rc) at line $LINENO: $BASH_COMMAND" >&2' ERR
 K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 
 docker pull -q "$node_image" >/dev/null
@@ -228,12 +231,21 @@ expect allow "the other approver may narrow it to a list" -- iw asU "$me" 7 '"in
 expect allow "from a list back to none (every customer) needs no second person" -- iw asU "$me" 8 '"install.targets":null'
 # The exact answer a browser gets (HTTP code and body) for the four kinds of refusal, through kubectl proxy with impersonation. Printed, not asserted.
 rawpatch() { # <label> <record> <patch json> <kubectl impersonation args...>
-  local label=$1 rec=$2 body=$3 port=$((18080 + RANDOM % 1000)) pid out code; shift 3
-  K "$@" proxy --port="$port" >/dev/null 2>&1 & pid=$!
-  sleep 3
-  out="$(curl -s -o /tmp/raw.body -w '%{http_code}' -X PATCH -H 'Content-Type: application/merge-patch+json' --data "$body" "http://127.0.0.1:$port/api/v1/namespaces/$ns/configmaps/$rec" || true)"
-  echo "RAW $label: HTTP $out"; echo "RAW $label: $(tr -d '\n' </tmp/raw.body | head -c 900)"
-  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
+  # The proxy is started as kubectl itself (not through K, whose subshell would be the pid we kill and would leave kubectl running), on a
+  # port the kernel picks (--port=0, read from its first line): a fixed or random port can already belong to an earlier proxy, and then
+  # the answer printed here would be that proxy's, for another identity, and a `kill` of a proxy that never started ended the script.
+  local label=$1 rec=$2 body=$3 pid out code port="" i; shift 3
+  kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@" proxy --port=0 >"$work/proxy.out" 2>&1 & pid=$!
+  for i in $(seq 30); do
+    port="$(sed -n 's/^Starting to serve on 127\.0\.0\.1:\([0-9][0-9]*\)$/\1/p' "$work/proxy.out" | head -1)"; [ -n "$port" ] && break; sleep 1
+  done
+  if [ -z "$port" ]; then
+    fail=$((fail+1)); echo "FAIL raw answer $label: kubectl proxy did not start within 30 s: $(head -c 300 "$work/proxy.out")"
+    kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; return 0
+  fi
+  out="$(curl -s -o "$work/raw.body" -w '%{http_code}' -X PATCH -H 'Content-Type: application/merge-patch+json' --data "$body" "http://127.0.0.1:$port/api/v1/namespaces/$ns/configmaps/$rec" || true)"
+  echo "RAW $label: HTTP $out"; echo "RAW $label: $(tr -d '\n' <"$work/raw.body" | head -c 900)"
+  kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
 }
 rawpatch "rule 54 (delegated credential, install.*)" blueprint-record-m1 "$INS" --as "$me" --as-group "$appr" --as-group krateo:principal:delegated --as-group krateo:loa:2
 rawpatch "rule 61 (install on a record without an approval)" blueprint-record-m1 "$INS" --as "$me" --as-group "$appr" --as-group krateo:loa:2

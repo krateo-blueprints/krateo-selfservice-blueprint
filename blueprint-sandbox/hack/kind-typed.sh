@@ -77,13 +77,21 @@ YAML
 
 # raw LABEL METHOD PATH BODY IMPERSONATION...: the exact answer a browser gets (HTTP code and body) through kubectl proxy. Printed, not asserted.
 raw() {
-  local label=$1 method=$2 path=$3 body=$4 ct=application/merge-patch+json port=$((18080 + RANDOM % 1000)) pid code; shift 4
+  # kubectl itself in the background, on a port the kernel picks (see blueprint-rollout/hack/kind-test.sh rawpatch): a random port can belong
+  # to an earlier proxy, and then the answer printed here would be another identity's.
+  local label=$1 method=$2 path=$3 body=$4 ct=application/merge-patch+json pid code port="" i; shift 4
   [ "$method" = POST ] && ct=application/json
-  k "$@" proxy --port="$port" >/dev/null 2>&1 & pid=$!
-  sleep 3
+  kubectl --kubeconfig "$KC" --context "$CTX" "$@" proxy --port=0 >"$S/proxy.out" 2>&1 & pid=$!
+  for i in $(seq 30); do
+    port="$(sed -n 's/^Starting to serve on 127\.0\.0\.1:\([0-9][0-9]*\)$/\1/p' "$S/proxy.out" | head -1)"; [ -n "$port" ] && break; sleep 1
+  done
+  if [ -z "$port" ]; then
+    fail "raw answer $label: kubectl proxy did not start within 30 s: $(head -c 300 "$S/proxy.out")"
+    kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; return 0
+  fi
   code="$(curl -s -o "$S/raw.body" -w '%{http_code}' -X "$method" -H "Content-Type: $ct" --data "$body" "http://127.0.0.1:$port$path" || true)"
   echo "RAW $label: HTTP $code"; echo "RAW $label: $(tr -d '\n' <"$S/raw.body" | head -c 900)"
-  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
+  kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
 }
 
 step "0. The cluster and what is installed"
