@@ -4,35 +4,52 @@
 {{- end }}
 {{- /*
 Alerts over the lines of the gate check (the platform's log shipper carries them to otel_logs; the service name is the fixed annotation of the
-pod), limited to the namespace of this release. A fault that the program corrects within a pass, or that a roll of the platform causes for a moment,
-must be seen by `waitRuns` runs in a row before it fires; a fault that is a fact at once fires at once.
-  abstaining   the program has abstained longer than check.abstainAfterSeconds (a line says abstainedTooLong): no new gate is written. High.
-  slots        a slot is missing (status.missing) or the program reports a slot or binding changed by hand, a foreign slot, or no free slot. At once.
-  notplaced    an approved gate that no slot holds, in `waitRuns` lines (the program writes it within one interval). 
-  unreadable   a part of the check could not be read, `waitRuns` runs in a row (the lines say which part): nothing is shown as fine meanwhile.
-  silent       no success run line in the last `waitRuns` runs: the CronJob is suspended, deleted or failing.
+pod), limited to the namespace of this release. Every Alert counts RUN lines: the check prints exactly one `krateo.gate.run` line per run, with the facts
+of the run in it, so a count is a count of runs (the other lines carry the detail and the same run id). Two kinds:
+  at once      one run that shows the fault fires it. The look-back is two runs (check.everyMinutes x 2).
+  waits        the fault must show in at least `waitRuns` runs within the look-back of waitRuns runs plus one minute (the program corrects some
+               faults within a pass, and a roll of the platform causes others for a moment). Threshold: waitRuns minus 1, above.
+  abstaining   at once   the program has abstained longer than check.abstainAfterSeconds: no new gate is written. High.
+  stale        at once   the status is older than check.staleAfterSeconds or has no time: the program is stopped, crash-looping or hung. High.
+  slots        at once   a slot is missing (seen by the check itself, or reported by the program), or a slot or binding was changed by hand, a foreign slot,
+                         or no free slot.
+  invalid      at once   an approved record's declaration cannot be used (the check cannot parse it, or the program reports InvalidGate).
+  notplaced    waits     an approved gate that no slot holds.
+  unreadable   waits     a part of the check could not be read, or the program's status is absent (the lines say which part).
+  silent                 no success run line in the last `waitRuns` runs: the CronJob is suspended, deleted or failing.
 */}}
 {{- $a := .Values.check.alerts }}
 {{- $ns := .Release.Namespace }}
-{{- $base := printf "ServiceName = 'krateo-gate-check' AND ResourceAttributes['k8s.namespace.name'] = '%s'" $ns }}
+{{- $base := printf "ServiceName = 'krateo-gate-check' AND ResourceAttributes['k8s.namespace.name'] = '%s' AND JSONExtractString(Body, 'event') = 'krateo.gate.run'" $ns }}
 {{- $wait := int $a.waitRuns }}
-{{- $window := mul $wait (int $.Values.check.everyMinutes) 60 }}
+{{- $every := int $.Values.check.everyMinutes }}
+{{- $window := mul $wait $every 60 }}
+{{- $waitMinutes := add (mul $wait $every) 1 }}
+{{- $onceMinutes := mul 2 $every }}
 {{- $defs := list
-  (dict "name" "gate-writer-abstaining" "title" "The gate writer has stopped writing gates" "thr" 0
+  (dict "name" "gate-writer-abstaining" "title" "The gate writer has stopped writing gates" "thr" 0 "min" $onceMinutes
     "desc" "The program has abstained for longer than the limit: something it needs cannot be read, so no new or withdrawn gate is written. Gates in force keep working."
-    "where" (printf "%s AND JSONExtractString(Body, 'event') = 'krateo.gate.writer' AND JSONExtractBool(Body, 'abstainedTooLong') = 1" $base)
+    "where" (printf "%s AND JSONExtractBool(Body, 'abstainedTooLong') = 1" $base)
     "run" "Read the ConfigMap gate-writer-status in the release namespace: abstained names what cannot be read and abstainingSince the start.")
-  (dict "name" "gate-slots-trouble" "title" "A gate slot is missing or was changed by hand" "thr" 0
-    "desc" "The program reports a missing slot (only the chart creates it again), a slot or binding changed by hand, a foreign slot or no free slot."
-    "where" (printf "%s AND JSONExtractString(Body, 'event') = 'krateo.gate.writer' AND (JSONExtractInt(Body, 'missing') > 0 OR length(JSONExtractArrayRaw(Body, 'badFindings')) > 0)" $base)
+  (dict "name" "gate-writer-stale" "title" "The gate writer's status is old" "thr" 0 "min" $onceMinutes
+    "desc" "The status the program writes every round is older than the limit, or has no time: the program is stopped, crash-looping or hung. Gates in force keep working; no new or withdrawn gate is written."
+    "where" (printf "%s AND JSONExtractBool(Body, 'stale') = 1" $base)
+    "run" "Check the Deployment gate-writer and its pod (restarts, logs). The status ConfigMap's `at` is the time of the last round.")
+  (dict "name" "gate-slots-trouble" "title" "A gate slot is missing or was changed by hand" "thr" 0 "min" $onceMinutes
+    "desc" "A slot is missing (the check reads every slot itself; only the chart creates it again), or the program reports a slot or binding changed by hand, a foreign slot or no free slot."
+    "where" (printf "%s AND JSONExtractBool(Body, 'slotsTrouble') = 1" $base)
     "run" "A missing slot returns with any change of the gate-writer composition's values (a roll, or slots). The status ConfigMap names the findings.")
-  (dict "name" "gate-not-placed" "title" "An approved gate is in no slot" "thr" 1
-    "desc" "A record approves a gate that no slot holds, seen in more than one run."
-    "where" (printf "%s AND JSONExtractString(Body, 'event') = 'krateo.gate.record' AND JSONExtractString(Body, 'state') = 'notPlaced'" $base)
+  (dict "name" "gate-invalid-declaration" "title" "An approved record has a declaration that cannot be used" "thr" 0 "min" $onceMinutes
+    "desc" "A record is approved but its approved.gate cannot be parsed as a list of gates (or the program reports InvalidGate): no gate of that record is written, and one already in force is kept."
+    "where" (printf "%s AND JSONExtractInt(Body, 'invalid') > 0" $base)
+    "run" "The lines krateo.gate.record with state invalid name the record. Correct the record's approved.gate through the rollout that approved it.")
+  (dict "name" "gate-not-placed" "title" "An approved gate is in no slot" "thr" (sub $wait 1) "min" $waitMinutes
+    "desc" (printf "A record approves a gate that no slot holds, seen in at least %d runs within the last %d minutes." $wait $waitMinutes)
+    "where" (printf "%s AND JSONExtractInt(Body, 'notPlaced') > 0" $base)
     "run" "Check the program's pod and the status ConfigMap; no free slot shows as SlotsFull.")
-  (dict "name" "gate-check-unreadable" "title" "The gate check cannot read a part of what it checks" "thr" 1
-    "desc" "A part of the check could not be read in more than one run in a row: the status, the slots, or the records."
-    "where" (printf "%s AND ((JSONExtractString(Body, 'event') = 'krateo.gate.writer' AND JSONExtractString(Body, 'result') IN ('unreadable', 'absent')) OR (JSONExtractString(Body, 'event') = 'krateo.gate.record' AND JSONExtractString(Body, 'result') = 'unreadable'))" $base)
+  (dict "name" "gate-check-unreadable" "title" "The gate check cannot read a part of what it checks" "thr" (sub $wait 1) "min" $waitMinutes
+    "desc" (printf "A part of the check could not be read (the status, a slot or the records), or the program's status is absent, in at least %d runs within the last %d minutes." $wait $waitMinutes)
+    "where" (printf "%s AND JSONExtractBool(Body, 'unreadable') = 1" $base)
     "run" "The run line of the last Job says unknown; the Job's pod log shows which read failed.") }}
 {{- range $d := $defs }}
 ---
@@ -47,7 +64,7 @@ spec:
   displayName: {{ $d.title | quote }}
   description: {{ $d.desc | quote }}
   where: {{ $d.where | quote }}
-  interval: {{ printf "%dm" (int (div $window 60)) }}
+  interval: {{ printf "%dm" (int $d.min) }}
   threshold: {{ $d.thr }}
   thresholdType: above
   maintenancePolicy: Ignore
@@ -65,7 +82,7 @@ metadata:
 spec:
   displayName: "The gate check has not finished a run"
   description: {{ printf "No run line of the gate check with result success in the last %d runs: the CronJob is suspended, deleted, failing or its lines do not reach the log store." $wait | quote }}
-  where: {{ printf "(SELECT count() FROM otel_logs WHERE %s AND JSONExtractString(Body, 'event') = 'krateo.gate.run' AND JSONExtractString(Body, 'result') = 'success' AND Timestamp >= now() - INTERVAL %d SECOND) > 0" $base (int $window) | quote }}
+  where: {{ printf "(SELECT count() FROM otel_logs WHERE %s AND JSONExtractString(Body, 'result') = 'success' AND Timestamp >= now() - INTERVAL %d SECOND) > 0" $base (int $window) | quote }}
   interval: 15m
   threshold: 1
   thresholdType: below

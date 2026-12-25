@@ -87,7 +87,7 @@ const (
 	SlotDrift      = "SlotChangedByHand"
 	BindingDrift   = "BindingChangedByHand"
 	SlotMissing    = "SlotMissing" // a slot's policy or binding does not exist: only the chart creates it again (a roll or any change of its values)
-	Released       = "Released" // an administrator's release is in force for this gate
+	Released       = "Released"    // an administrator's release is in force for this gate
 )
 
 // Plan decides what to do. It is pure: the same input gives the same output, and it never lifts a gate for any reason but the two explicit ones:

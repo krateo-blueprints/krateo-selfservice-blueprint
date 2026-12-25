@@ -38,6 +38,8 @@ spec:
               valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
             - {name: GATE_SLOTS, value: {{ .Values.slots | quote }}}
             - {name: GATE_INTERVAL, value: {{ .Values.interval | quote }}}
+            - {name: GATE_CLIENT_TIMEOUT, value: {{ .Values.clientTimeout | quote }}}
+            - {name: GATE_ROUND_DEADLINE, value: {{ .Values.roundDeadline | quote }}}
             - {name: GATE_LEVELS, value: {{ include "gate-writer.levels" . | quote }}}
             - {name: RECORD_NAMESPACE, value: {{ .Values.recordNamespace | quote }}}
             - {name: RECORD_PREFIX, value: {{ .Values.recordPrefix | quote }}}

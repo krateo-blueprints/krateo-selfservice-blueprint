@@ -76,6 +76,16 @@
       "type": "string",
       "pattern": "^[0-9]+(s|m)$"
     },
+    "clientTimeout": {
+      "type": "string",
+      "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
+      "minLength": 2
+    },
+    "roundDeadline": {
+      "type": "string",
+      "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
+      "minLength": 2
+    },
     "resources": {
       "type": "object"
     },
@@ -105,6 +115,10 @@
         "abstainAfterSeconds": {
           "type": "integer",
           "minimum": 60
+        },
+        "staleAfterSeconds": {
+          "type": "integer",
+          "minimum": 15
         },
         "image": {
           "type": "object",

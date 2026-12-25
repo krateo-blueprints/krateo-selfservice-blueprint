@@ -3,6 +3,7 @@ package gatewriter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"sort"
@@ -34,6 +35,11 @@ type Writer struct {
 	Slots     int
 	Namespace string // the writer's own namespace
 	Events    *events.Recorder
+	// RoundDeadline is the longest one round may take, reads and writes together (0 = no limit). A round that runs into it stops and abstains with that reason;
+	// the status is still written, with a time limit of its own, so a hung API server shows as an abstaining program, never as a silent one.
+	RoundDeadline time.Duration
+	// StatusTimeout bounds the write of the status after a round (0 = 10 s).
+	StatusTimeout time.Duration
 
 	lastEvent map[string]time.Time
 }
@@ -43,6 +49,7 @@ type Round struct {
 	Wrote, Cleared int
 	Findings       []Finding
 	Abstained      string
+	Took           time.Duration // reads and writes of the round, without the status write
 }
 
 func (w *Writer) readSlots(ctx context.Context) ([]Slot, error) {
@@ -115,8 +122,24 @@ func (w *Writer) buildRecords(rs []*record.Record) []Record {
 
 // Reconcile does one round. Anything that cannot be read makes the round do nothing. The status is written on every path.
 func (w *Writer) Reconcile(ctx context.Context) Round {
-	rd, slots := w.round(ctx)
-	w.status(ctx, slots, rd)
+	rctx, cancel := ctx, context.CancelFunc(func() {})
+	if w.RoundDeadline > 0 {
+		rctx, cancel = context.WithTimeout(ctx, w.RoundDeadline)
+	}
+	start := time.Now()
+	rd, slots := w.round(rctx)
+	rd.Took = time.Since(start)
+	if rd.Abstained != "" && w.RoundDeadline > 0 && errors.Is(rctx.Err(), context.DeadlineExceeded) {
+		rd.Abstained = fmt.Sprintf("the round ran into its deadline of %s: %s", w.RoundDeadline, rd.Abstained)
+	}
+	cancel()
+	st := w.StatusTimeout
+	if st <= 0 {
+		st = 10 * time.Second
+	}
+	sctx, scancel := context.WithTimeout(ctx, st)
+	defer scancel()
+	w.status(sctx, slots, rd)
 	return rd
 }
 
@@ -283,7 +306,7 @@ func (w *Writer) status(ctx context.Context, slots []Slot, rd Round) {
 	}
 	b, _ := json.Marshal(map[string]any{
 		"at": now, "slots": w.Slots, "used": used, "missing": missing, "wrote": rd.Wrote, "cleared": rd.Cleared,
-		"findings": rd.Findings, "abstained": rd.Abstained, "abstainingSince": since,
+		"findings": rd.Findings, "abstained": rd.Abstained, "abstainingSince": since, "tookMillis": rd.Took.Milliseconds(),
 	})
 	if cm.Data == nil {
 		cm.Data = map[string]string{}

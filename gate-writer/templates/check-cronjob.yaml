@@ -43,6 +43,7 @@ spec:
                 - {name: REC_NS, value: {{ .Values.recordNamespace | quote }}}
                 - {name: REC_PREFIX, value: {{ .Values.recordPrefix | quote }}}
                 - {name: SLOTS, value: {{ .Values.slots | quote }}}
+                - {name: STALE_AFTER, value: {{ $c.staleAfterSeconds | int | quote }}}
                 - {name: ABSTAIN_AFTER, value: {{ $c.abstainAfterSeconds | int | quote }}}
                 - {name: KUBECTL_TIMEOUT, value: {{ $c.kubectlTimeoutSeconds | int | quote }}}
                 # kubectl writes its cache under $HOME at every call, and the root file system is read-only.

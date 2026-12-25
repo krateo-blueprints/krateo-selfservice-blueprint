@@ -6,16 +6,18 @@
 #   REC_NS, REC_PREFIX   where the records are, and the prefix of their names
 #   SLOTS            how many slots there are (names krateo-bp-gate-slot-01 ...)
 #   ABSTAIN_AFTER    seconds of abstaining that are a fault (default 600)
+#   STALE_AFTER      seconds since the status' own time after which it is stale, never ok (default 300)
+#   RUN_ID           an id of this run, in every line (default: the host name and the time)
 #   KUBECTL_TIMEOUT  seconds each kubectl call may take (default 60), applied from outside
 #   NOW_EPOCH        replaces the clock (tests)
 # The run line is ALWAYS written: result success when every read worked (a thing that is not installed is an answer), unknown when one
 # could not be read (the lines then carry result unreadable for that part; the exit status stays 0 so the Alerts read the lines).
 KUBECTL="${KUBECTL:-kubectl}"; WORK_DIR="${WORK_DIR:-/tmp/work}"; EVALUATE_JQ="${EVALUATE_JQ:-/scripts/evaluate.jq}"
 GW_NS="${GW_NS:-}"; REC_NS="${REC_NS:-krateo-blueprint-records}"; REC_PREFIX="${REC_PREFIX:-blueprint-record-}"
-SLOTS="${SLOTS:-20}"; ABSTAIN_AFTER="${ABSTAIN_AFTER:-600}"; KUBECTL_TIMEOUT="${KUBECTL_TIMEOUT:-60}"
+SLOTS="${SLOTS:-20}"; ABSTAIN_AFTER="${ABSTAIN_AFTER:-600}"; STALE_AFTER="${STALE_AFTER:-300}"; KUBECTL_TIMEOUT="${KUBECTL_TIMEOUT:-60}"
 mkdir -p "${WORK_DIR}" || exit 1
 WRITTEN=""
-run_line() { WRITTEN=yes; jq -nc --arg r "$1" --arg d "$2" '{event:"krateo.gate.run",result:$r} + (if $d != "" then {detail:$d} else {} end)'; }
+run_line() { WRITTEN=yes; jq -nc --arg r "$1" --arg d "$2" --arg run "${RUN_ID:-${HOSTNAME:-run}}" '{event:"krateo.gate.run",run:$run,result:$r} + (if $d != "" then {detail:$d} else {} end)'; }
 trap '[ -n "${WRITTEN}" ] || run_line unknown interrupted' EXIT
 k() { timeout "${KUBECTL_TIMEOUT}" "${KUBECTL}" "$@"; }
 notfound() { grep -q "NotFound\|not found" "$1" 2>/dev/null; }
@@ -49,12 +51,10 @@ if k -n "${REC_NS}" get configmaps -o json >"${WORK_DIR}/rec.json" 2>"${WORK_DIR
     || rec='{"read":"unreadable","items":[]}'
 fi
 
-now="${NOW_EPOCH:-$(date +%s)}"
-jq -nc --argjson now "${now}" --argjson ab "${ABSTAIN_AFTER}" --argjson w "${w}" --argjson rel "${rel}" --argjson rec "${rec}" \
+now="${NOW_EPOCH:-$(date +%s)}"; run="${RUN_ID:-${HOSTNAME:-run}-$now}"
+jq -nc --argjson now "${now}" --arg run "${run}" --argjson ab "${ABSTAIN_AFTER}" --argjson st "${STALE_AFTER}" --argjson w "${w}" --argjson rel "${rel}" --argjson rec "${rec}" \
   --slurpfile slots "${WORK_DIR}/slots.jsonl" \
-  '{now:$now, params:{abstainAfterSeconds:$ab}, writer:$w, releases:$rel, slots:$slots, records:$rec}' >"${WORK_DIR}/input.json" || { run_line unknown input; exit 1; }
-jq -c -f "${EVALUATE_JQ}" "${WORK_DIR}/input.json" || { run_line unknown evaluate; exit 1; }
-bad=""
-for part in "${w}" "${rel}" "${rec}"; do printf '%s' "${part}" | jq -e '.read == "unreadable"' >/dev/null && bad=yes; done
-[ -z "$(jq -c 'select(.read == "unreadable")' "${WORK_DIR}/slots.jsonl")" ] || bad=yes
-if [ -n "${bad}" ]; then run_line unknown unreadable; else run_line success ""; fi
+  '{now:$now, run:$run, params:{abstainAfterSeconds:$ab, staleAfterSeconds:$st}, writer:$w, releases:$rel, slots:$slots, records:$rec}' >"${WORK_DIR}/input.json" || { run_line unknown input; exit 1; }
+# the lines of the run, ending with the run line (evaluate.jq writes it: result, and the facts the Alerts count, one line per run)
+jq -c -f "${EVALUATE_JQ}" "${WORK_DIR}/input.json" >"${WORK_DIR}/lines.jsonl" || { run_line unknown evaluate; exit 1; }
+cat "${WORK_DIR}/lines.jsonl"; WRITTEN=yes

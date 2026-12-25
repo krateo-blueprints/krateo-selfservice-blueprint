@@ -4,6 +4,7 @@ templates:
   - templates/check-configmap.yaml
   - templates/check-cronjob.yaml
   - templates/check-alerts.yaml
+  - templates/validate.yaml
 release:
   name: gw
   namespace: krateo-system
@@ -62,33 +63,84 @@ tests:
     asserts:
       - matchRegex: {path: 'data["check.sh"]', pattern: 'krateo.gate.run'}
       - matchRegex: {path: 'data["evaluate.jq"]', pattern: 'krateo.gate.record'}
-  - it: five Alerts, in the namespace the alert provider reads, with the look-back of waitRuns runs
+  - it: seven Alerts, in the namespace the alert provider reads; each counts the run lines of the check
     set: {check: {enabled: true, alerts: {enabled: true}}}
     template: templates/check-alerts.yaml
     asserts:
-      - hasDocuments: {count: 5}
+      - hasDocuments: {count: 7}
       - equal: {path: metadata.namespace, value: krateo-system}
-        documentIndex: 0
-      - equal: {path: spec.interval, value: 15m}
         documentIndex: 0
       - equal: {path: metadata.name, value: gate-writer-abstaining}
         documentIndex: 0
-      - matchRegex: {path: spec.where, pattern: "ServiceName = 'krateo-gate-check' AND ResourceAttributes\\['k8s.namespace.name'\\] = 'krateo-system'"}
+      - equal: {path: metadata.name, value: gate-writer-stale}
+        documentIndex: 1
+      - equal: {path: metadata.name, value: gate-invalid-declaration}
         documentIndex: 3
+      - matchRegex: {path: spec.where, pattern: "ServiceName = 'krateo-gate-check' AND ResourceAttributes\\['k8s.namespace.name'\\] = 'krateo-system' AND JSONExtractString\\(Body, 'event'\\) = 'krateo.gate.run'"}
+        documentIndex: 3
+      - matchRegex: {path: spec.where, pattern: "JSONExtractBool\\(Body, 'stale'\\) = 1"}
+        documentIndex: 1
       - equal: {path: metadata.name, value: gate-check-silent}
-        documentIndex: 4
+        documentIndex: 6
       - equal: {path: spec.thresholdType, value: below}
+        documentIndex: 6
+  - it: the Alerts that fire at once look back two runs and have threshold 0; the ones that wait look back waitRuns runs plus a minute and count waitRuns minus 1
+    set: {check: {enabled: true, alerts: {enabled: true}}}
+    template: templates/check-alerts.yaml
+    asserts:
+      - equal: {path: spec.interval, value: 10m}
+        documentIndex: 0
+      - equal: {path: spec.threshold, value: 0}
+        documentIndex: 0
+      - equal: {path: spec.threshold, value: 0}
+        documentIndex: 1
+      - equal: {path: spec.threshold, value: 0}
+        documentIndex: 2
+      - equal: {path: spec.threshold, value: 0}
+        documentIndex: 3
+      - equal: {path: metadata.name, value: gate-not-placed}
+        documentIndex: 4
+      - equal: {path: spec.interval, value: 16m}
+        documentIndex: 4
+      - equal: {path: spec.threshold, value: 2}
+        documentIndex: 4
+      - equal: {path: metadata.name, value: gate-check-unreadable}
+        documentIndex: 5
+      - equal: {path: spec.interval, value: 16m}
+        documentIndex: 5
+      - equal: {path: spec.threshold, value: 2}
+        documentIndex: 5
+      - matchRegex: {path: spec.description, pattern: 'at least 3 runs within the last 16 minutes'}
         documentIndex: 4
   - it: the look-back follows the interval and the number of runs
     set: {check: {enabled: true, everyMinutes: 10, alerts: {enabled: true, waitRuns: 4}}}
     template: templates/check-alerts.yaml
     asserts:
-      - equal: {path: spec.interval, value: 40m}
+      - equal: {path: spec.interval, value: 20m}
         documentIndex: 0
-      - matchRegex: {path: spec.where, pattern: 'INTERVAL 2400 SECOND'}
+      - equal: {path: spec.interval, value: 41m}
         documentIndex: 4
+      - equal: {path: spec.threshold, value: 3}
+        documentIndex: 4
+      - matchRegex: {path: spec.where, pattern: 'INTERVAL 2400 SECOND'}
+        documentIndex: 6
   - it: no Alert carries a Handlebars bracket
     set: {check: {enabled: true, alerts: {enabled: true}}}
     template: templates/check-alerts.yaml
     asserts:
       - notMatchRegexRaw: {pattern: '\{\{'}
+  - it: a stale limit under three intervals is refused
+    set: {check: {enabled: true, staleAfterSeconds: 60}, interval: 30s}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'staleAfterSeconds \(60\) must be at least 3 times interval \(90 s\)'}
+  - it: three intervals exactly is allowed
+    set: {check: {enabled: true, staleAfterSeconds: 90}, interval: 30s}
+    template: templates/check-cronjob.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+  - it: the stale limit reaches the check
+    set: {check: {enabled: true, staleAfterSeconds: 400}}
+    template: templates/check-cronjob.yaml
+    asserts:
+      - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name=="STALE_AFTER")].value', value: "400"}

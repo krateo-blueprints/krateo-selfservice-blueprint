@@ -61,4 +61,15 @@ tests:
     template: templates/deployment.yaml
     asserts:
       - equal: {path: 'spec.template.spec.containers[0].command', value: ["/gate-writer"]}
-      - matchRegex: {path: 'spec.template.spec.containers[0].env[3].value', pattern: 'urn:krateo:loa:2'}
+      - matchRegex: {path: 'spec.template.spec.containers[0].env[5].value', pattern: 'urn:krateo:loa:2'}
+  - it: the time limits reach the program
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="GATE_CLIENT_TIMEOUT")].value', value: 15s}
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="GATE_ROUND_DEADLINE")].value', value: 60s}
+  - it: a round deadline shorter than one call is refused
+    set: {enabled: true, clientTimeout: 30s, roundDeadline: 20s}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'roundDeadline must be at least clientTimeout'}

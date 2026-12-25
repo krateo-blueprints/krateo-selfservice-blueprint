@@ -5,6 +5,7 @@ package kube
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -35,12 +36,16 @@ func Abstained(err error) bool {
 // NewAbstain builds an Abstain.
 func NewAbstain(what string, err error) error { return &Abstain{What: what, Err: err} }
 
-// InCluster returns a client that uses the pod's own ServiceAccount.
-func InCluster() (kubernetes.Interface, error) {
+// InCluster returns a client that uses the pod's own ServiceAccount: 5 requests a second, no time limit on a call (the commands that were written with it
+// never needed one). A command that must not hang on a server that accepts a connection and never answers uses InClusterWith.
+func InCluster() (kubernetes.Interface, error) { return InClusterWith(0, 5, 10) }
+
+// InClusterWith is InCluster with the time one call may take (0 = no limit), and the rate: requests a second, and the burst.
+func InClusterWith(timeout time.Duration, qps float32, burst int) (kubernetes.Interface, error) {
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
 		return nil, fmt.Errorf("in-cluster config: %w", err)
 	}
-	cfg.QPS, cfg.Burst = 5, 10
+	cfg.QPS, cfg.Burst, cfg.Timeout = qps, burst, timeout
 	return kubernetes.NewForConfig(cfg)
 }

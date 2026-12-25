@@ -16,10 +16,8 @@ denial text the portal matches: `krateo:step-up-required acr=<acr> capability=<c
 ## How it works
 
 - The chart creates `slots` pairs of `ValidatingAdmissionPolicy` and binding, named `krateo-bp-gate-slot-01`, `-02`, ... A free slot matches a
-  resource that cannot exist and refuses nothing. The binding is fixed (`Deny`, no parameters). The pairs are Helm hook objects (pre-install and
-  pre-upgrade), not part of the release manifest: a controller that applies the chart again on every pass compares only the release manifest, so it
-  never resets a slot the program has filled, and a hook object is not removed when the chart is uninstalled. On an upgrade only the pairs that do not
-  exist yet are rendered (`lookup`), which is how `slots` is raised.
+  resource that cannot exist and refuses nothing. The binding is fixed (`Deny`, no parameters). The pairs are created once and kept: an uninstall leaves them (and any gate in force), and an upgrade creates only the pairs that do not
+  exist yet, which is how `slots` is raised.
 - The program reads every record again on every round (default 30 s; nothing is cached) and only the `approved.*` keys of it:
   `approved.gate`, `approved.groups`, `approved.resource`. A pending submission (`chart.*`) changes nothing.
 - It checks the declaration again before writing (the record guard is the first wall, this is the second): the capability name, a level that is a
@@ -87,29 +85,47 @@ Everything in the spec is in the fingerprint, so a narrowed `resourceNames`, a s
 
 ## What the program does when it cannot read, and the status
 
-When anything it needs cannot be read (a slot, a binding, the records, the releases) the round changes nothing. The ConfigMap `gate-writer-status` is written on every round, also then: `abstained` names the reason and `abstainingSince` the time the rounds began to abstain (it survives a restart of the program and is empty while rounds succeed). The program stays ready while abstaining, because existing gates keep working in the API server; a check must therefore alert when `abstainingSince` is set for more than ten minutes.
+When anything it needs cannot be read (a slot, a binding, the records, the releases) the round changes nothing. The ConfigMap `gate-writer-status` is written on every round, also then: `at` is the time of the round, `tookMillis` how long its reads and writes took, `abstained` names the reason and `abstainingSince` the time the rounds began to abstain (it survives a restart of the program and is empty while rounds succeed). The program stays ready while abstaining, because existing gates keep working in the API server; the check therefore alerts when `abstainingSince` is older than `check.abstainAfterSeconds`, and when `at` itself is old (see the check below).
+
+A server that accepts a connection and never answers must not hang the program: one call takes at most `clientTimeout` (15 s) and one round at most `roundDeadline` (60 s). A round that runs into its deadline stops, abstains with that reason, writes its status (with a time limit of its own) and the next round starts after the interval. The client sends 20 requests a second: a round reads two objects per slot (policy and binding) and a few more, so 99 slots are about 200 reads.
 
 ## A slot deleted by hand
 
-A slot whose policy or binding does not exist is a known fact, not an unreadable one: the program reports it (`SlotMissing`, and `missing` in the status), never writes to it, and carries on with the others. A gate that was in the deleted slot is written into a free slot in the next round (measured on a real core-provider: the gate was back in force 4 seconds after the deletion, 3 seconds without it, with a 5 second interval). A slot that is merely unreadable (a forbidden or failing read) still stops the round, as above.
+A slot whose policy or binding does not exist is a known fact, not an unreadable one: the program reports it (`SlotMissing`, and `missing` in the status), never writes to it, and carries on with the others. A gate that was in the deleted slot is written into a free slot in the next round. A slot that is merely unreadable (a forbidden or failing read) still stops the round, as above.
 
-The program has no right to create the slot, and nothing else brings it back by itself: the chart controller runs a Helm upgrade only when something it renders changes, so a deleted slot stayed missing for the whole 150 seconds watched. Any change of the composition's values (a roll, or `slots`) runs the upgrade, whose pre-upgrade hook creates exactly the objects that do not exist (measured: back 2 seconds after a change of `interval`). Every missing slot is capacity lost until then; `status.missing` counts them, and a gate is refused (`SlotsFull`) only when no free slot remains.
+The program has no right to create the slot, and nothing brings it back by itself: the chart creates the slots that do not exist on its next upgrade (any change of the composition's values, such as a roll or `slots`). Every missing slot is capacity lost until then; `status.missing` counts them, and a gate is refused (`SlotsFull`) only when no free slot remains. The check reads every slot itself, so a missing slot is seen also while the program is down.
 
 A slot that has a policy but no binding does not enforce anything, so it is treated like a missing slot: its gate is written elsewhere. If the binding comes back later the same gate is in two slots; both enforce the same rule and neither is removed.
 
-## Install, uninstall, and the way back
+## Install and uninstall
 
-The slots are hook objects, so an uninstall leaves them (and any gate in force), and `gate-writer-releases`, and a fresh install over them creates only what is missing (measured on a real core-provider: the Deployment, ServiceAccount and Role went with the composition; the gate stayed in its slot with the slot's resourceVersion unchanged; the new install was ready 6 seconds later and the program found the gate in place). They carry the release's Helm ownership marks, so installing the previous chart (slots in the release manifest) over them is not refused; it brings the old behaviour back, in which the chart controller resets a filled slot on each of its passes (seen as "drift detected and self-healed" in the controller's log) and the program fills it again within one interval.
+An uninstall removes the Deployment, the ServiceAccount and the Role, and leaves the slots (and any gate in force) and `gate-writer-releases`. A fresh install over them creates only what is missing, and the program finds the gate in place.
 
 ## The check and its Alerts
 
 Off by default (`check.enabled`, and `check.alerts.enabled` for the Alerts, which need the Alert kind). A read-only CronJob (every 5 minutes) reads the program's status and releases ConfigMaps, the slots one by one and the records, and prints JSON lines that the Alerts read; it writes nothing. Its rights are in `templates/check-rbac.yaml` and are tested: `get` of the policies by slot name, `get` and `list` of ConfigMaps in the records namespace, `get` of the two ConfigMaps of the program by name; no Secret, no list of policies, no writing verb.
 
-| Line (`event`) | Says | Alert |
+Every line carries `run`, the id of the run (the Job's pod name). The check prints exactly one `krateo.gate.run` line per run, with the facts of the run in it, and the Alerts count those lines: a count is a count of runs, whatever the number of lines in a run.
+
+| Line (`event`) | Says |
+|---|---|
+| `krateo.gate.writer` | `result`: `ok`, `abstaining`, `stale`, `absent` or `unreadable`; `ageSeconds` (now minus the status's `at`); `abstainingSeconds`; `missing` (slots that do not exist: the larger of the program's count and the check's own); `findings`; `badFindings` (a slot or binding changed by hand, a foreign slot, no free slot) |
+| `krateo.gate.record` | for every gate an approved record asks for: `placed`, `released` (the administrator's release is in force) or `notPlaced`; `state: invalid` for a record whose `approved.gate` cannot be used (not a JSON list of gates that each carry a `capability`, or the program reports `InvalidGate`); `result: unreadable` when a slot or the records could not be read |
+| `krateo.gate.run` | `result` `success`, or `unknown` when a part could not be read; and the facts the Alerts count: `stale`, `abstainedTooLong`, `slotsTrouble`, `notPlaced` (how many), `invalid` (how many), `unreadable` |
+
+A status is `stale`, never `ok`, when its `at` is older than `check.staleAfterSeconds` (300 by default; refused when below 3 times `interval`), is missing, or is not a time: a program that is stopped, crash-looping or hung leaves its last status behind.
+
+| Alert | Fires | When |
 |---|---|---|
-| `krateo.gate.writer` | `result` ok, abstaining, absent or unreadable; `abstainingSeconds`; `abstainedTooLong` (longer than `check.abstainAfterSeconds`, 600 by default); `missing` (slots that do not exist); `findings`; `badFindings` (a slot or binding changed by hand, a foreign slot, no free slot) | `gate-writer-abstaining` (too long, at once), `gate-slots-trouble` (a missing slot or a bad finding, at once), `gate-check-unreadable` (absent or unreadable, in more than one run) |
-| `krateo.gate.record` | for every gate an approved record asks for: `placed`, `released` (the administrator's release is in force) or `notPlaced`; `result: unreadable` when a slot or the records could not be read | `gate-not-placed` (in more than one run: the program writes a gate within one interval) |
-| `krateo.gate.run` | `success`, or `unknown` when a part could not be read | `gate-check-silent` (no success in the last runs) |
+| `gate-writer-abstaining` | at once | the program has abstained longer than `check.abstainAfterSeconds` (600) |
+| `gate-writer-stale` | at once | the status is stale |
+| `gate-slots-trouble` | at once | a slot is missing (seen by the check or by the program), or a slot or binding was changed by hand, a foreign slot, no free slot |
+| `gate-invalid-declaration` | at once | an approved record's declaration cannot be used |
+| `gate-not-placed` | waits | an approved gate is in no slot, in at least `check.alerts.waitRuns` runs (3) within the look-back of that many runs plus a minute |
+| `gate-check-unreadable` | waits | a part could not be read, or the status is absent, in at least `waitRuns` runs within the same look-back |
+| `gate-check-silent` | | no success run line in the last `waitRuns` runs |
+
+An Alert that fires at once looks back two runs; the waiting ones need `waitRuns` run lines with the fault inside their look-back, so a fault the program corrects within a pass does not fire them.
 
 A part that cannot be read is its own result, never "ok" and never "not placed". The check does not compare a slot's rule with the declaration (the program does, every round, and reports `SlotChangedByHand`) and does not compare the installer's own gated entries; both are not built.
 
@@ -120,3 +136,7 @@ A key `<record>.<capability>` in `gate-writer-releases` lifts that gate. While t
 ## A free slot that holds a rule
 
 A slot without an owner that holds a rule is not emptied first. If its content equals a gate that is wanted and not yet placed, the owner is put back on it (one write). Otherwise the missing gates are written first and the slot is emptied after that.
+
+## Measured
+
+On a kind cluster with the platform's composition controller (core-provider 2.13.192), on a machine with 4 CPUs, with the program's client at 20 requests a second: a round took about 0.1 s with 20 slots and about 8 s with 99 slots (`tookMillis` in the status, 24 samples each, 105 ms at most for 20 slots and 8003 ms for 99). With the status of a stopped program (the Deployment scaled to 0) the check reported `stale` 11 seconds after the start of the series with `check.staleAfterSeconds: 15` and `interval: 5s`, until the controller put the program back. A slot deleted while the program was down was reported by the check (`missing` 1, `slotsTrouble`). The Alerts' queries were run on ClickHouse 24.8 with run lines made by `evaluate.jq`: a fault in one run does not fire the waiting Alerts (two gates missing in one run, or two unreadable parts in one run, are one run line), the same fault in three runs does, and the Alerts that fire at once do so with one run line.

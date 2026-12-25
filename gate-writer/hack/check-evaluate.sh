@@ -22,9 +22,9 @@ if [ -f "$FIX/$f.fail" ]; then cat "$FIX/$f.fail" >&2; exit 1; fi
 echo "Error from server (NotFound): $f not found" >&2; exit 1
 K
 chmod +x "$work/bin/kubectl"
-export FIX="$work/fix" KUBECTL="$work/bin/kubectl" WORK_DIR="$work/w" EVALUATE_JQ="$files/evaluate.jq" GW_NS=gw SLOTS=3 NOW_EPOCH=1800000000
+export FIX="$work/fix" KUBECTL="$work/bin/kubectl" WORK_DIR="$work/w" EVALUATE_JQ="$files/evaluate.jq" GW_NS=gw SLOTS=3 NOW_EPOCH=1800000000 RUN_ID=run-1 STALE_AFTER=300
 run() { bash "$files/check.sh" 2>"$work/err"; }
-status_ok() { echo '{"data":{"status":"{\"abstained\":\"\",\"abstainingSince\":\"\",\"missing\":0,\"findings\":[]}"}}' > $FIX/status.json; }
+status_ok() { echo '{"data":{"status":"{\"at\":\"2027-01-15T07:59:30Z\",\"abstained\":\"\",\"abstainingSince\":\"\",\"missing\":0,\"findings\":[]}"}}' > $FIX/status.json; }
 slots3() { for i in 01 02 03; do echo "{\"metadata\":{\"annotations\":{\"krateo.io/gate-owner\":\"${1:-}\"}}}" > "$FIX/slot-krateo-bp-gate-slot-$i.json"; done; }
 rec() { # name gate
   jq -nc --arg g "$2" '{items:[{metadata:{name:("blueprint-record-"+$ARGS.positional[0])},data:{"approved.digest":"sha256:x","approved.gate":$g}}]}' --args "$1" > $FIX/records.json; }
@@ -41,11 +41,11 @@ echo '{"data":{}}' > $FIX/releases.json
 check "a run where everything was read ends in success" "$(echo "$out" | jq -c 'select(.event=="krateo.gate.run") | .result')" '"success"'
 
 # the writer
-echo '{"data":{"status":"{\"abstained\":\"read slot x\",\"abstainingSince\":\"2027-01-15T07:40:00Z\",\"findings\":[]}"}}' > $FIX/status.json   # 1800000000 = 2027-01-15T08:00:00Z
+echo '{"data":{"status":"{\"at\":\"2027-01-15T07:59:30Z\",\"abstained\":\"read slot x\",\"abstainingSince\":\"2027-01-15T07:40:00Z\",\"findings\":[]}"}}' > $FIX/status.json   # 1800000000 = 2027-01-15T08:00:00Z
 out=$(run); check "abstaining for 20 minutes is abstainedTooLong" "$(echo "$out" | line krateo.gate.writer | jq -c '[.result,.abstainingSeconds,.abstainedTooLong]')" '["abstaining",1200,true]'
-echo '{"data":{"status":"{\"abstained\":\"read slot x\",\"abstainingSince\":\"2027-01-15T07:55:00Z\",\"findings\":[]}"}}' > $FIX/status.json
+echo '{"data":{"status":"{\"at\":\"2027-01-15T07:59:30Z\",\"abstained\":\"read slot x\",\"abstainingSince\":\"2027-01-15T07:55:00Z\",\"findings\":[]}"}}' > $FIX/status.json
 out=$(run); check "abstaining for 5 minutes is not yet too long" "$(echo "$out" | line krateo.gate.writer | jq -c '.abstainedTooLong')" 'false'
-echo '{"data":{"status":"{\"abstained\":\"\",\"abstainingSince\":\"\",\"missing\":2,\"findings\":[{\"Reason\":\"SlotMissing\"},{\"Reason\":\"SlotChangedByHand\"}]}"}}' > $FIX/status.json
+echo '{"data":{"status":"{\"at\":\"2027-01-15T07:59:30Z\",\"abstained\":\"\",\"abstainingSince\":\"\",\"missing\":2,\"findings\":[{\"Reason\":\"SlotMissing\"},{\"Reason\":\"SlotChangedByHand\"}]}"}}' > $FIX/status.json
 out=$(run); check "missing slots and a bad finding are carried" "$(echo "$out" | line krateo.gate.writer | jq -c '[.missing,.badFindings]')" '[2,["SlotChangedByHand"]]'
 rm $FIX/status.json
 out=$(run); check "no status at all is absent, never ok" "$(echo "$out" | line krateo.gate.writer | jq -c .result)" '"absent"'
@@ -53,6 +53,56 @@ echo "Error from server (Forbidden)" > $FIX/status.fail
 out=$(run); check "an unreadable status is unreadable" "$(echo "$out" | line krateo.gate.writer | jq -c .result)" '"unreadable"'
 check "and the run says unknown" "$(echo "$out" | jq -c 'select(.event=="krateo.gate.run") | .result')" '"unknown"'
 rm $FIX/status.fail; status_ok
+
+
+# a status that is old, has no time, or has a time that is not one: stale, never ok (a stopped, crash-looping or hung program leaves its last status behind)
+st() { echo "{\"data\":{\"status\":\"{$1}\"}}" > $FIX/status.json; }
+st '\"at\":\"2027-01-15T07:50:00Z\",\"abstained\":\"\",\"abstainingSince\":\"\",\"missing\":0,\"findings\":[]'
+out=$(run); check "a status 10 minutes old is stale" "$(echo "$out" | line krateo.gate.writer | jq -c '[.result,.ageSeconds]')" '["stale",600]'
+check "and the run line says stale" "$(echo "$out" | line krateo.gate.run | jq -c '.stale')" 'true'
+st '\"abstained\":\"\",\"abstainingSince\":\"\",\"missing\":0,\"findings\":[]'
+out=$(run); check "a status without a time is stale" "$(echo "$out" | line krateo.gate.writer | jq -c .result)" '"stale"'
+st '\"at\":\"yesterday\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'
+out=$(run); check "a status whose time is not a time is stale" "$(echo "$out" | line krateo.gate.writer | jq -c .result)" '"stale"'
+st '\"at\":\"2027-01-15T07:50:00Z\",\"abstained\":\"read slot x\",\"abstainingSince\":\"2027-01-15T07:40:00Z\",\"findings\":[]'
+out=$(run); check "an old status that says abstaining is stale first" "$(echo "$out" | line krateo.gate.writer | jq -c .result)" '"stale"'
+st '\"at\":\"2027-01-15T07:55:30Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'
+out=$(run); check "a status 270 seconds old is not yet stale" "$(echo "$out" | line krateo.gate.writer | jq -c .result)" '"ok"'
+out=$(STALE_AFTER=120 run); check "and the limit is a parameter" "$(echo "$out" | line krateo.gate.writer | jq -c .result)" '"stale"'
+status_ok
+
+# one run line per run, the run id in every line, and the facts the Alerts count are in the run line
+rec2() { jq -nc '{items:[{metadata:{name:"blueprint-record-web"},data:{"approved.digest":"sha256:x","approved.gate":"[{\"capability\":\"a\"},{\"capability\":\"b\"}]"}}]}' > $FIX/records.json; }
+rec2; slots3 ""; echo '{"data":{}}' > $FIX/releases.json
+out=$(run)
+check "two gates missing in one run are ONE run line" "$(echo "$out" | grep -c krateo.gate.run)" '1'
+check "that run line counts them" "$(echo "$out" | line krateo.gate.run | jq -c .notPlaced)" '2'
+check "every line carries the run id" "$(echo "$out" | jq -s -c 'map(.run) | unique')" '["run-1"]'
+echo "Error from server (Forbidden)" > $FIX/status.fail; echo "Error from server (Forbidden)" > $FIX/records.fail
+out=$(run)
+check "a run in which two parts cannot be read is still ONE run line" "$(echo "$out" | grep -c krateo.gate.run)" '1'
+check "and that line says unreadable" "$(echo "$out" | line krateo.gate.run | jq -c '[.result,.unreadable]')" '["unknown",true]'
+rm $FIX/status.fail $FIX/records.fail; status_ok
+rm $FIX/status.json
+out=$(run); check "an absent status counts as unreadable in the run line" "$(echo "$out" | line krateo.gate.run | jq -c .unreadable)" 'true'
+status_ok
+
+# a declaration that cannot be used is its own state, not an empty list
+rec web 'not json {'; out=$(run)
+check "an approved.gate that is not JSON is invalid" "$(echo "$out" | line krateo.gate.record | jq -c '[.record,.state]')" '["web","invalid"]'
+check "and the run line counts it" "$(echo "$out" | line krateo.gate.run | jq -c .invalid)" '1'
+rec web '[{"x":1}]'; out=$(run); check "a gate without a capability is invalid" "$(echo "$out" | line krateo.gate.record | jq -c .state)" '"invalid"'
+rec web '{"capability":"a"}'; out=$(run); check "a declaration that is not a list is invalid" "$(echo "$out" | line krateo.gate.record | jq -c .state)" '"invalid"'
+rec web ''; out=$(run); check "no declaration at all is no gate, not invalid" "$(echo "$out" | grep -c krateo.gate.record || true)" '0'
+rec web "$G"; st '\"at\":\"2027-01-15T07:59:30Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[{\"Reason\":\"InvalidGate\",\"Record\":\"web\"}]'
+out=$(run); check "InvalidGate reported by the program is invalid too" "$(echo "$out" | line krateo.gate.record | jq -c '[.record,.state]')" '["web","invalid"]'
+status_ok; rec web "$G"
+
+# a missing slot is seen by the check itself, with the program's status saying nothing
+slots3 ""; rm "$FIX/slot-krateo-bp-gate-slot-02.json"
+out=$(run); check "a missing slot is counted from the slots the check read" "$(echo "$out" | line krateo.gate.writer | jq -c '[.missing,.missingSeen]')" '[1,1]'
+check "and the run line says slotsTrouble" "$(echo "$out" | line krateo.gate.run | jq -c .slotsTrouble)" 'true'
+slots3 ""
 
 # a slot that cannot be read makes the records unreadable, not notPlaced
 echo "Error from server (Forbidden)" > "$FIX/slot-krateo-bp-gate-slot-03.fail"
@@ -67,5 +117,20 @@ plant() { # name sed-expression; the case below is run against the changed progr
   got=$(EVALUATE_JQ="$work/planted.jq" bash "$files/check.sh" 2>/dev/null | line krateo.gate.record | jq -c .state)
   if [ "$got" = '"notPlaced"' ]; then echo "FAIL control $1 survived"; fail=1; else echo "ok   control $1 killed"; fi
 }
+plant_one() { # name sed-expression: the cases that must kill it are named in the check text
+  sed "$2" "$files/evaluate.jq" > "$work/planted.jq"
+  if cmp -s "$files/evaluate.jq" "$work/planted.jq"; then echo "FAIL control $1: the change did not apply"; fail=1; return; fi
+  case "$1" in
+    *stale*) st '\"at\":\"2027-01-15T07:50:00Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'; want='"stale"'; q='.result'; ev=krateo.gate.writer;;
+    *invalid*) rec web 'not json {'; want='"invalid"'; q='.state'; ev=krateo.gate.record;;
+    *missing*) slots3 ""; rm "$FIX/slot-krateo-bp-gate-slot-02.json"; want='1'; q='.missingSeen'; ev=krateo.gate.writer;;
+  esac
+  got=$(EVALUATE_JQ="$work/planted.jq" bash "$files/check.sh" 2>/dev/null | line $ev | jq -c "$q")
+  if [ "$got" = "$want" ]; then echo "FAIL control $1 survived"; fail=1; else echo "ok   control $1 killed"; fi
+  status_ok; rec web "$G"; slots3 ""
+}
+plant_one "a stale status is read as ok" 's/\$age == null or \$age > \$staleAfter/false/'
+plant_one "an invalid declaration is read as no gate" 's/select((declaration).ok | not)/select(false)/'
+plant_one "missing slots are not counted by the check" 's/(\$in.slots | map(select(.read == "missing")) | length) as \$missOwn/0 as $missOwn/'
 plant "a gate in no slot is read as placed" 's/else "notPlaced" end/else "placed" end/'
 exit $fail

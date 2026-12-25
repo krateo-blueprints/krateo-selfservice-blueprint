@@ -1,10 +1,9 @@
 {{- /*
 The slots: one policy and one binding per slot, fixed names, empty (matching a resource that cannot exist, so a free slot refuses nothing). The program
 fills and empties them with `update`; it has no right to create or delete.
-The slots are HOOK objects (pre-install and pre-upgrade), so they are not part of the release manifest: a chart controller that applies the chart again
-on every pass (core-provider's composition controller does, once a minute) compares only the release manifest and so never resets a slot the program has
-filled. A hook object is also never removed when the chart is uninstalled, so a gate in force stays. On an upgrade only the slots that do not exist yet
-are rendered (lookup), which is how `slots` is raised; an object that exists is never created again. Where lookup returns nothing (helm template, unit
+The slots are created once and kept (Helm hook objects, pre-install and pre-upgrade): an uninstall leaves them, and with them a gate in force. On an
+upgrade only the slots that do not exist yet are rendered (lookup), which is how `slots` is raised; an object that exists is never created again.
+Where lookup returns nothing (helm template, unit
 tests) every slot is rendered.
 */ -}}
 {{- if .Values.enabled }}

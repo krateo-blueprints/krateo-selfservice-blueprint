@@ -29,6 +29,12 @@ levels:
 # How often the program reads every record again. Nothing is cached.
 interval: 30s
 
+# Time limits, so that an API server which accepts a connection and never answers makes the program abstain and say so, not hang it.
+# clientTimeout is the most one call may take; roundDeadline the most one round may take (reads, writes and events together). A round that runs into
+# the deadline stops, writes its status with the reason, and the next round starts after the interval. roundDeadline is at least clientTimeout.
+clientTimeout: 15s
+roundDeadline: 60s
+
 resources:
   requests: {cpu: 20m, memory: 32Mi}
   limits: {memory: 128Mi}
@@ -44,6 +50,9 @@ check:
   kubectlTimeoutSeconds: 30
   # seconds of abstaining that are a fault (the program abstains while anything it needs cannot be read; existing gates keep working)
   abstainAfterSeconds: 600
+  # seconds after which the program's own status time is too old: the check reports `stale`, never ok (a stopped, crash-looping or hung program leaves its
+  # last status behind). At least 3 times `interval`.
+  staleAfterSeconds: 300
   # kubectl, jq and a shell, pinned by digest (the image clean-up-check runs)
   image:
     repository: docker.io/alpine/k8s
