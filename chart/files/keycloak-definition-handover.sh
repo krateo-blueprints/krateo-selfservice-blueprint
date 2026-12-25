@@ -84,7 +84,8 @@ ver="$(echo "$defs" | jq -r --arg n "$kcdef" '.items[] | select(.metadata.name==
 [ "$(printf '%s\n%s\n' 0.14.0 "$ver" | sort -V | head -1)" = 0.14.0 ] || stop "the definition $kcdef is at $ver, below 0.14.0"
 echo "$defs" | jq -e '.items[] | select((.spec.chart.url | endswith("/keycloak") or endswith("/keycloak-config-kog")) and .metadata.deletionTimestamp)' >/dev/null \
   && stop "a definition of the Keycloak charts is being deleted: not a state to move from"
-served="$(kubectl get crd keycloaks.composition.krateo.io -o jsonpath='{range .spec.versions[?(@.served==true)]}{.name}{"\n"}{end}' 2>/dev/null | grep -v '^vacuum$' || true)"
+crdout="$(kubectl get crd keycloaks.composition.krateo.io -o jsonpath='{range .spec.versions[?(@.served==true)]}{.name}{"\n"}{end}' 2>&1)" || stop "the CRD keycloaks.composition.krateo.io could not be read: $(echo "$crdout" | head -n 1 | cut -c1-200)"
+served="$(echo "$crdout" | grep -v '^vacuum$' || true)"
 [ -n "$served" ] || stop "the kind Keycloak is served at no version"
 say "installer's definitions: $kcdef $ver, $kogdef; kind served at: $(echo "$served")"
 
