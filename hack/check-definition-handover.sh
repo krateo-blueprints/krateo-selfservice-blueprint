@@ -13,6 +13,8 @@ case "$a" in
      case "$a" in *"resource-policy=keep"*) echo keep > "$FAKE/keep";; esac
      case "$a" in create*) touch "$FAKE/done";; esac; exit 0 ;;
   "get configmap keycloak-definition-handover"*) [ -e "$FAKE/done" ]; exit $? ;;
+  "get configmap child-sso-federation-keycloak-source"*"{.data.source}"*) [ -s "$FAKE/msrc" ] && printf '%s' "$(cat "$FAKE/msrc")"; exit 0 ;;
+  "get configmap child-sso-federation-keycloak-source"*"{.data.chartVersion}"*) [ -s "$FAKE/mver" ] && printf '%s' "$(cat "$FAKE/mver")"; exit 0 ;;
   "get configmap keycloak-handover"*"dumpSha256"*) echo -n abc; exit 0 ;;
   "get configmap keycloak-handover"*) [ -s "$FAKE/hocm" ] && printf '%s' "$(cat "$FAKE/hocm")"; exit 0 ;;
   "get compositiondefinitions.core.krateo.io -n"*"-o json"*) if [ -e "$FAKE/cds2.json" ] && [ -e "$FAKE/seen" ]; then cat "$FAKE/cds2.json"; else touch "$FAKE/seen"; cat "$FAKE/cds.json"; fi ;;
@@ -33,7 +35,7 @@ KC=oci://ghcr.io/krateo-blueprints/charts/keycloak; KOG=oci://ghcr.io/krateo-blu
 EXP='{"keycloak":{"name":"keycloak","instances":1},"db":{"cloudnativepg":{"clusterName":"keycloak-db","storage":{"size":"2Gi"}}},"bootstrapAdmin":{"enabled":true,"secret":{"create":false,"name":"keycloak-initial-admin"}}}'
 fails=0
 setup() { F="$T/f"; rm -rf "$F"; mkdir "$F"; export FAKE="$F"
-  echo moved > "$F/hocm"; echo v0-16-0 > "$F/crdvers"
+  echo installer > "$F/msrc"; echo 0.6.0 > "$F/mver"; echo moved > "$F/hocm"; echo v0-16-0 > "$F/crdvers"
   cat > "$F/cds.json" <<J
 {"items":[
  {"metadata":{"name":"keycloak"},"spec":{"chart":{"url":"$KC","version":"0.16.0"}},"status":{"conditions":[{"type":"Ready","status":"True"}]}},
@@ -42,7 +44,7 @@ setup() { F="$T/f"; rm -rf "$F"; mkdir "$F"; export FAKE="$F"
 J
   echo '{"spec":{"keycloak":{"name":"keycloak","instances":1},"db":{"cloudnativepg":{"clusterName":"keycloak-db","instances":1,"storage":{"size":"2Gi"}}},"bootstrapAdmin":{"enabled":true,"secret":{"create":false,"name":"keycloak-initial-admin"}}}}' > "$F/app.json"
   echo '{"spec":{"instances":1,"storage":{"size":"2Gi"}}}' > "$F/cluster.json"; : > "$F/log"; }
-run() { PATH="$T:$PATH" NS=ns INSTALLER_RELEASE=inst FED_RELEASE=csso EXPECTED="${EXP_OVERRIDE:-$EXP}" SETTLE_SECONDS=5 bash "$S" >"$T/out" 2>&1; echo $?; }
+run() { PATH="$T:$PATH" NS=ns INSTALLER_RELEASE=inst FED_RELEASE=csso MARKER_FLOOR=0.5.2 EXPECTED="${EXP_OVERRIDE:-$EXP}" SETTLE_SECONDS=5 bash "$S" >"$T/out" 2>&1; echo $?; }
 check() { # check <expect rc> <changes expected yes|no> <what>
   local rc; rc=$(run); local n; n=$(wc -l < "$FAKE/log" | tr -d ' ')
   local ok=1; [ "$rc" = "$1" ] || ok=0
@@ -80,4 +82,8 @@ setup; python3 - "$FAKE/cds.json" "$FAKE/cds2.json" <<'P'
 import json,sys; d=json.load(open(sys.argv[1])); d['items'][2]['metadata']['resourceVersion']='99'; json.dump(d,open(sys.argv[2],'w'))
 P
 check 1 no "the config definition is touched between the checks and the change"
+setup; rm "$FAKE/msrc" "$FAKE/mver"; check 1 no "federation marker missing: the release has not been applied with source installer"
+setup; echo profile > "$FAKE/msrc"; check 1 no "federation marker says profile"
+setup; echo 0.5.1 > "$FAKE/mver"; check 1 no "federation marker reports a version below the floor"
+setup; echo 0.5.2 > "$FAKE/mver"; check 0 yes "federation marker at exactly the floor: handed over"
 echo "== definition handover: $fails failing"; [ "$fails" = 0 ]

@@ -1100,7 +1100,13 @@ metadata:
 {{-   if not $kcDh.installerRelease -}}
 {{-     fail "childKrateo.keycloak.definitionHandover.enabled needs childKrateo.keycloak.definitionHandover.installerRelease: the name of the Helm release of the platform installer's objects in the child; it has no default" -}}
 {{-   end -}}
-{{-   $dhCfg := dict "cluster" $kcCluster "federationRelease" "sso-federation" "installerRelease" $kcDh.installerRelease "expected" $kcNode -}}
+{{/*  The federation release has to report, through its marker ConfigMap, that it has been applied with keycloak.source installer: the Job
+      reads that object (child-sso-federation-keycloak-source) and stops without it. Only releases from this version on render it. */}}
+{{-   $markerFloor := "0.5.2" -}}
+{{-   if semverCompare (printf "<%s" $markerFloor) $ck.ssoFederation.chart.version -}}
+{{-     fail (printf "childKrateo.keycloak.definitionHandover.enabled needs childKrateo.ssoFederation.chart.version %s or later: from that release child-sso-federation reports with the ConfigMap child-sso-federation-keycloak-source that it was applied with keycloak.source installer, and the handover Job reads it" $markerFloor) -}}
+{{-   end -}}
+{{-   $dhCfg := dict "cluster" $kcCluster "federationRelease" "sso-federation" "installerRelease" $kcDh.installerRelease "markerFloor" $markerFloor "expected" $kcNode -}}
 {{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.keycloakDefinitionHandover" (list $ $childNs $kcTools $dhCfg)) -}}
 {{- end -}}
 {{/* Service desk verification Job (childKrateo.serviceDesk.verifyRequest.id), applied INSIDE the child. */}}

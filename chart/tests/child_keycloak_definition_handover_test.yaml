@@ -53,6 +53,7 @@ tests:
     profile:
       childKrateo.keycloak.source: installer
       childKrateo.keycloak.installerSource.federationMinVersion: "0.6.0"
+      childKrateo.ssoFederation.chart.version: "0.6.0"
     asserts:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'keycloak-definition-handover'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: keycloak-handover-handover-[0-9a-f]{8}\n'}
@@ -61,6 +62,7 @@ tests:
     profile:
       childKrateo.keycloak.source: installer
       childKrateo.keycloak.installerSource.federationMinVersion: "0.6.0"
+      childKrateo.ssoFederation.chart.version: "0.6.0"
       childKrateo.keycloak.definitionHandover.enabled: true
     asserts:
       - failedTemplate:
@@ -78,6 +80,7 @@ tests:
     profile:
       childKrateo.keycloak.source: installer
       childKrateo.keycloak.installerSource.federationMinVersion: "0.6.0"
+      childKrateo.ssoFederation.chart.version: "0.6.0"
       childKrateo.keycloak.definitionHandover.enabled: true
       childKrateo.keycloak.definitionHandover.installerRelease: rel-one
     asserts:
@@ -91,6 +94,7 @@ tests:
     profile:
       childKrateo.keycloak.source: installer
       childKrateo.keycloak.installerSource.federationMinVersion: "0.6.0"
+      childKrateo.ssoFederation.chart.version: "0.6.0"
       childKrateo.keycloak.installerSource.clusterName: kc-db
       childKrateo.keycloak.installerSource.storageSize: 5Gi
       childKrateo.keycloak.definitionHandover.enabled: true
@@ -104,6 +108,7 @@ tests:
     profile:
       childKrateo.keycloak.source: installer
       childKrateo.keycloak.installerSource.federationMinVersion: "0.6.0"
+      childKrateo.ssoFederation.chart.version: "0.6.0"
       childKrateo.keycloak.definitionHandover.enabled: true
       childKrateo.keycloak.definitionHandover.installerRelease: rel-one
     asserts:
@@ -111,3 +116,25 @@ tests:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: keycloak-definition-handover\n  namespace: [^\n]*\nrules:\n(?: [^\n]*\n)* [^\n]*patch'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: keycloak-definition-handover\n  namespace: [^\n]*\nrules:\n(?: [^\n]*\n)* [^\n]*delete'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'ClusterRole\nmetadata:\n  name: keycloak-definition-handover'}
+  - it: the federation chart below the marker floor is refused, with a sentence
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.1"
+      childKrateo.ssoFederation.chart.version: "0.5.1"
+      childKrateo.keycloak.definitionHandover.enabled: true
+      childKrateo.keycloak.definitionHandover.installerRelease: rel-one
+    asserts:
+      - failedTemplate:
+          errorPattern: 'chart.version 0.5.2 or later.*child-sso-federation-keycloak-source'
+  - it: the Job reads the marker ConfigMap by name only, and is told the floor
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.5.2"
+      childKrateo.keycloak.definitionHandover.enabled: true
+      childKrateo.keycloak.definitionHandover.installerRelease: rel-one
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'resourceNames: \["child-sso-federation-keycloak-source", "keycloak-handover", "keycloak-definition-handover"\]\n    verbs: \["get"\]'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: MARKER_FLOOR, value: "0.5.2"'}

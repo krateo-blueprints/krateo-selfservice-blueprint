@@ -28,12 +28,21 @@
 # Env: NS, INSTALLER_RELEASE (the Helm release name of the installer's keycloak components), FED_RELEASE (child-sso-federation's release),
 #      EXPECTED (JSON), CLUSTER (default keycloak-db), SETTLE_SECONDS (default 300).
 set -euo pipefail
-: "${NS:?}" "${INSTALLER_RELEASE:?}" "${FED_RELEASE:?}" "${EXPECTED:?}"
+: "${NS:?}" "${INSTALLER_RELEASE:?}" "${FED_RELEASE:?}" "${EXPECTED:?}" "${MARKER_FLOOR:?}"
 CLUSTER="${CLUSTER:-keycloak-db}"; SETTLE_SECONDS="${SETTLE_SECONDS:-300}"
 CM=keycloak-definition-handover
 say() { echo "keycloak-definition-handover: $*"; }
 stop() { say "STOP, nothing changed: $*"; exit 1; }
 if kubectl get configmap "$CM" -n "$NS" >/dev/null 2>&1; then say "already done"; exit 0; fi
+
+# 0. the federation release has been applied with keycloak.source installer: it says so itself, in ONE ConfigMap read by name (no Helm
+# Secrets are read). Missing, another source, or a release below MARKER_FLOOR: STOP, nothing changed.
+msrc="$(kubectl get configmap child-sso-federation-keycloak-source -n "$NS" -o jsonpath='{.data.source}' 2>/dev/null || true)"
+mver="$(kubectl get configmap child-sso-federation-keycloak-source -n "$NS" -o jsonpath='{.data.chartVersion}' 2>/dev/null || true)"
+[ -n "$msrc" ] || stop "the ConfigMap child-sso-federation-keycloak-source is missing: the federation release has not been applied with keycloak.source installer"
+[ "$msrc" = installer ] || stop "the federation release reports keycloak.source '$msrc', not installer"
+[[ "$mver" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || stop "the federation release reports the version '$mver', which is not a version"
+[ "$(printf '%s\n%s\n' "$MARKER_FLOOR" "$mver" | sort -V | head -1)" = "$MARKER_FLOOR" ] || stop "the federation release reports $mver, below $MARKER_FLOOR"
 
 # 1. the verified copy
 res="$(kubectl get configmap keycloak-handover -n "$NS" -o jsonpath='{.data.result}' 2>/dev/null || true)"

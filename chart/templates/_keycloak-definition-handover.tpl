@@ -12,7 +12,7 @@ Namespaced rights only: reads and patches of the two applications and the defini
 {{- $cfg := index . 3 -}}
 {{- $script := $root.Files.Get "files/keycloak-definition-handover.sh" -}}
 {{- $expected := $cfg.expected | toJson -}}
-{{- $suffix := printf "%s%s%s%s%s" $script $expected $cfg.cluster $cfg.federationRelease $cfg.installerRelease | sha256sum | trunc 8 -}}
+{{- $suffix := printf "%s%s%s%s%s%s" $script $expected $cfg.cluster $cfg.federationRelease $cfg.installerRelease $cfg.markerFloor | sha256sum | trunc 8 -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -27,7 +27,11 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["configmaps"]
-    verbs: ["get", "create"]
+    resourceNames: ["child-sso-federation-keycloak-source", "keycloak-handover", "keycloak-definition-handover"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["get", "list"]
@@ -92,6 +96,7 @@ spec:
             - { name: CLUSTER, value: {{ $cfg.cluster | quote }} }
             - { name: INSTALLER_RELEASE, value: {{ $cfg.installerRelease | quote }} }
             - { name: FED_RELEASE, value: {{ $cfg.federationRelease | quote }} }
+            - { name: MARKER_FLOOR, value: {{ $cfg.markerFloor | quote }} }
             - name: EXPECTED
               value: {{ $expected | quote }}
           securityContext:
