@@ -53,16 +53,16 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.keycloak.source: installer
-      childKrateo.keycloak.installerSource.federationMinVersion: "0.6.0"
-      childKrateo.ssoFederation.chart.version: "0.6.0"
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.5.2"
     asserts:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'keycloak-definition-handover'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: keycloak-handover-handover-[0-9a-f]{8}\n'}
   - it: enabled without a release name is refused, with a sentence
     profile:
       childKrateo.keycloak.source: installer
-      childKrateo.keycloak.installerSource.federationMinVersion: "0.6.0"
-      childKrateo.ssoFederation.chart.version: "0.6.0"
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.5.2"
       childKrateo.keycloak.definitionHandover.enabled: true
     asserts:
       - failedTemplate:
@@ -78,8 +78,8 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.keycloak.source: installer
-      childKrateo.keycloak.installerSource.federationMinVersion: "0.6.0"
-      childKrateo.ssoFederation.chart.version: "0.6.0"
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.5.2"
       childKrateo.keycloak.definitionHandover.enabled: true
       childKrateo.keycloak.definitionHandover.installerRelease: rel-one
     asserts:
@@ -92,8 +92,8 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.keycloak.source: installer
-      childKrateo.keycloak.installerSource.federationMinVersion: "0.6.0"
-      childKrateo.ssoFederation.chart.version: "0.6.0"
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.5.2"
       childKrateo.keycloak.installerSource.clusterName: kc-db
       childKrateo.keycloak.installerSource.storageSize: 5Gi
       childKrateo.keycloak.definitionHandover.enabled: true
@@ -106,8 +106,8 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.keycloak.source: installer
-      childKrateo.keycloak.installerSource.federationMinVersion: "0.6.0"
-      childKrateo.ssoFederation.chart.version: "0.6.0"
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.5.2"
       childKrateo.keycloak.definitionHandover.enabled: true
       childKrateo.keycloak.definitionHandover.installerRelease: rel-one
     asserts:
