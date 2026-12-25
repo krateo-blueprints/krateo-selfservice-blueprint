@@ -1,2 +1,0 @@
-### Changed
-- **Incidents stay open on platforms without assistants.** While a platform's assistants are off, the child installer gets an empty analysis address for alert-provider (`componentValues.alert-provider.config.autopilotA2aUrl`): one open incident per alert, for a person, and no analysis. With the assistants on nothing is written, and the key is taken out of an installer object that had it, so a platform that gets assistants later uses the installer's address.
