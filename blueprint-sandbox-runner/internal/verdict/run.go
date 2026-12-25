@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -49,6 +50,7 @@ func Run(ctx context.Context, d Deps, c Config) error {
 	// An adapter-metered run needs the login. Its Secret volume is optional so that an absent Secret does not hold the pod in
 	// ContainerCreating until the Job's deadline: the check is made first, the cause is logged and the Job fails at once.
 	var creds Creds
+	hc := d.HTTP
 	if !c.HostMetered {
 		var err error
 		if creds, err = d.Creds(); err != nil {
@@ -56,6 +58,21 @@ func Run(ctx context.Context, d Deps, c Config) error {
 				d.Log.Error("credential missing: "+c.EndpointSecret+"/"+c.ResultNamespace, "runId", c.RunID, "error", err.Error())
 			}
 			return fmt.Errorf("no verdict can be asked: %w", err)
+		}
+		// With TLS on the connection is encrypted or there is none: a missing or unusable CA, or an address that is not https, stops the
+		// Job here, before anything is asked, and the call is never made over an open connection.
+		if c.TLS {
+			pool, err := LoadCA(c.CAFile)
+			if err != nil {
+				if errors.Is(err, ErrCertMissing) {
+					d.Log.Error("certificate missing: ca.crt of ConfigMap "+c.CAConfigMap+"/"+c.ResultNamespace, "runId", c.RunID, "error", err.Error())
+				}
+				return fmt.Errorf("no verdict can be asked, TLS is on: %w", err)
+			}
+			if !strings.HasPrefix(creds.ServerURL, "https://") {
+				return errors.New("no verdict can be asked: TLS is on and the endpoint secret key server-url is not an https address, so no call is made")
+			}
+			hc = TLSClient(d.HTTP, pool)
 		}
 	}
 	state, err := waitRunner(ctx, d, c)
@@ -77,11 +94,16 @@ func Run(ctx context.Context, d Deps, c Config) error {
 	var last error
 	for i := 1; i <= c.Attempts; i++ {
 		cctx, cancel := context.WithTimeout(ctx, c.CallTimeout)
-		out, err := Fetch(cctx, d.HTTP, creds, c.RunID, c.Blueprint, declared, c.Deadline)
+		out, err := Fetch(cctx, hc, creds, c.RunID, c.Blueprint, declared, c.Deadline)
 		cancel()
 		if err == nil {
 			d.Log.Info("verdict", "runId", c.RunID, "verdict", out.Verdict, "reason", out.Reason, "attempt", i)
 			return writeResult(ctx, d, c, out)
+		}
+		if c.TLS {
+			if refusal := TLSRefusal(err); refusal != nil {
+				err = refusal
+			}
 		}
 		last = err
 		d.Log.Warn("verdict call failed", "runId", c.RunID, "attempt", i, "of", c.Attempts, "error", err.Error())

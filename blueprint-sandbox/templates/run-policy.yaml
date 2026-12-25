@@ -45,6 +45,9 @@ skipBackgroundRequests is false for the same reason as in the tenant admin bindi
 {{- $sbx := .Values.sandboxNamespace }}
 {{- $pfx := .Values.runNamespacePrefix }}
 {{- $real := eq .Values.runner.mode "real" }}
+{{- /* TLS to ClickHouse (verdict.clickhouse.tls): off by default, and then nothing below is rendered. */}}
+{{- $tls := ((.Values.verdict.clickhouse | default dict).tls | default dict) }}
+{{- $tlsOn := and $real $tls.enabled }}
 {{- $typed := include "blueprint-sandbox.typedOn" . }}
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
@@ -345,6 +348,8 @@ spec:
     # Secret {{ .Values.verdict.endpointSecret }} mounted read-only; nothing of it is in the Job's env or in a policy. Only an
     # adapter-metered run gets the volume (a host-metered run reads no credential), and it is optional: with the Secret absent
     # the pod starts, logs "credential missing: <secret>/<namespace>" and exits 1 at once, instead of waiting in ContainerCreating.
+{{- /* With verdict.clickhouse.tls.enabled the CA ConfigMap is mounted the same way (optional: a missing one stops the program with an
+error that names the certificate, never the pod in ContainerCreating) and the Job is told to encrypt: no way back to http. */}}
     - name: verdictJob
       expression: >-
         [
@@ -383,13 +388,17 @@ spec:
                       dyn({"name": "CALL_TIMEOUT", "value": {{ .Values.verdict.callTimeoutSeconds | toString | quote }}}),
                       dyn({"name": "ATTEMPTS", "value": {{ .Values.verdict.attempts | toString | quote }}}),
                       dyn({"name": "RETRY_SECONDS", "value": {{ .Values.verdict.retrySeconds | toString | quote }}}),
-                      dyn({"name": "ENDPOINT_SECRET", "value": {{ .Values.verdict.endpointSecret | quote }}})
+                      dyn({"name": "ENDPOINT_SECRET", "value": {{ .Values.verdict.endpointSecret | quote }}}){{ if $tlsOn }},
+                      dyn({"name": "TLS_ENABLED", "value": "true"}),
+                      dyn({"name": "CA_FILE", "value": {{ printf "%s/ca.crt" ($tls.mountPath | default "/etc/clickhouse-ca") | quote }}}),
+                      dyn({"name": "CA_CONFIGMAP", "value": {{ $tls.caConfigMap | default "krateo-internal-ca" | quote }}})
+{{- end }}
                     ],
                     "resources": dyn({"requests": dyn({"cpu": "10m", "memory": "32Mi"}), "limits": dyn({"cpu": "200m", "memory": "128Mi"})}),
                     "securityContext": dyn({"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": dyn({"drop": ["ALL"]})}),
-                    "volumeMounts": variables.metering == "adapter" ? [dyn({"name": "clickhouse", "mountPath": "/clickhouse", "readOnly": true})] : dyn([])
+                    "volumeMounts": variables.metering == "adapter" ? [dyn({"name": "clickhouse", "mountPath": "/clickhouse", "readOnly": true}){{ if $tlsOn }}, dyn({"name": "clickhouse-ca", "mountPath": {{ $tls.mountPath | default "/etc/clickhouse-ca" | quote }}, "readOnly": true}){{ end }}] : dyn([])
                   })],
-                  "volumes": variables.metering == "adapter" ? [dyn({"name": "clickhouse", "secret": dyn({"secretName": {{ .Values.verdict.endpointSecret | quote }}, "defaultMode": dyn(288), "optional": true})})] : dyn([])
+                  "volumes": variables.metering == "adapter" ? [dyn({"name": "clickhouse", "secret": dyn({"secretName": {{ .Values.verdict.endpointSecret | quote }}, "defaultMode": dyn(288), "optional": true})}){{ if $tlsOn }}, dyn({"name": "clickhouse-ca", "configMap": dyn({"name": {{ $tls.caConfigMap | default "krateo-internal-ca" | quote }}, "defaultMode": dyn(292), "optional": true})}){{ end }}] : dyn([])
                 })
               })
             })

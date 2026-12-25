@@ -69,6 +69,25 @@ fail_set() { # <set> <reason> [detail for people, on stderr]
   emit "$1" failed "$2"
 }
 
+# cfg_error <label selector>: when a pod of this run cannot start because a Secret it reads is not in the scratch namespace, or lacks a key,
+# prints ONE sentence naming the Secret and the namespace and returns 0; else returns 1. Without it the pod sits in CreateContainerConfigError
+# until the timeout, and the timeout says nothing about why. Only the kubelet's message is read (a Secret name, never a value) and nothing is read
+# from a Secret: the pod's own status is enough.
+cfg_error() {
+  local msg name key
+  msg=$(k get pods -l "$1" -o json 2>/dev/null | jq -r '[.items[]? | (.status.containerStatuses[]?, .status.initContainerStatuses[]?) | select(.state.waiting.reason == "CreateContainerConfigError") | .state.waiting.message] | first // empty') || return 1
+  [ -n "$msg" ] || return 1
+  # The kubelet says either `secret "NAME" not found` or `couldn't find key KEY in Secret NAMESPACE/NAME`: two causes, two sentences.
+  key=$(sed -n "s/.*couldn't find key \([^ ]*\) in Secret.*/\1/p" <<<"$msg" | head -1)
+  name=$(sed -n 's/.*secret "\([^"]*\)" not found.*/\1/p; s/.*in Secret [^ \/]*\/\([^ ]*\).*/\1/p' <<<"$msg" | head -1)
+  [ -n "$name" ] || name=$(jq -r '.r.secretName // empty' "$CONFIG" 2>/dev/null)
+  if [ -n "$key" ]; then
+    printf 'the Secret %s in the scratch namespace %s has no key %s that the pod reads: add the key (README, Credentials), the pod cannot start without it\n' "${name:-with the read-only key}" "$NS" "$key"
+  else
+    printf 'the Secret %s is not in the scratch namespace %s: create it there (README, Credentials), the pod cannot start without it\n' "${name:-with the read-only key}" "$NS"
+  fi
+}
+
 # cleanup_run: delete this run's copy (Cluster first, then its ObjectStore) and prove the disks are gone. Always runs.
 cleanup_run() { # <set>
   local set=$1 name=$CURRENT_NAME rc=0 left
@@ -321,6 +340,7 @@ run_set_keycloak() {
   KC_JOB_TS=""; KC_JOB_LSN=""; KC_JOB_LINES=""
   while ! kc_ready "$name"; do
     kc_capture_job "$name"
+    if msg=$(cfg_error "cnpg.io/cluster=$name"); then fail_set $set restore "$msg"; return 1; fi
     if [ $(( $(now) - t0 )) -ge "$timeout" ]; then
       fail_set $set timeout "copy not Ready after ${timeout}s; phase: $(k get clusters.postgresql.cnpg.io "$name" -o jsonpath='{.status.phase}' 2>/dev/null)"
       k get pods -l "cnpg.io/cluster=$name" --no-headers 2>/dev/null | sed 's/^/restore-check-info pod /' || true
@@ -530,7 +550,17 @@ ch_start_pod() { # <name> <image>: apply the throwaway pod and wait for it; retu
         and ([.spec.volumes[]? | select(has("secret") or has("hostPath"))] | length == 0)' <<<"$pod" >/dev/null || return 1
   CH_POD=$1
   printf '%s' "$pod" | k apply -f - >/dev/null || return 1
-  k wait --for=condition=Ready "pod/$1" --timeout="${ready}s" >/dev/null 2>&1
+  # Waited for in slices, so that a pod that cannot read its Secret is told at once and not after ${ready}s (CH_CFG_ERR names the Secret and the namespace).
+  CH_CFG_ERR=""
+  local t0=$SECONDS
+  until k wait --for=condition=Ready "pod/$1" --timeout=5s >/dev/null 2>&1; do
+    if CH_CFG_ERR=$(cfg_error "$RUN_LABEL=$RUN_ID"); then return 1; fi
+    CH_CFG_ERR=""
+    [ $((SECONDS - t0)) -lt "$ready" ] || return 1
+  done
+}
+ch_pod_failed() { # <set> <detail when the pod was only slow>: a pod that could not read its Secret says so, whatever else is to say
+  if [ -n "${CH_CFG_ERR:-}" ]; then fail_set "$1" restore "$CH_CFG_ERR"; else fail_set "$1" timeout "$2"; fi
 }
 ch_meta_at() { # <read url glob or file> -> the first metadata line (path and JSON) on stdout; returns ch_sql's status
   printf "SELECT _path AS path, line FROM s3('%s','@@AK@@','@@SK@@','JSONAsString','line String') ORDER BY path DESC LIMIT 1 FORMAT JSONEachRow;\n" "$1" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err"
@@ -662,7 +692,7 @@ run_set_clickhouse() { # <set>
   rimg=$(ch_image "$rver")
   [ -n "$rimg" ] || { fail_set "$set" restore "no ClickHouse image is listed for the set"; return 1; }
   if ! ch_start_pod "$name" "$rimg"; then
-    fail_set "$set" timeout "the throwaway ClickHouse was not Ready after ${ready}s"
+    ch_pod_failed "$set" "the throwaway ClickHouse was not Ready after ${ready}s"
     k get pod "$name" --no-headers 2>/dev/null | sed 's/^/restore-check-info pod /' || true
     return 1
   fi
@@ -689,7 +719,7 @@ run_set_clickhouse() { # <set>
   if [ "$img" != "$rimg" ]; then   # another version than the reader: replace the pod
     k delete pod "$name" --wait=true --timeout=120s --ignore-not-found >/dev/null 2>&1 || true
     name="$name-r"; CURRENT_NAME=$name
-    if ! ch_start_pod "$name" "$img"; then fail_set "$set" timeout "the throwaway ClickHouse $rver was not Ready after ${ready}s"; return 1; fi
+    if ! ch_start_pod "$name" "$img"; then ch_pod_failed "$set" "the throwaway ClickHouse $rver was not Ready after ${ready}s"; return 1; fi
   fi
 
   # 4. Per table: create it from the backup's definition, stop its merges and row-TTL clean-up, then restore into it, so nothing changes
@@ -817,7 +847,7 @@ probe_set_clickhouse() { # <set>
   suffix=${RUN_ID##*-}; name="rc-$set-$suffix"; CURRENT_NAME=$name; CH_POD=$name
   rver=$(jq -r '.images | keys[]' <<<"$cfg" | sort -V | tail -1); rimg=$(ch_image "$rver")
   [ -n "$rimg" ] || { fail_set "$set" restore "no ClickHouse image is listed for the set"; return 1; }
-  if ! ch_start_pod "$name" "$rimg"; then fail_set "$set" timeout "the throwaway ClickHouse was not Ready after ${ready}s"; return 1; fi
+  if ! ch_start_pod "$name" "$rimg"; then ch_pod_failed "$set" "the throwaway ClickHouse was not Ready after ${ready}s"; return 1; fi
   ch_newest_backup || return 1
   target=$(jq -r --arg s "$set" '.rpoTargetSeconds[$s]' "$CONFIG")
   if [ "$RPO" -gt "$target" ]; then fail_set "$set" rpo_exceeded "the newest complete backup is $RPO s old, the limit is $target s"; return 3; fi

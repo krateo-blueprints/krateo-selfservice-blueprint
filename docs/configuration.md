@@ -283,7 +283,7 @@ Step-up sign-in. The child's `OIDCConfig` also carries authn's `spec.stepUp` (`a
 | `parent-sso-hook-secret` | the Secret in `krateo-system` holding that client's secret. |
 | `parent-sso-hook-secret-key` | the data key in that Secret. |
 | `parent-sso-step-up` | optional; `"true"` (the default) or `"false"`. Whether the child's OIDCConfig carries step-up settings (see below). Any other value fails the render. |
-| `parent-sso-step-up-flow-alias` | optional; alias of the parent realm's step-up browser flow, bound to every child's sign-in client. Default `krateo-portal-stepup`. Letters, digits, `.`, `_`, `-`. |
+| `parent-sso-step-up-flow-alias` | optional; alias of the parent realm's step-up browser flow, bound to every child's sign-in client. No default: with `parent-sso-step-up` on (the default) and no alias the render stops, naming both ways out (write this key, or set `parent-sso-step-up` to `"false"`); with step-up `"false"` and no alias the flow binding is not rendered. The installer writes the key from 0.3.1023 on. The flow is called krateo-portal-stepup-levels when the realm chart's stepUpLadder.realmFlow is on and krateo-portal-stepup when it is off; the wrong name never gets Ready, so whoever switches realmFlow changes this key in the same step. Letters, digits, `.`, `_`, `-`. |
 
 Every key is required once the switch is on; a missing or malformed one fails the render, naming it.
 
@@ -337,7 +337,7 @@ Both alerts select rows by `LogAttributes['tenant']`, the client key's `metadata
 | `parent-sso-hook-secret` | the Secret in `krateo-system` holding that client's secret. |
 | `parent-sso-hook-secret-key` | the data key in that Secret. |
 | `parent-sso-step-up` | optional; `"true"` (the default) or `"false"`. Whether the child's OIDCConfig carries step-up settings (see below). Any other value fails the render. |
-| `parent-sso-step-up-flow-alias` | optional; alias of the parent realm's step-up browser flow, bound to every child's sign-in client. Default `krateo-portal-stepup`. Letters, digits, `.`, `_`, `-`. |
+| `parent-sso-step-up-flow-alias` | optional; alias of the parent realm's step-up browser flow, bound to every child's sign-in client. No default: with `parent-sso-step-up` on (the default) and no alias the render stops, naming both ways out (write this key, or set `parent-sso-step-up` to `"false"`); with step-up `"false"` and no alias the flow binding is not rendered. The installer writes the key from 0.3.1023 on. The flow is called krateo-portal-stepup-levels when the realm chart's stepUpLadder.realmFlow is on and krateo-portal-stepup when it is off; the wrong name never gets Ready, so whoever switches realmFlow changes this key in the same step. Letters, digits, `.`, `_`, `-`. |
 
 Every key is required once the switch is on; a missing or malformed one fails the render, naming it.
 
