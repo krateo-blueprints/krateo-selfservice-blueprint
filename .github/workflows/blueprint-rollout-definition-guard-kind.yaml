@@ -1,0 +1,41 @@
+name: blueprint-rollout-definition-guard-kind
+
+# Live test of the optional definition delete guard (blueprint-rollout/hack/kind-definition-guard.sh) on a throw-away kind cluster with the real Kyverno the chart
+# targets (3.9.2 = v1.19.2) and the published core-provider and two tiny blueprints made by the script. The cluster lives and dies inside the script.
+# A planted fault (no guard installed) must turn the first row red.
+on:
+  pull_request:
+    paths:
+      - "blueprint-rollout/templates/definition-guard*.yaml"
+      - "blueprint-rollout/hack/kind-definition-guard.sh"
+      - ".github/workflows/blueprint-rollout-definition-guard-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Planted fault (no guard installed): the first row must go red
+        run: |
+          set -uo pipefail
+          if PLANT=1 ONLY=refuse bash blueprint-rollout/hack/kind-definition-guard.sh > "$RUNNER_TEMP/planted.txt" 2>&1; then echo "::error::the planted fault did not turn the test red"; exit 1; fi
+          grep -q "^FAIL delete a definition with 2 applications" "$RUNNER_TEMP/planted.txt" || { echo "::error::the planted run did not fail on the refusal row"; tail -n 30 "$RUNNER_TEMP/planted.txt"; exit 1; }
+
+      - name: Definition delete guard on kind with Kyverno v1.19.2 and core-provider
+        run: bash blueprint-rollout/hack/kind-definition-guard.sh

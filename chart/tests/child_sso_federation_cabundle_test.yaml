@@ -58,7 +58,7 @@ tests:
     profile:
       childKrateo.ssoFederation.openstack.caBundleRef: {name: corp-ca, key: ca.crt}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.77"\n  project: "dev"\n  caBundleRef:\n    kind: "ConfigMap"\n    name: "corp-ca"\n    key: "ca.crt"\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.82"\n  project: "dev"\n  caBundleRef:\n    kind: "ConfigMap"\n    name: "corp-ca"\n    key: "ca.crt"\n'}
   - it: a Secret is passed as a Secret
     documentSelector: {path: kind, value: Vcluster}
     profile:
