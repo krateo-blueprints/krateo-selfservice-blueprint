@@ -226,7 +226,10 @@ for n in load("ns").get("items",[]):
     # The ledger attributes LLM cost to the OWNER: the namespace label krateo.io/tenant-user, the same one
     # the selfservice chart renders as `owner` on the gateway key. No label, no owner, no metering.
     owner=(m.get("labels") or {}).get("krateo.io/tenant-user","")
-    if owner: credit_rows.append({"namespace":ns,"plan":plan,"created":m["creationTimestamp"],"owner":owner})
+    if owner:
+        crow={"namespace":ns,"plan":plan,"created":m["creationTimestamp"],"owner":owner}
+        if m.get("uid"): crow["namespaceUID"]=m["uid"]
+        credit_rows.append(crow)
     else: print("[reap] ns/%s: no krateo.io/tenant-user label -- its LLM credit is not metered" % ns,file=sys.stderr)
     dur=ann.get("trial.krateo.io/duration-hours") or ((override_hours(ns) or onboarding.get("trial-duration-hours")) if plan=="trial" else "")
     if not dur: continue

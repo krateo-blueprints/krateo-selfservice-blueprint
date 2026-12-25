@@ -56,10 +56,11 @@ func (f *RepoFetcher) client() *http.Client {
 	if f.Client != nil {
 		return f.Client
 	}
-	return &http.Client{Timeout: repoRequestTimeout, CheckRedirect: httpsOnlyRedirect}
+	return &http.Client{Timeout: repoRequestTimeout, CheckRedirect: HTTPSOnlyRedirect}
 }
 
-func httpsOnlyRedirect(req *http.Request, via []*http.Request) error {
+// HTTPSOnlyRedirect is the CheckRedirect of a client that may only follow https redirects, at most 5.
+func HTTPSOnlyRedirect(req *http.Request, via []*http.Request) error {
 	if req.URL.Scheme != "https" {
 		return fmt.Errorf("redirect to %s refused: only https is followed", req.URL.Scheme)
 	}

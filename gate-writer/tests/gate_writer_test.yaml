@@ -73,3 +73,38 @@ tests:
     template: templates/validate.yaml
     asserts:
       - failedTemplate: {errorPattern: 'roundDeadline must be at least clientTimeout'}
+  - it: the exempt groups reach the program, system:masters by default
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="GATE_EXEMPT_GROUPS")].value', value: '["system:masters"]'}
+  - it: two exempt groups reach the program
+    set: {enabled: true, exemptGroups: ["system:masters", "kubeadm:cluster-admins"]}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="GATE_EXEMPT_GROUPS")].value', value: '["system:masters","kubeadm:cluster-admins"]'}
+  - it: an exempt group with a quote is refused
+    set: {enabled: true, exemptGroups: ["a'b"]}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {}
+  - it: an exempt group with a backslash is refused
+    set: {enabled: true, exemptGroups: ['a\\b']}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {}
+  - it: a wildcard exempt group is refused
+    set: {enabled: true, exemptGroups: ["*"]}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {}
+  - it: an explicitly empty exempt list reaches the program as an empty list
+    set: {enabled: true, exemptGroups: []}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="GATE_EXEMPT_GROUPS")].value', value: '[]'}
+  - it: a group that starts with a slash is accepted
+    set: {enabled: true, exemptGroups: ["/platform/admins"]}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="GATE_EXEMPT_GROUPS")].value', value: '["/platform/admins"]'}

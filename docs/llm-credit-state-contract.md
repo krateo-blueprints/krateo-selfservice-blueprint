@@ -55,6 +55,7 @@ whole reaper is in practice mode it writes nothing, so nothing is removed.
 | `spentUsd` | number | required | USD spent by the owner in the window, rounded to 6 decimals. |
 | `allowanceUsd` | number | required | The allowance in USD that was compared against `spentUsd` (the plan's, or the admin override). |
 | `allowanceSource` | string | required | `plan` or `override`: where `allowanceUsd` came from. |
+| `namespaceUID` | string | optional | The UID of the namespace the entry was written for. A reader that knows the UID of its own namespace ignores an entry that names another one; the reaper starts a new entry when a namespace of the same name has a different UID. Absent in an entry written before the field existed. |
 | `checkedAt` | string | required | When the reaper last evaluated this tenant successfully. |
 | `usedUsd` | string | required | `spentUsd` as text with two decimals (`"3.20"`), for display. The block is evaluated with the unrounded `spentUsd`; `state` is the only truth for "used up". |
 | `usedAt` | string | required | When `usedUsd` was last published: it moves when `usedUsd` or `state` changes, or when the last value is an hour old, never on every pass. |

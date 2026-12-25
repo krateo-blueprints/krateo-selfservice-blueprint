@@ -501,10 +501,19 @@ the sandbox uses. Nothing of real mode is generated or rendered in `krateo-syste
   ClickHouse user `sandbox-reader`) is provisioned INTO that namespace by its owner, the krateo-observability chart (its value
   `sandboxVerdict.endpointSecret.namespace`); that chart does not create the namespace. This chart never copies the login.
   `server-url` is the ClickHouse HTTP endpoint, e.g. `http://krateo-clickstack-clickhouse-clickhouse-headless.krateo-system.svc:8123`.
-- `verdict.clickhouse` (`namespaceSelector`, `podSelector`, `port`) says where ClickHouse is, for the Job's egress. There is no
+- `verdict.clickhouse` (`namespaceSelector`, `podSelector`, `port`, optionally `ports` and `tls`) says where ClickHouse is, for the Job's egress. There is no
   default and real mode refuses to render without it. Example: `namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}`,
   `podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}` (`clickhouse.com/role: clickhouse-server` is stable
   too), `port: 8123`. `networkPolicy.apiServerCIDRs` and `networkPolicy.dnsCIDRs` are shared with the run namespaces.
+- `verdict.clickhouse.tls` (`enabled`, `port`, `mountPath`, `caConfigMap`; off by default, and then nothing of it is rendered) gives the
+  calls to ClickHouse a CA. With `enabled: true` the verdict Job mounts key `ca.crt` of the ConfigMap `caConfigMap` (default
+  `krateo-internal-ca`, in `verdict.namespace`, provisioned there by its owner like the Secret) read-only at `mountPath` (default
+  `/etc/clickhouse-ca`), and the Job only talks to ClickHouse over `https` with a certificate signed by that CA: `server-url` in the
+  Secret must then be an `https` address (the encrypted port, default 8443). The ConfigMap volume is optional, so a missing ConfigMap
+  does not hold the pod in ContainerCreating; the Job stops at once with `certificate missing: ca.crt of ConfigMap <name>/<namespace>`.
+  A CA file without a certificate, a certificate that this CA did not sign, one for another host name, and an `http` address stop the
+  Job too, each with one sentence of fixed text; there is no way back to an unencrypted call. The NetworkPolicy then allows `port` and
+  `tls.port` together (`ports`, a list, can name more; each port once), so the address can move from one to the other without a gap.
 
 1. It polls the runner Job (`krateo-sandbox`) until it is Complete or Failed. A Failed runner: it writes nothing and
    exits 0, so a failed run makes no call; the write-back reads the runner's reason.
@@ -558,7 +567,7 @@ and in `verdict.namespace`, and nowhere else. The controller therefore cannot cr
 **Network.** Four NetworkPolicies in `verdict.namespace` select the verdict pods (`krateo.io/sandbox-role: verdict`):
 `sandbox-verdict-default-deny` (ingress and egress, no rule), `sandbox-verdict-dns` (cluster DNS pods and `networkPolicy.dnsCIDRs`,
 UDP and TCP 53), `sandbox-verdict-apiserver` (`networkPolicy.apiServerCIDRs` on `networkPolicy.apiServerPorts`) and
-`sandbox-verdict-clickhouse` (the pods `verdict.clickhouse` selects, on its port). Nothing else is allowed.
+`sandbox-verdict-clickhouse` (the pods `verdict.clickhouse` selects, on its port, and on the encrypted port with `tls.enabled`). Nothing else is allowed.
 
 ### Isolation in real mode
 
