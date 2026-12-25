@@ -8,6 +8,8 @@
 #   the federation 0.6.0 upgrade removes its definitions (a step in which this Job moves nothing).
 #
 # Checks (all of them before any change):
+#   0. the federation release has been applied with keycloak.source installer: the ConfigMap child-sso-federation-keycloak-source (read by
+#      name) says installer and a chart version at or above MARKER_FLOOR; and every preflight Job of that release has ended;
 #   1. the ConfigMap keycloak-handover says result=moved (with the dump's sha256) or result=fresh: the verified database copy exists;
 #   2. the installer's definitions exist: one for a chart ending /keycloak at 0.14.0 or later (version compared as versions), Ready, not
 #      carrying the federation release's Helm annotations; and the config definition (chart ending /keycloak-config-kog), Ready. A definition
@@ -43,6 +45,12 @@ mver="$(kubectl get configmap child-sso-federation-keycloak-source -n "$NS" -o j
 [ "$msrc" = installer ] || stop "the federation release reports keycloak.source '$msrc', not installer"
 [[ "$mver" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || stop "the federation release reports the version '$mver', which is not a version"
 [ "$(printf '%s\n%s\n' "$MARKER_FLOOR" "$mver" | sort -V | head -1)" = "$MARKER_FLOOR" ] || stop "the federation release reports $mver, below $MARKER_FLOOR"
+
+# 0b. nobody of the federation release is still writing: Helm applies the marker together with the release's Job, so the marker alone does
+# not say it. Every preflight Job of the release must have ended (Complete or Failed). A Job that cannot be read counts as not ended.
+pj="$(kubectl get jobs.batch -n "$NS" -l csso.krateo.io/step=preflight -o json 2>/dev/null)" || stop "the preflight Jobs of the federation release could not be read"
+running="$(echo "$pj" | jq -r '[.items[] | select(([.status.conditions[]? | select((.type=="Complete" or .type=="Failed") and .status=="True")] | length) == 0) | .metadata.name] | join(" ")')"
+[ -z "$running" ] || stop "a preflight Job of the federation release has not ended: $running"
 
 # 1. the verified copy
 res="$(kubectl get configmap keycloak-handover -n "$NS" -o jsonpath='{.data.result}' 2>/dev/null || true)"

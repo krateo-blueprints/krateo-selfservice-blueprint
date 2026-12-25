@@ -16,6 +16,7 @@ the render refuses `enabled: true` without it.
 
 Every check runs before the first change, and any failed check stops the Job with nothing changed. It repairs nothing and deletes nothing.
 
+0. The federation release was applied with `keycloak.source: installer`: the ConfigMap `child-sso-federation-keycloak-source` (read by name) says so, with a chart version at or above the floor, and every preflight Job of that release has ended.
 1. The database handover Job has recorded `moved` or `fresh`.
 2. The installer's definitions exist and are Ready: the Keycloak chart at 0.14.0 or later (compared as versions) and the config definition.
 3. No definition of either chart is being deleted, and the Keycloak kind serves a version other than the placeholder `vacuum`.
@@ -29,7 +30,7 @@ settling, the UIDs are compared again and the result is written to the ConfigMap
 
 ## Order
 
-database copy, then this Job, then child-sso-federation 0.6.0 (which removes its own definitions). The Job moves nothing in a step in which a
+child-sso-federation applied with `keycloak.source: installer` (the floor release; it writes neither Keycloak object), then the database copy, then this Job, then child-sso-federation 0.6.0 (which removes its own definitions). The Job moves nothing in a step in which a
 definition is removed or changes version.
 
 Checked by `hack/check-definition-handover.sh` (every stop leaves zero changes) and `chart/tests/child_keycloak_definition_handover_test.yaml`.

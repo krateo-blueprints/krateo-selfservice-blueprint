@@ -19,6 +19,7 @@ case "$a" in
   "get configmap keycloak-handover"*) [ -s "$FAKE/hocm" ] && printf '%s' "$(cat "$FAKE/hocm")"; exit 0 ;;
   "get compositiondefinitions.core.krateo.io -n"*"-o json"*) if [ -e "$FAKE/cds2.json" ] && [ -e "$FAKE/seen" ]; then cat "$FAKE/cds2.json"; else touch "$FAKE/seen"; cat "$FAKE/cds.json"; fi ;;
   "get compositiondefinitions.core.krateo.io keycloak-config-kog"*) cat "$FAKE/keep" 2>/dev/null; exit 0 ;;
+  "get jobs.batch -n"*"csso.krateo.io/step=preflight"*) if [ -e "$FAKE/jobs.json" ]; then cat "$FAKE/jobs.json"; else echo '{"items":[{"metadata":{"name":"csso-preflight-1"},"status":{"conditions":[{"type":"Complete","status":"True"}]}}]}'; fi ;;
   "get crd keycloaks.composition.krateo.io"*) cat "$FAKE/crdvers" ;;
   "get keycloaks.composition.krateo.io keycloak"*"Ready"*) echo -n True ;;
   "get keycloaks.composition.krateo.io keycloak"*"metadata.uid"*) echo -n uid-app ;;
@@ -86,4 +87,7 @@ setup; rm "$FAKE/msrc" "$FAKE/mver"; check 1 no "federation marker missing: the 
 setup; echo profile > "$FAKE/msrc"; check 1 no "federation marker says profile"
 setup; echo 0.5.1 > "$FAKE/mver"; check 1 no "federation marker reports a version below the floor"
 setup; echo 0.5.2 > "$FAKE/mver"; check 0 yes "federation marker at exactly the floor: handed over"
+setup; echo '{"items":[{"metadata":{"name":"csso-preflight-2"},"status":{"active":1}}]}' > "$FAKE/jobs.json"; check 1 no "a preflight Job of the federation release is still running"
+setup; echo '{"items":[{"metadata":{"name":"csso-preflight-2"},"status":{}}]}' > "$FAKE/jobs.json"; check 1 no "a preflight Job of the federation release has not started yet"
+setup; echo '{"items":[{"metadata":{"name":"csso-preflight-0"},"status":{"conditions":[{"type":"Failed","status":"True"}]}},{"metadata":{"name":"csso-preflight-1"},"status":{"conditions":[{"type":"Complete","status":"True"}]}}]}' > "$FAKE/jobs.json"; check 0 yes "every preflight Job has ended (one failed, one complete): handed over"
 echo "== definition handover: $fails failing"; [ "$fails" = 0 ]

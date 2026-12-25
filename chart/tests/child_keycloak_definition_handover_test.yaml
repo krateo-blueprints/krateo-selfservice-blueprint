@@ -135,3 +135,13 @@ tests:
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'resourceNames: \["child-sso-federation-keycloak-source", "keycloak-handover", "keycloak-definition-handover"\]\n    verbs: \["get"\]'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: MARKER_FLOOR, value: "0.5.2"'}
+  - it: the Job's Role can read the preflight Jobs, read-only
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.5.2"
+      childKrateo.keycloak.definitionHandover.enabled: true
+      childKrateo.keycloak.definitionHandover.installerRelease: rel-one
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'apiGroups: \["batch"\]\n    resources: \["jobs"\]\n    verbs: \["get", "list"\]'}
