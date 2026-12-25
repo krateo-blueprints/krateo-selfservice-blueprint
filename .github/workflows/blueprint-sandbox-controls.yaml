@@ -164,4 +164,4 @@ jobs:
       - name: A kyverno that never answers ends the run red and names the case, with a control
         run: |
           set -euo pipefail
-          bash blueprint-sandbox/hack/kyverno-call-timeout-test.sh
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-sandbox/hack/kyverno-call-timeout-test.sh
