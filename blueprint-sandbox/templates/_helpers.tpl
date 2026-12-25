@@ -48,16 +48,51 @@ app.kubernetes.io/instance: sandbox-collector
 The API server egress rule body (the lines of one egress item), shared by the runner and the verdict policies. Called with
 (dict "root" . "who" "the runner").
   apiServerEgress address (default)  to apiServerCIDRs, on apiServerPorts; an empty list is refused.
+  apiServerEgress cilium  no item in the standard policy: a CiliumNetworkPolicy (helper blueprint-sandbox.apiServerCilium) selects the API server
+                        by entity (kube-apiserver) on apiServerPorts and nothing else. apiServerCIDRs must be empty; the cluster must serve
+                        cilium.io/v2 CiliumNetworkPolicy. This helper then renders nothing, so callers skip the item (include with the
+                        mode first: "blueprint-sandbox.apiServerMode").
   apiServerEgress port   the ports with NO `to`: any destination. For a network where the API server address is on every node (a
                         Cilium cluster such as OVH managed Kubernetes) and a NetworkPolicy ipBlock never selects it. apiServerPorts
                         must then be set to the API server's own port and must not list 443: a port without an address would open
                         that port to every destination, so the chart refuses it (the default apiServerPorts lists 443, so the
                         ports have to be set explicitly).
 */ -}}
+{{- define "blueprint-sandbox.apiServerMode" -}}
+{{- .Values.networkPolicy.apiServerEgress | default "address" -}}
+{{- end }}
+{{- /* The CiliumNetworkPolicy of one pod set, for networkPolicy.apiServerEgress cilium. Called with (dict "root" . "name" N "namespace" NS "selector" MATCHLABELS-or-EXPRESSIONS-YAML). */ -}}
+{{- define "blueprint-sandbox.apiServerCilium" -}}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ .name }}
+  namespace: {{ .namespace }}
+spec:
+  endpointSelector:
+    {{- .selector | nindent 4 }}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            {{- range .root.Values.networkPolicy.apiServerPorts }}
+            - {port: {{ . | quote }}, protocol: TCP}
+            {{- end }}
+{{- end }}
 {{- define "blueprint-sandbox.apiServerRule" -}}
 {{- $np := .root.Values.networkPolicy -}}
 {{- $mode := $np.apiServerEgress | default "address" -}}
-{{- if eq $mode "port" -}}
+{{- if eq $mode "cilium" -}}
+{{- if $np.apiServerCIDRs -}}
+{{- fail "blueprint-sandbox: networkPolicy.apiServerCIDRs must be empty with networkPolicy.apiServerEgress cilium: the rule selects the API server by entity, not by address. Use apiServerEgress address to name addresses" -}}
+{{- end -}}
+{{- if not $np.apiServerPorts -}}
+{{- fail "blueprint-sandbox: networkPolicy.apiServerEgress is cilium and networkPolicy.apiServerPorts is empty: list the API server's port" -}}
+{{- end -}}
+{{- if not (.root.Capabilities.APIVersions.Has "cilium.io/v2/CiliumNetworkPolicy") -}}
+{{- fail "blueprint-sandbox: networkPolicy.apiServerEgress cilium needs Cilium's CiliumNetworkPolicy CRD (cilium.io/v2), which this cluster does not serve. Use apiServerEgress address (or port), or install Cilium" -}}
+{{- end -}}
+{{- else if eq $mode "port" -}}
 {{- if not $np.apiServerPorts -}}
 {{- fail "blueprint-sandbox: networkPolicy.apiServerEgress is port and networkPolicy.apiServerPorts is empty: list the API server's own port, a rule without ports would allow everything" -}}
 {{- end -}}
@@ -74,8 +109,9 @@ The API server egress rule body (the lines of one egress item), shared by the ru
 {{- fail "blueprint-sandbox: runner.mode real needs networkPolicy.apiServerCIDRs (the API server's addresses): the runner and the verdict Job cannot work without them. Where the API server address cannot name it (it is on every node, so a NetworkPolicy ipBlock never selects it), set networkPolicy.apiServerEgress to port and networkPolicy.apiServerPorts to the API server's own port, without 443" -}}
 {{- end -}}
 {{- else -}}
-{{- fail "blueprint-sandbox: networkPolicy.apiServerEgress must be address or port" -}}
+{{- fail "blueprint-sandbox: networkPolicy.apiServerEgress must be address, port or cilium" -}}
 {{- end -}}
+{{- if ne $mode "cilium" -}}
 {{- if eq $mode "address" -}}
 to:
 {{- include "blueprint-sandbox.cidrPeers" $np.apiServerCIDRs | nindent 2 }}
@@ -83,6 +119,7 @@ to:
 ports:
 {{- range $np.apiServerPorts }}
   - {protocol: TCP, port: {{ . }}}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- /* DNS egress rule: the cluster DNS pods, and each CIDR in networkPolicy.dnsCIDRs (a node-local DNS cache answers on the node, not in a pod). */}}
