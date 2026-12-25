@@ -301,11 +301,12 @@ r=$(rec u20 expired)
 ok "an end for ScopeChanged: neither scope nor target_namespace (the values describe another role now)" eq "$(a scope <<<"$r")/$(a targetNamespace <<<"$r")/$(a scopeName <<<"$r")" ABSENT/ABSENT/ops
 ok "every record: scope_name on all; target_namespace never without scope" eq "$(sent | jq --arg s "$(K scope)" --arg t "$(K targetNamespace)" --arg n "$(K scopeName)" '[.[] | [.attributes[].key] | select((index($n) == null) or ((index($t) != null) and (index($s) == null)))] | length')" 0
 jq '.keys.scopeName = null' "$NAMES" > "$T/names-off.json"
-reset; grant g21 u21 5 '{"phase":"Requested"}' | setlist; AUDIT_NAMES="$T/names-off.json" run_audit; r=$(rec u21 requested)
+# (this case and the next one send records that the audit library's check must refuse on purpose: KEEP_SENT is unset for them, so tests/audit-schema.sh does not see them)
+reset; grant g21 u21 5 '{"phase":"Requested"}' | setlist; KEEP_SENT= AUDIT_NAMES="$T/names-off.json" run_audit; r=$(rec u21 requested)
 ok "scope_name set to null in the names file: left off, no attribute without a key" eq "$(jq -r '[.attributes[] | select(.key == null or .key == "krateo.audit.grant.scope_name")] | length' <<<"$r")/$(a scope <<<"$r")" 0/view
 
 echo "== a decision with no name on the grant (the policy was not in force): no acted_by, never a guess"
-reset; grant g18 u18 172800 '{"phase":"Denied"}' | setlist; run_audit; r=$(rec u18 denied)
+reset; grant g18 u18 172800 '{"phase":"Denied"}' | setlist; KEEP_SENT= run_audit; r=$(rec u18 denied)
 ok "no name: neither acted_by nor its source" eq "$(a actedBy <<<"$r")/$(a actedBySource <<<"$r")" ABSENT/ABSENT
 echo "== the controller's own name missing (a broken install): user.name absent, the gap marked"
 reset; grant g19 u19 5 '{"phase":"Requested"}' | setlist; SAVED_ACTOR=$AUDIT_ACTOR; AUDIT_ACTOR=""; run_audit

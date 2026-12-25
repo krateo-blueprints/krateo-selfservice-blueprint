@@ -9,6 +9,10 @@
 #   1. every record sent, for every step the controller writes, passes the check (exit 0 and no violation line);
 #   2. all five steps were really checked: request, approval, denial, withdrawal (revoke) and end (expiry);
 #   3. a planted broken record (the same record with its outcome removed) FAILS the check (exit 1), so a pass above means something.
+# Two cases of the suite send records that this check must refuse, on purpose, and tests/audit.sh does not keep them for it: a names file
+# with scope_name switched off (a record without a key the library requires on every grant step), and a decision whose grant names nobody
+# (the grant policy makes that state unreachable; the controller sends no acted_by, never a guess; the library has no marker for it on a
+# denial). They are listed in the output below so that nobody reads "all passed" as "all of the suite's records".
 # A violation line names a key and a reason, never a value, so printing it leaks nothing.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -26,6 +30,7 @@ echo "auditschema ${AUDIT_VERSION}"
 
 KEEP_SENT="$T/sent" bash "$HERE/tests/audit.sh" > "$T/audit.out" 2>&1 \
   || { echo "tests/audit.sh itself failed:"; tail -5 "$T/audit.out"; exit 2; }
+echo "not checked, on purpose: scope_name switched off in the names file; a denial whose grant names nobody (see the header of this script)"
 n=$(find "$T/sent" -name '*.json' | wc -l | tr -d ' ')
 [ "$n" -gt 0 ] && ok "$n OTLP requests kept from tests/audit.sh" || { bad "no OTLP request was kept"; exit 1; }
 
