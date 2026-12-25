@@ -2,8 +2,15 @@
 # Controls for the typed-values guard's CLI cases (tests/kyverno/values-cases.json and credential-cases.json): each mutant of the RENDERED
 # policy is one deliberate defect, and the cases must fail on it. A mutant that survives means no case watches that line. Run with the
 # kyverno CLI on PATH, from anywhere. A mutation that changes nothing, or that matches twice, is itself a failure (the text drifted from the
-# policy). Mutations are literal replacements (hack/mutate.py), not regular expressions.
+# policy). Shards: SHARD=<i>/<n> (default 0/1, all) runs the mutants whose position in this file is congruent to i modulo n; SHARD_JOB_INDEX
+# (set by the workflow) must equal i; LIST=1 prints every mutant. Every mutant and the whole shard print how long they took. Mutations are literal replacements (hack/mutate.py), not regular expressions.
 set -euo pipefail
+shard="${SHARD:-0/1}"; shard_i="${shard%/*}"; shard_n="${shard#*/}"
+case "$shard_i$shard_n" in ''|*[!0-9]*) echo "FAIL: SHARD must be <i>/<n>, got '$shard'"; exit 1;; esac
+[ "$shard_n" -ge 1 ] && [ "$shard_i" -lt "$shard_n" ] || { echo "FAIL: SHARD $shard is out of range"; exit 1; }
+[ -z "${SHARD_JOB_INDEX:-}" ] || [ "$SHARD_JOB_INDEX" = "$shard_i" ] || { echo "FAIL: this is job $SHARD_JOB_INDEX of the matrix but SHARD names shard $shard_i"; exit 1; }
+if [ "${LIST:-}" = 1 ]; then grep -E '^mutant "' "$0" | awk -F'"' '{printf "%d %s\n", NR-1, $2}'; exit 0; fi
+t0=$SECONDS
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cp -R "$here" "$work/chart"
@@ -16,11 +23,14 @@ run() { # <dir> -> exit status of the cases against the policy in <dir>
   python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/credential-cases.json" "$d" "$d/cred" >> "$d/out.txt" 2>&1 || return 1
 }
 run "$work" || { echo "FAIL: the cases do not pass on the unmutated policy"; cat "$work/out.txt"; exit 1; }
-n=0; bad=0
+echo "baseline: $((SECONDS - t0)) s"
+n=0; bad=0; ran=0
 mutant() { # <name> <old> <new>: every occurrence of the literal <old> becomes <new>
-  local name="$1" d="$work/m$n"; n=$((n+1)); mkdir -p "$d"
+  local name="$1" k="$n" d="$work/m$n" t1=$SECONDS; n=$((n+1))
+  [ $((k % shard_n)) = "$shard_i" ] || return 0
+  ran=$((ran+1)); mkdir -p "$d"
   if ! python3 "$here/hack/mutate.py" "$work/values-guard.yaml" "$d/values-guard.yaml" "$2" "$3"; then echo "FAIL  $name: the mutation does not apply"; bad=$((bad+1)); return; fi
-  if run "$d"; then echo "FAIL  $name: SURVIVED (every case still passes)"; bad=$((bad+1)); else echo "ok    $name: killed"; fi
+  if run "$d"; then echo "FAIL  $name: SURVIVED (every case still passes) ($((SECONDS - t1)) s)"; bad=$((bad+1)); else echo "ok    $name: killed ($((SECONDS - t1)) s)"; fi
 }
 mutant "a delegated credential may write the values" ' && !("krateo:principal:delegated" in variables.groups)' ''
 mutant "an item may start with & * ! ?"       '[^\s\[{,&*!?"'"'"'#][^\s\[{,]*' '[^\s\[{,"'"'"'#][^\s\[{,]*'
@@ -72,5 +82,7 @@ mutant "credential: parent key ignored"      'e.pk != "" ? e.pk : e.k' 'e.k'
 mutant "credential: apiKey needs no name"     '(api[-_]?key|private[-_]?key|access[-_]?key)$' '(zzz)$'
 mutant "credential: hex run is a name"        "!e.v.matches('^[a-f0-9]{16,}\$') && " ''
 mutant "credential: long run is a name"       "&& !(size(e.v) >= 32 && !e.v.contains('-') && !e.v.contains('.'))" ''
-echo "$n mutants, $bad survived"
+declared="$(grep -cE '^mutant "' "$0")"
+echo "shard $shard_i/$shard_n: $ran of $n mutants run, $bad survived, $((SECONDS - t0)) s in all"
+[ "$n" = "$declared" ] || { echo "FAIL: $n mutants were reached but the file declares $declared"; exit 1; }
 [ "$bad" = 0 ]

@@ -32,7 +32,6 @@ jobs:
       fail-fast: false
       matrix:
         script:
-          - blueprint-sandbox/hack/kyverno-values-controls.sh
           - blueprint-sandbox/hack/kyverno-typed-controls.sh
           - blueprint-rollout/hack/kyverno-typed-controls.sh
           - blueprint-rollout/hack/kyverno-install-controls.sh
@@ -100,3 +99,58 @@ jobs:
         run: |
           set -euo pipefail
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-rollout/hack/kyverno-gate-controls.sh
+
+  # The typed-values guard's controls also run in shards (49 mutants, every one in exactly one shard), the same way as the gate controls above. Every mutant
+  # and every shard print how long they took, so a slow one is seen by name in the log. Every kyverno call has a time limit (KYVERNO_CALL_TIMEOUT, 120 s).
+  values-controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Install the Kyverno CLI (checksum verified)
+        env:
+          KYVERNO_CLI_VERSION: v1.19.2
+        run: |
+          set -euo pipefail
+          f="kyverno-cli_${KYVERNO_CLI_VERSION}_linux_x86_64.tar.gz"
+          base="https://github.com/kyverno/kyverno/releases/download/${KYVERNO_CLI_VERSION}"
+          curl -fsSLO --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "${base}/${f}"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "${base}/checksums.txt" | grep " ${f}\$" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/kyverno" && tar -xzf "$f" -C "$RUNNER_TEMP/kyverno" kyverno
+
+      - name: Planted defects of the typed values (shard ${{ matrix.shard }})
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          SHARD_JOB_INDEX: ${{ strategy.job-index }}
+        run: |
+          set -euo pipefail
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-sandbox/hack/kyverno-values-controls.sh
+
+  # A kyverno call that never answers must end the run red within its limit and name the case (stand-ins for the CLI, so no download is needed).
+  call-timeout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: A kyverno that never answers ends the run red and names the case, with a control
+        run: |
+          set -euo pipefail
+          bash blueprint-sandbox/hack/kyverno-call-timeout-test.sh
