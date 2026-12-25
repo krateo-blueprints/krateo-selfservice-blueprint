@@ -884,8 +884,8 @@ jobs:
       - name: platform keys declared and documented
         run: python3 hack/check-platform-keys.py
 
-      # Authoritative. The statusDataTemplate the child's OpenStack component is registered with (chart/files/openstack-status-data.yaml) equals the one in the release it
-      # names (compositiondefinition-openstack.yaml), and that release is the registered OpenStack version. The self-test plants a wrong version and a wrong entry.
+      # Authoritative. The statusDataTemplate the child's OpenStack component is registered with (one file per version, chart/files/openstack-status-data/<version>.yaml) equals the one in the
+      # release it names (compositiondefinition-openstack.yaml), and the registered OpenStack version has a file. The self-test plants a wrong version, a wrong entry and a missing file.
       - name: openstack status data equals its release (hack/check-openstack-status-data.py)
         run: |
           python3 hack/check-openstack-status-data.py
