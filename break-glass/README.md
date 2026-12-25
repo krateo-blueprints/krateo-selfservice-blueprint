@@ -488,5 +488,7 @@ Every visible text of the admin page and of the request form has a catalogue key
 `krateo.io/nav-label-key` annotation), so the portal shows the person's language and falls back to the English text where its catalogue has
 no entry. The approver groups and the row's values are passed as parameters (`subtitleParams`, `noticeParams`, `titleParams`,
 `messageParams`). The menu entry and the header title carry their key only while `portal.nav.label` is the default, so a label an
-installation changed is shown as written. `tests/translation-keys.txt` is the list of keys the chart uses (`tests/filters.sh` keeps it equal
+installation changed is shown as written. The groups parameter joins the group names with a comma (the English fallback text joins them with "or"). `tests/translation-keys.txt` is the list of keys the chart uses (`tests/filters.sh` keeps it equal
 to the render); the English and Italian texts live in the frontend's catalogue. The "Access" cell's line for an Active grant ("Through the access gateway only") is built by the list RESTAction and carries `app.breakglass.access.gateway`.
+
+**Which frontend.** The widget schemas of every frontend version this chart supports (1.8.222 or later) already carry `titleKey`, `subtitleKey`, `labelKey`, `descriptionKey`, `messageKey`, `okLabelKey`, `successMessageKey`, `noticeKey`, `stringValueKey` and the `*Params` fields (read in the widget schemas of 1.8.222, 1.8.237 and 1.8.243), so nothing is refused; a catalogue without an entry for a key shows the English text. The Italian texts of these keys are in the frontend catalogue from 1.8.244.

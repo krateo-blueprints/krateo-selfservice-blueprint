@@ -351,3 +351,17 @@ tests:
       - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'stringValueKey:"app.breakglass.access.gateway"'}
       - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'stringValueKey:\("app.breakglass.phase." \+ .phase\)'}
       - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'app.breakglass.reads-secrets.yes'}
+
+  - it: joins two approver groups with a comma in the parameter and with "or" in the English fallback
+    template: templates/portal/widgets.yaml
+    set:
+      adminGroups: [admins, reviewers]
+    asserts:
+      - documentSelector: {path: metadata.name, value: breakglass-header}
+        equal: {path: spec.widgetData.subtitleParams, value: {groups: "admins, reviewers"}}
+      - documentSelector: {path: metadata.name, value: breakglass-header}
+        matchRegex: {path: spec.widgetData.subtitle, pattern: 'different member of admins or reviewers'}
+      - documentSelector: {path: metadata.name, value: breakglass-request-form}
+        equal: {path: spec.widgetData.noticeParams, value: {groups: "admins, reviewers"}}
+      - documentSelector: {path: metadata.name, value: breakglass-request-form}
+        matchRegex: {path: spec.widgetData.notice, pattern: 'different member of admins or reviewers'}
