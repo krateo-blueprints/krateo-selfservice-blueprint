@@ -414,3 +414,30 @@ func hasReason(fs []Finding, reason string) bool {
 	}
 	return false
 }
+
+// the policy update succeeds and the binding step after it fails: the gate is in force, so it is counted, and the round says why it stopped
+func TestPolicyWrittenThenBindingFailsCountsTheWriteAndNamesTheBinding(t *testing.T) {
+	ctx := context.Background()
+	c := capJSON("decommission", "urn:krateo:loa:2")
+	cs, w := cluster(t, 3, map[string]map[string]string{"alpha": approval(gateJSON(c))})
+	// every read of a binding works until the policy of slot 1 carries the gate; from then on it fails, so only the step after the policy update breaks
+	cs.PrependReactor("get", "validatingadmissionpolicybindings", func(k8stesting.Action) (bool, runtime.Object, error) {
+		v, err := cs.Tracker().Get(admv1.SchemeGroupVersion.WithResource("validatingadmissionpolicies"), "", SlotName(1))
+		if err == nil {
+			if p, ok := v.(*admv1.ValidatingAdmissionPolicy); ok && p.Annotations[AnnOwner] != "" {
+				return true, nil, errors.New("the binding read was refused")
+			}
+		}
+		return false, nil, nil
+	})
+	rd := w.Reconcile(ctx)
+	if slotOwner(t, cs, 1) != "alpha/decommission" {
+		t.Fatal("the policy was not written; the test does not reach the step after it")
+	}
+	if rd.Wrote != 1 {
+		t.Fatalf("the policy is written and in force, so wrote must be 1: %+v", rd)
+	}
+	if !strings.Contains(rd.Abstained, "binding") {
+		t.Fatalf("the round must name the binding: %+v", rd)
+	}
+}
