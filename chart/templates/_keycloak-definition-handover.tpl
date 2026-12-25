@@ -79,9 +79,14 @@ kind: Job
 metadata:
   name: keycloak-definition-handover-{{ $suffix }}
   namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: keycloak-definition-handover
 spec:
   backoffLimit: 6
   template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: keycloak-definition-handover
     spec:
       serviceAccountName: keycloak-definition-handover
       restartPolicy: Never

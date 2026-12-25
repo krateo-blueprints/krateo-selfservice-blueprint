@@ -91,6 +91,7 @@ tests:
       childKrateo.keycloak.definitionHandover.installerRelease: rel-one
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: Job\nmetadata:\n  name: keycloak-definition-handover-[0-9a-f]{8}\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: keycloak-definition-handover\n    spec:\n      serviceAccountName: keycloak-definition-handover'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: INSTALLER_RELEASE, value: "rel-one"'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: FED_RELEASE, value: "sso-federation"'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: CLUSTER, value: "keycloak-db"'}
