@@ -70,6 +70,8 @@ spec:
   attributes:
     "pkce.code.challenge.method": "S256"
     "post.logout.redirect.uris": {{ $sso.postLogoutRedirectURI | quote }}
+    "oauth2.device.authorization.grant.enabled": "false"
+    "oidc.ciba.grant.enabled": "false"
   protocolMappers:
     - name: groups
       protocol: openid-connect
@@ -169,6 +171,8 @@ spec:
     "backchannel.logout.url": {{ $os.backchannelLogoutURL | quote }}
     "backchannel.logout.session.required": "true"
     "backchannel.logout.revoke.offline.tokens": "false"
+    "oauth2.device.authorization.grant.enabled": "false"
+    "oidc.ciba.grant.enabled": "false"
   protocolMappers:
     - name: groups
       protocol: openid-connect
