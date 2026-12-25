@@ -1,0 +1,2 @@
+### Changed
+- **The sign-in clients the chart creates in the platform's Keycloak switch off the device authorization grant and the CIBA grant.** Both the portal's client and, where OpenStack sign-in is on, the OpenStack client carry the attributes `oauth2.device.authorization.grant.enabled` and `oidc.ciba.grant.enabled` set to `"false"`. The attributes are read by keycloak-provider-kog 0.28.1 and later.
