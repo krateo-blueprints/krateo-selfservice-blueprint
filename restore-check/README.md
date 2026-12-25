@@ -234,8 +234,9 @@ scratch namespace, where the copy's pod reads it, and the release namespace, whe
 namespaced). With `s3Reader.externalSecret.enabled`, the chart renders an ExternalSecret in each of them, from two remote keys in the store you
 name (`store.kind`, `store.name`, `remoteKeys`). Without it, create the Secret in both namespaces yourself. When it is missing, the run says
 so at once, in one sentence naming the Secret and the namespace (never a value): the inventory step prints `the read-only key is empty: the
-Secret ... is not in the namespace ..., or it lacks the keys ...` and ends, and the run of a copy whose pod cannot read it fails the set with
-reason `restore` and `the Secret ... is not in the scratch namespace ..., or it lacks a key the pod reads`, instead of waiting for the timeout.
+Secret ... is not in the namespace ..., or it has neither of the keys ...` (or, when the Secret is there and one key is not, `... has no key K`)
+and ends, and the run of a copy whose pod cannot read it fails the set with reason `restore` and either `the Secret ... is not in the scratch
+namespace ...` or `the Secret ... in the scratch namespace ... has no key K that the pod reads`, instead of waiting for the timeout.
 
 Some secret managers store each secret as a JSON object. Without a property the whole object is read, so a credential that is one field of such an object needs `s3Reader.externalSecret.remoteProperties.accessKeyId` / `.secretAccessKey` (a `remoteRef.property`). With External Secrets 2.14.0 and the `ovh` provider the property is a gjson path, so a `.` or other path character in a field name has a special meaning (hyphens are fine: `access-key-id`); a property that does not exist makes the sync fail; with no property the provider returns the whole object as JSON. Other providers differ: check yours. Unset, no `property` is rendered. Both may name fields of the same remote key.
 

@@ -100,7 +100,10 @@ tests:
           content: {name: SRC_CREDENTIAL_NAMESPACE, value: restore-check-system}
       - contains:
           path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
-          content: {name: SRC_CREDENTIAL_KEYS, value: ACCESS_KEY_ID and ACCESS_SECRET_KEY}
+          content: {name: SRC_CREDENTIAL_ID_KEY, value: ACCESS_KEY_ID}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
+          content: {name: SRC_CREDENTIAL_SECRET_KEY, value: ACCESS_SECRET_KEY}
   - it: the inventory step carries no value of the credential and the main container only reads its result
     documentIndex: 0
     asserts:

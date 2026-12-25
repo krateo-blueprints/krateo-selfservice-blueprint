@@ -74,12 +74,18 @@ fail_set() { # <set> <reason> [detail for people, on stderr]
 # until the timeout, and the timeout says nothing about why. Only the kubelet's message is read (a Secret name, never a value) and nothing is read
 # from a Secret: the pod's own status is enough.
 cfg_error() {
-  local msg name
+  local msg name key
   msg=$(k get pods -l "$1" -o json 2>/dev/null | jq -r '[.items[]? | (.status.containerStatuses[]?, .status.initContainerStatuses[]?) | select(.state.waiting.reason == "CreateContainerConfigError") | .state.waiting.message] | first // empty') || return 1
   [ -n "$msg" ] || return 1
+  # The kubelet says either `secret "NAME" not found` or `couldn't find key KEY in Secret NAMESPACE/NAME`: two causes, two sentences.
+  key=$(sed -n "s/.*couldn't find key \([^ ]*\) in Secret.*/\1/p" <<<"$msg" | head -1)
   name=$(sed -n 's/.*secret "\([^"]*\)" not found.*/\1/p; s/.*in Secret [^ \/]*\/\([^ ]*\).*/\1/p' <<<"$msg" | head -1)
   [ -n "$name" ] || name=$(jq -r '.r.secretName // empty' "$CONFIG" 2>/dev/null)
-  printf 'the Secret %s is not in the scratch namespace %s, or it lacks a key the pod reads: create it there (README, Credentials), the pod cannot start without it\n' "${name:-with the read-only key}" "$NS"
+  if [ -n "$key" ]; then
+    printf 'the Secret %s in the scratch namespace %s has no key %s that the pod reads: add the key (README, Credentials), the pod cannot start without it\n' "${name:-with the read-only key}" "$NS" "$key"
+  else
+    printf 'the Secret %s is not in the scratch namespace %s: create it there (README, Credentials), the pod cannot start without it\n' "${name:-with the read-only key}" "$NS"
+  fi
 }
 
 # cleanup_run: delete this run's copy (Cluster first, then its ObjectStore) and prove the disks are gone. Always runs.

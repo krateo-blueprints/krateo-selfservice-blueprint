@@ -62,7 +62,8 @@ spec:
                        are names, never a value). */}}
                 - {name: SRC_CREDENTIAL_SECRET, value: {{ $.Values.s3Reader.secretName | quote }}}
                 - {name: SRC_CREDENTIAL_NAMESPACE, value: {{ $.Release.Namespace | quote }}}
-                - {name: SRC_CREDENTIAL_KEYS, value: {{ printf "%s and %s" $.Values.s3Reader.accessKeyIdKey $.Values.s3Reader.secretAccessKeyKey | quote }}}
+                - {name: SRC_CREDENTIAL_ID_KEY, value: {{ $.Values.s3Reader.accessKeyIdKey | quote }}}
+                - {name: SRC_CREDENTIAL_SECRET_KEY, value: {{ $.Values.s3Reader.secretAccessKeyKey | quote }}}
                 - name: SRC_ACCESS_KEY_ID
                   valueFrom:
                     secretKeyRef: {name: {{ $.Values.s3Reader.secretName | quote }}, key: {{ $.Values.s3Reader.accessKeyIdKey | quote }}, optional: true}
