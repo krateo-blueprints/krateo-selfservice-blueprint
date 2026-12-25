@@ -15,6 +15,7 @@ case "$a" in
   *"get configmap gate-writer-status"*) f=status;;
   *"get configmap gate-writer-releases"*) f=releases;;
   *"get validatingadmissionpolicy "*) f="slot-${a##*validatingadmissionpolicy }"; f="${f%% *}";;
+  *"get configmaps -l krateo.io/purpose=console-state"*) f=consoles;;
   *"get configmaps"*) f=records;;
 esac
 if [ -f "$FIX/$f.fail" ]; then cat "$FIX/$f.fail" >&2; exit 1; fi
@@ -23,12 +24,16 @@ echo "Error from server (NotFound): $f not found" >&2; exit 1
 K
 chmod +x "$work/bin/kubectl"
 export FIX="$work/fix" KUBECTL="$work/bin/kubectl" WORK_DIR="$work/w" EVALUATE_JQ="$files/evaluate.jq" GW_NS=gw SLOTS=3 NOW_EPOCH=1800000000 RUN_ID=run-1 STALE_AFTER=300
+export LEVELS_JSON='{"urn:krateo:loa:2":{"acr":"gold","group":"g"}}'; echo '{"items":[]}' > "$work/fix/consoles.json"
 run() { bash "$files/check.sh" 2>"$work/err"; }
 status_ok() { echo '{"data":{"status":"{\"at\":\"2027-01-15T07:59:30Z\",\"abstained\":\"\",\"abstainingSince\":\"\",\"missing\":0,\"findings\":[]}"}}' > $FIX/status.json; }
 slots3() { for i in 01 02 03; do echo "{\"metadata\":{\"annotations\":{\"krateo.io/gate-owner\":\"${1:-}\"}}}" > "$FIX/slot-krateo-bp-gate-slot-$i.json"; done; }
-rec() { # name gate
-  jq -nc --arg g "$2" '{items:[{metadata:{name:("blueprint-record-"+$ARGS.positional[0])},data:{"approved.digest":"sha256:x","approved.gate":$g}}]}' --args "$1" > $FIX/records.json; }
-G='[{"capability":"web-delete"}]'
+rec() { # name gate [console]
+  jq -nc --arg g "$2" --arg c "${3:-}" '{items:[{metadata:{name:("blueprint-record-"+$ARGS.positional[0])},data:({"approved.digest":"sha256:x","approved.gate":$g} + (if $c != "" then {"approved.console":$c} else {} end))}]}' --args "$1" > $FIX/records.json; }
+vcl() { # the console strings as JSON text, or empty for an object with no data; the object carries a secret-like extra key that must never be read
+  jq -nc --arg a "$1" '{items:[{metadata:{namespace:"krateo-system",name:"tenant-a-a-console-state",labels:{"krateo.io/purpose":"console-state","selfservice.krateo.io/customer-namespace":"tenant-a","selfservice.krateo.io/cluster":"a"}},
+    data:((if $a != "" then ($a | (try fromjson catch {found:$a})) else {} end) + {secret:"PLANTED-SECRET-VALUE"})}]}' > $FIX/consoles.json; }
+G='[{"capability":"web-delete"}]'; C='{"clientId":"horizon","requiresAcr":"urn:krateo:loa:2"}'
 line() { jq -c "select(.event == \"$1\")" | head -1; }
 
 status_ok; slots3 ""; echo '{"data":{}}' > $FIX/releases.json; rec web "$G"
@@ -113,6 +118,41 @@ echo "Error from server (Forbidden)" > "$FIX/slot-krateo-bp-gate-slot-03.fail"
 out=$(run); check "an unreadable slot gives an unreadable comparison" "$(echo "$out" | line krateo.gate.record | jq -c .result)" '"unreadable"'
 rm "$FIX/slot-krateo-bp-gate-slot-03.fail"
 
+# the consoles (the state of the customer's last render: the objects have no time of their own)
+state() { run | line krateo.gate.console | jq -c .state; }
+rec web "$G" "$C"
+vcl '{"clientId":"c","found":"yes","written":"gold","confirmed":"gold"}';            check "console: confirmed at the required level is ok" "$(state)" '"ok"'
+vcl '{"clientId":"c","found":"none","written":"","confirmed":""}';                   check "console: no labelled client is clientMissing" "$(state)" '"clientMissing"'
+vcl '{"clientId":"c","found":"many","written":"","confirmed":""}';                   check "console: two labelled clients are clientAmbiguous" "$(state)" '"clientAmbiguous"'
+vcl '{"clientId":"c","found":"mismatch","written":"","confirmed":""}';               check "console: another client id is clientMismatch" "$(state)" '"clientMismatch"'
+vcl '{"clientId":"c","found":"yes","written":"off","confirmed":"off"}';              check "console: off is levelDiffers" "$(state)" '"levelDiffers"'
+vcl '{"clientId":"c","found":"yes","written":"silver","confirmed":"silver"}';        check "console: another level is levelDiffers" "$(state)" '"levelDiffers"'
+vcl '{"clientId":"c","found":"yes","written":"gold","confirmed":"not confirmed"}';   check "console: written but not confirmed is notConfirmed, never ok" "$(state)" '"notConfirmed"'
+vcl '';                                                                              check "console: an object with no data is unreadable, never ok" "$(state)" '"unreadable"'
+vcl 'not json {';                                                                    check "console: a found that is none of the four values is unreadable, never ok" "$(state)" '"unreadable"'
+vcl '{"clientId":"c","found":"maybe"}';                                              check "console: an unknown found is unreadable, never ok" "$(state)" '"unreadable"'
+rec web "$G" '{"clientId":"horizon","requiresAcr":"urn:other"}'; vcl '{"clientId":"c","found":"yes","written":"gold","confirmed":"gold"}'
+check "console: a level the platform does not know is unknownLevel" "$(state)" '"unknownLevel"'
+rec web "$G" "$C"
+# the run line sums the consoles up, one line per run
+vcl '{"clientId":"c","found":"none","written":"","confirmed":""}'; out=$(run)
+check "the run line counts a console that is not ok" "$(echo "$out" | line krateo.gate.run | jq -c '[.consoleNotOk,.consoleNotConfirmed]')" '[1,0]'
+vcl '{"clientId":"c","found":"yes","written":"gold","confirmed":"not confirmed"}'; out=$(run)
+check "the run line counts a console that is not confirmed" "$(echo "$out" | line krateo.gate.run | jq -c '[.consoleNotOk,.consoleNotConfirmed]')" '[0,1]'
+echo "Error from server (Forbidden)" > $FIX/consoles.fail
+check "console: the console-state list cannot be read is unreadable" "$(state)" '"unreadable"'
+out=$(run); check "and the run says unknown, with unreadable" "$(echo "$out" | line krateo.gate.run | jq -c '[.result,.unreadable]')" '["unknown",true]'
+rm $FIX/consoles.fail; echo '{"items":[]}' > $FIX/consoles.json
+check "console: no console-state object is notVisible, never ok" "$(state)" '"notVisible"'
+# a record without a console has no console line
+rec web "$G" ""; vcl '{"clientId":"c","found":"yes","written":"gold","confirmed":"gold"}'
+check "no console in the record, no console line" "$(run | grep -c krateo.gate.console || true)" '0'
+
+# nothing else of an object is ever printed
+rec web "$G" "$C"; vcl '{"clientId":"c","found":"yes","written":"gold","confirmed":"gold"}'
+check "a secret in a console-state object appears nowhere in the output or the errors" "$( (run; cat "$work/err") 2>&1 | grep -c PLANTED-SECRET-VALUE || true)" '0'
+rec web "$G" ""; vcl ""; echo '{"items":[]}' > $FIX/consoles.json
+
 # planted controls: a changed program must be caught by the cases above
 plant() { # name sed-expression; the case below is run against the changed program and must come out different
   sed "$2" "$files/evaluate.jq" > "$work/planted.jq"
@@ -138,5 +178,14 @@ plant_one "a stale status is read as ok" 's/\$age == null or \$age > \$staleAfte
 plant_one "a status from the future is read as ok" 's/ or \$age < -60//'
 plant_one "an invalid declaration is read as no gate" 's/select((declaration).ok | not)/select(false)/'
 plant_one "missing slots are not counted by the check" 's/(\$in.slots | map(select(.read == "missing")) | length) as \$missOwn/0 as $missOwn/'
+plant_console() { # a changed console rule must be caught
+  sed "$2" "$files/evaluate.jq" > "$work/planted.jq"
+  if cmp -s "$files/evaluate.jq" "$work/planted.jq"; then echo "FAIL control $1: the change did not apply"; fail=1; return; fi
+  rec web "$G" "$C"; vcl '{"clientId":"c","found":"none","written":"","confirmed":""}'
+  got=$(EVALUATE_JQ="$work/planted.jq" bash "$files/check.sh" 2>/dev/null | line krateo.gate.console | jq -c .state)
+  if [ "$got" = '"clientMissing"' ]; then echo "FAIL control $1 survived"; fail=1; else echo "ok   control $1 killed"; fi
+  status_ok; rec web "$G"; slots3 ""
+}
+plant_console "a missing client is read as ok" 's/elif (\$c.found \/\/ "") == "none" then "clientMissing"/elif ($c.found \/\/ "") == "none" then "ok"/'
 plant "a gate in no slot is read as placed" 's/else "notPlaced" end/else "placed" end/'
 exit $fail

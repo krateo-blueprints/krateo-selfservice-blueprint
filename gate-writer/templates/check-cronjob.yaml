@@ -41,6 +41,8 @@ spec:
                 - {name: WORK_DIR, value: /work}
                 - {name: GW_NS, value: {{ .Release.Namespace | quote }}}
                 - {name: REC_NS, value: {{ .Values.recordNamespace | quote }}}
+                - {name: CONSOLE_NS, value: {{ $c.consoleNamespace | quote }}}
+                - {name: LEVELS_JSON, value: {{ include "gate-writer.levels" . | quote }}}
                 - {name: REC_PREFIX, value: {{ .Values.recordPrefix | quote }}}
                 - {name: SLOTS, value: {{ .Values.slots | quote }}}
                 - {name: STALE_AFTER, value: {{ $c.staleAfterSeconds | int | quote }}}
