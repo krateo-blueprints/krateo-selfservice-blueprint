@@ -231,6 +231,58 @@ tests:
           path: spec.variables[?(@.name == "verdictJob")].expression
           pattern: '"args"'
 
+  - it: with TLS off the verdict Job has no CA mount and no TLS env at all
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: 'TLS_ENABLED|CA_FILE|CA_CONFIGMAP|clickhouse-ca|krateo-internal-ca'
+
+  - it: with TLS on the CA ConfigMap is mounted optional and read-only, and the Job is told to encrypt
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+      verdict.clickhouse.tls.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"volumes": variables.metering == "adapter" \? \[dyn\(\{"name": "clickhouse", "secret": dyn\(\{"secretName": "clickhouse-sandbox-endpoint", "defaultMode": dyn\(288\), "optional": true\}\)\}\), dyn\(\{"name": "clickhouse-ca", "configMap": dyn\(\{"name": "krateo-internal-ca", "defaultMode": dyn\(292\), "optional": true\}\)\}\)\] : dyn\(\[\]\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"volumeMounts": variables.metering == "adapter" \? \[dyn\(\{"name": "clickhouse", "mountPath": "/clickhouse", "readOnly": true\}\), dyn\(\{"name": "clickhouse-ca", "mountPath": "/etc/clickhouse-ca", "readOnly": true\}\)\] : dyn\(\[\]\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "TLS_ENABLED", "value": "true"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "CA_FILE", "value": "/etc/clickhouse-ca/ca.crt"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "CA_CONFIGMAP", "value": "krateo-internal-ca"'
+
+  - it: follows the CA ConfigMap name and the mount path
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+      verdict.clickhouse.tls: {enabled: true, mountPath: /etc/ch-ca, caConfigMap: my-ca}
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "clickhouse-ca", "configMap": dyn\(\{"name": "my-ca"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "CA_FILE", "value": "/etc/ch-ca/ca.crt"'
+
+  - it: refuses a mount path or ConfigMap name that is not valid
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+      verdict.clickhouse.tls: {enabled: true, mountPath: relative}
+    asserts:
+      - failedTemplate: {}
+
   - it: runs the verdict Job confined, non-root, read-only root, no capabilities, with a deadline derived from the window, the runner's budgets and the calls
     template: templates/run-policy.yaml
     set:
