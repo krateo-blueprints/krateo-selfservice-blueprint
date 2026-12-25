@@ -204,6 +204,7 @@ kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].ports[0].port}'` (
 .items[*].endpoints[*]}{.addresses[*]}{"\n"}{end}`). The optional live comparison (`sets.keycloak.live.enabled`) runs from the copy's pod, so the live database must be named in `networkPolicy.keycloak.livePeers` (and `livePorts`, default 5432); the render refuses a live comparison without it. A store inside the cluster is reached by `networkPolicy.keycloak.storePeers`
 (namespace or pod selectors), because a CNI matches pods by identity and never by `ipBlock`. Turning the rule off
 (`networkPolicy.keycloak.enabled: false`) is only for a cluster where another policy isolates the scratch namespace.
+With Cilium, `address` does not reach the API server (measured on kind and on one OVH managed cluster, Kubernetes 1.36). `port` reaches it and also opens that port to other pods. `cilium` reaches the API server and nothing else. List only port 6443 with `port`: adding 443 also opens 443 to the internet.
 Proof: `hack/kind-live.sh` runs on Cilium with the rule ON for every restore, then keeps a stand-in copy up and shows that a foreign pod (another
 namespace, and the scratch namespace) cannot reach its database port, with the positive control that the same pod connects once the rule is off,
 that the operator still brings the copy up and scales it to two instances, and that the copy reaches the API server by both of its addresses and nothing else private.

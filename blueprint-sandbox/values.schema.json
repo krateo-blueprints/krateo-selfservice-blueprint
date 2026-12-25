@@ -530,7 +530,7 @@
         },
         "apiServerEgress": {
           "type": "string",
-          "enum": ["address", "port"]
+          "enum": ["address", "port", "cilium"]
         },
         "apiServerPorts": {
           "type": "array",
