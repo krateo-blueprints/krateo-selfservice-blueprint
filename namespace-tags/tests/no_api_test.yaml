@@ -1,0 +1,10 @@
+suite: namespace tags refuse an old cluster
+templates:
+  - templates/crd.yaml
+set:
+  image: example.test/setter:1
+tests:
+  - it: refuses with a clear text when the native admission rules are not served
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs Kubernetes 1.36 or later"

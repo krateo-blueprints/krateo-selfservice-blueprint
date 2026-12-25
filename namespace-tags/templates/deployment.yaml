@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: namespace-tag-setter
+  namespace: {{ .Values.namespace }}
+  labels: {app.kubernetes.io/name: namespace-tag-setter}
+spec:
+  # One copy: two copies would apply the same union, which is harmless, but one is enough and the pass is idempotent.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: namespace-tag-setter}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: namespace-tag-setter}
+    spec:
+      serviceAccountName: namespace-tag-setter
+      automountServiceAccountToken: true
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: setter
+          image: {{ .Values.image | quote }}
+          command: ["/namespace-tags"]
+          env:
+            - {name: REQUEST_NAMESPACE, value: {{ .Values.requestNamespace | quote }}}
+            - {name: FIELD_MANAGER, value: {{ .Values.fieldManager | quote }}}
+            - {name: TENANT_LABEL, value: {{ .Values.tenantLabel | quote }}}
+            - {name: RESERVED_KEY_PARTS, value: {{ join "," .Values.reservedKeyParts | quote }}}
+            - {name: MAX_RELEASES_PER_PASS, value: {{ .Values.maxReleasesPerPass | default 50 | quote }}}
+            - {name: INTERVAL, value: {{ .Values.interval | default "5s" | quote }}}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: http}}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

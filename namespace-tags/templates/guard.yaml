@@ -1,0 +1,57 @@
+{{- include "namespace-tags.requireApis" . -}}
+{{- /*
+Limits exactly the program's account on namespaces. RBAC cannot narrow "patch" to labels, so this native rule does:
+  - only an UPDATE of the namespace itself (an apply is an UPDATE); never create, delete, status or finalize;
+  - only a tenant namespace, before and after;
+  - nothing but labels changes (spec, annotations, finalizers, owner references stay);
+  - no label whose key is reserved, and not the tenant label, is added, changed or removed.
+It is evaluated by the API server itself. Whoever can delete this policy or its
+binding can remove the limit: that is a cluster administrator, the same as for every other admission rule.
+*/ -}}
+{{- $tl := .Values.tenantLabel | quote }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: namespace-tag-setter-guard
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["*"]
+        resources: ["namespaces", "namespaces/*"]
+  matchConditions:
+    - name: is-the-tag-setter
+      expression: {{ printf "request.userInfo.username == %s" (include "namespace-tags.user" . | quote) | quote }}
+  variables:
+    - name: oldLabels
+      expression: "oldObject.metadata.?labels.orValue({})"
+    - name: newLabels
+      expression: "object.metadata.?labels.orValue({})"
+    - name: changed
+      expression: >-
+        variables.newLabels.filter(k, !(k in variables.oldLabels) || variables.oldLabels[k] != variables.newLabels[k])
+        + variables.oldLabels.filter(k, !(k in variables.newLabels))
+  validations:
+    - expression: "request.operation == 'UPDATE' && (!has(request.subResource) || request.subResource == '')"
+      message: "the namespace tag setter may only change labels of a namespace"
+    - expression: {{ printf "oldObject.metadata.?labels[?%s].orValue('') == 'true' && object.metadata.?labels[?%s].orValue('') == 'true'" $tl $tl | quote }}
+      message: "the namespace tag setter may only change tenant namespaces"
+    - expression: >-
+        object.spec == oldObject.spec
+        && object.metadata.name == oldObject.metadata.name
+        && object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({})
+        && object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])
+        && object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])
+      message: "the namespace tag setter may only change labels of a namespace"
+    - expression: {{ printf "!variables.changed.exists(k, k == %s || %s.exists(p, k.contains(p)))" $tl (include "namespace-tags.reservedCel" .) | quote }}
+      message: "the namespace tag setter may not change a label key that is reserved for the platform"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: namespace-tag-setter-guard
+spec:
+  policyName: namespace-tag-setter-guard
+  validationActions: [Deny]

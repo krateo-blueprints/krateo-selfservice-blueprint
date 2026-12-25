@@ -1,0 +1,2 @@
+### Added
+- **Namespace labels are asked for with a request, not patched.** The new `namespace-tags` chart adds the `NamespaceTagRequest` kind and one small program that keeps the labels of the live requests on tenant namespaces under its own field manager; a native admission rule limits that program's account to labels of tenant namespaces, and the name of the person who asked is recorded on the request. People need no right on namespaces. The chart needs Kubernetes 1.36 or later.
