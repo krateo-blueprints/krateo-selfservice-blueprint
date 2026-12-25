@@ -31,6 +31,8 @@ done
 helm --kubeconfig "$kc" --kube-context "kind-$cluster" install kyverno kyverno --repo https://kyverno.github.io/kyverno \
   --version "$kyverno_chart" -n kyverno --create-namespace --wait --timeout 6m \
   --set cleanupController.enabled=false --set reportsController.enabled=false --set admissionController.replicas=1
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/hack/wait-kyverno-ready.sh" kubectl --kubeconfig "$kc" --context "kind-$cluster" || exit 1
 K -n kyverno get deploy -o wide | sed -n 1,5p
 # A ready Deployment is not a serving webhook: wait (bounded, 180s) until Kyverno's policy-validation webhook answers a
 # server-side dry run of a minimal valid ValidatingPolicy, the path the chart install takes next.
