@@ -497,6 +497,11 @@ jobs:
           bash break-glass/tests/audit.sh
           bash break-glass/tests/audit-mutants.sh
 
+      # Authoritative. The records of that suite against the audit library's own check (auditschema, the library version pinned in the script):
+      # every record passes, all five steps were checked, and a planted record without its outcome fails.
+      - name: break-glass audit records against the audit library
+        run: bash break-glass/tests/audit-schema.sh
+
       # Authoritative. break-glass's role predicate (which rights of a role reach Secrets, directly or indirectly) has two implementations,
       # the controller's jq and the render guard's template. One table of roles (tests/roles-table.json) runs against the jq here, with
       # planted mutations that must fail it, and against the template in `helm unittest break-glass` through the generated

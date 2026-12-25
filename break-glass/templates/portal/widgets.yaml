@@ -1,6 +1,7 @@
 {{- if .Values.portal.enabled }}
 {{- $ns := .Values.portal.namespace }}
 {{- $nav := .Values.portal.nav }}
+{{- $defaultLabel := eq $nav.label "Break-glass access" }}
 {{- /*
 The admin page "Break-glass access", built like the announcements page (the same widget kinds, the nav annotations, the Table tag
 cells, the Form with a static ref and a resourcesRefsTemplate) and, for who is signed in, like the portal's blueprint registration
@@ -34,6 +35,9 @@ metadata:
   annotations:
     krateo.io/nav-path: {{ $nav.path | quote }}
     krateo.io/nav-label: {{ $nav.label | quote }}
+    {{- if $defaultLabel }}
+    krateo.io/nav-label-key: app.breakglass.header.title
+    {{- end }}
     krateo.io/nav-group: {{ $nav.group | quote }}
     krateo.io/nav-group-key: app.portal.nav-group.administration
     krateo.io/nav-icon: {{ $nav.icon | quote }}
@@ -62,7 +66,12 @@ metadata:
 spec:
   widgetData:
     title: {{ $nav.label | quote }}
-    subtitle: {{ printf "Time-bound privileged access, decided by a second person. A grant gives access only while it is Active, and only through the PAM gateway route; nothing else is bound to a person. A request is approved by a different member of %s who has signed in again with the second factor." (include "break-glass.adminGroups" . | fromJsonArray | join " or ") | quote }}
+    {{- if $defaultLabel }}
+    titleKey: app.breakglass.header.title
+    {{- end }}
+    subtitleKey: app.breakglass.header.subtitle
+    subtitleParams: { groups: {{ include "break-glass.adminGroups" . | fromJsonArray | join ", " | quote }} }
+    subtitle: {{ printf "Time-bound privileged access, decided by a second person. A grant gives access only while it is Active, and only through the access gateway; nothing else is bound to a person. A request is approved by a different member of %s who has signed in again with the second factor." (include "break-glass.adminGroups" . | fromJsonArray | join " or ") | quote }}
   resourcesRefs:
     items: []
 ---
@@ -74,6 +83,7 @@ metadata:
 spec:
   widgetData:
     label: Request access
+    labelKey: app.breakglass.new.label
     icon: fa-plus
     type: primary
     size: middle
@@ -84,6 +94,7 @@ spec:
           type: openDrawer
           resourceRefId: request-form
           title: Request privileged access
+          titleKey: app.breakglass.new.drawer-title
           size: large
   resourcesRefs:
     items:
@@ -110,22 +121,22 @@ spec:
       defaultPageSize: 20
       hideOnSinglePage: true
     columns:
-      - {valueKey: name, title: Grant, minWidth: 180}
-      - {valueKey: requester, title: Requester, minWidth: 140}
-      - {valueKey: scope, title: Scope, minWidth: 110}
-      - {valueKey: reason, title: Reason, minWidth: 220}
-      - {valueKey: duration, title: Duration, minWidth: 90}
-      - {valueKey: phase, title: Phase, minWidth: 110}
-      - {valueKey: approvedBy, title: Approved by, minWidth: 140}
-      - {valueKey: expiresAt, title: Expires at, minWidth: 170}
-      - {valueKey: readsSecrets, title: Reads Secrets, minWidth: 130}
-      - {valueKey: access, title: Access, minWidth: 220}
+      - {valueKey: name, title: Grant, titleKey: app.breakglass.table.col-name, minWidth: 180}
+      - {valueKey: requester, title: Requester, titleKey: app.breakglass.table.col-requester, minWidth: 140}
+      - {valueKey: scope, title: Scope, titleKey: app.breakglass.table.col-scope, minWidth: 110}
+      - {valueKey: reason, title: Reason, titleKey: app.breakglass.table.col-reason, minWidth: 220}
+      - {valueKey: duration, title: Duration, titleKey: app.breakglass.table.col-duration, minWidth: 90}
+      - {valueKey: phase, title: Phase, titleKey: app.breakglass.table.col-phase, minWidth: 110}
+      - {valueKey: approvedBy, title: Approved by, titleKey: app.breakglass.table.col-approved-by, minWidth: 140}
+      - {valueKey: expiresAt, title: Expires at, titleKey: app.breakglass.table.col-expires-at, minWidth: 170}
+      - {valueKey: readsSecrets, title: Reads Secrets, titleKey: app.breakglass.table.col-reads-secrets, minWidth: 130}
+      - {valueKey: access, title: Access, titleKey: app.breakglass.table.col-access, minWidth: 220}
     rowActionsDisplay: buttons
     {{- /* canDecide / canRevoke are cells with no column: the row draws the action only where the cell is "true". */}}
     rowActions:
-      - {actionId: approve, label: Approve, icon: fa-check, type: primary, visibleWhenKey: canDecide}
-      - {actionId: deny, label: Deny, icon: fa-xmark, type: default, danger: true, visibleWhenKey: canDecide}
-      - {actionId: revoke, label: Revoke, icon: fa-ban, type: default, danger: true, visibleWhenKey: canRevoke}
+      - {actionId: approve, label: Approve, labelKey: app.breakglass.table.row-approve, icon: fa-check, type: primary, visibleWhenKey: canDecide}
+      - {actionId: deny, label: Deny, labelKey: app.breakglass.table.row-deny, icon: fa-xmark, type: default, danger: true, visibleWhenKey: canDecide}
+      - {actionId: revoke, label: Revoke, labelKey: app.breakglass.table.row-revoke, icon: fa-ban, type: default, danger: true, visibleWhenKey: canRevoke}
     actions:
       rest:
         {{- /* The three actions write {"status": {...}} to grants/<name>/status. Indexes 0, 1, 2 are used by widgetDataTemplate below, which writes the decider's name. */}}
@@ -139,9 +150,15 @@ spec:
             status: {phase: Approved, approvedBy: ""}
           confirmation:
             title: Approve ${name}?
-            message: {{ printf "%s" "This gives ${requester} the scope ${scope} for ${duration} once approved, through the PAM gateway route only. You are recorded as the approver. A requester cannot approve their own grant, and approving needs the second factor. The block under What will be sent is the patch to the grant's status, not the whole grant." | quote }}
+            titleKey: app.breakglass.approve.title
+            titleParams: { name: '${name}' }
+            messageKey: app.breakglass.approve.message
+            messageParams: { requester: '${requester}', scope: '${scope}', duration: '${duration}' }
+            message: {{ printf "%s" "This gives ${requester} the scope ${scope} for ${duration} once approved, through the access gateway only. You are recorded as the approver. A requester cannot approve their own grant, and approving needs the second factor. The block under What will be sent is the patch to the grant’s status, not the whole grant." | quote }}
+            okLabelKey: app.breakglass.approve.ok
             okLabel: Approve
-          successMessage: Approved. The controller activates the grant shortly.
+          successMessageKey: app.breakglass.approve.success
+          successMessage: Approved. The platform activates the grant shortly.
           loading:
             display: true
         - id: deny
@@ -154,8 +171,14 @@ spec:
             status: {phase: Denied, deniedBy: ""}
           confirmation:
             title: Deny ${name}?
-            message: {{ printf "%s" "No access is given to ${requester}. You are recorded as the one who denied it, and a denied grant cannot be approved afterwards. Denying needs the second factor. The block under What will be sent is the patch to the grant's status, not the whole grant." | quote }}
+            titleKey: app.breakglass.deny.title
+            titleParams: { name: '${name}' }
+            messageKey: app.breakglass.deny.message
+            messageParams: { requester: '${requester}' }
+            message: {{ printf "%s" "No access is given to ${requester}. You are recorded as the one who denied it, and a denied grant cannot be approved afterwards. Denying needs the second factor. The block under What will be sent is the patch to the grant’s status, not the whole grant." | quote }}
+            okLabelKey: app.breakglass.deny.ok
             okLabel: Deny
+          successMessageKey: app.breakglass.deny.success
           successMessage: Denied.
           loading:
             display: true
@@ -169,9 +192,15 @@ spec:
             status: {phase: Revoked, revokedBy: ""}
           confirmation:
             title: Revoke ${name}?
-            message: {{ printf "%s" "The access of ${requester} ends now: the controller removes the binding and the gateway's credential. You are recorded as the one who revoked it. The block under What will be sent is the patch to the grant's status, not the whole grant." | quote }}
+            titleKey: app.breakglass.revoke.title
+            titleParams: { name: '${name}' }
+            messageKey: app.breakglass.revoke.message
+            messageParams: { requester: '${requester}' }
+            message: {{ printf "%s" "The access of ${requester} ends now: the platform removes the right and the access gateway’s credential. You are recorded as the one who revoked it. The block under What will be sent is the patch to the grant’s status, not the whole grant." | quote }}
+            okLabelKey: app.breakglass.revoke.ok
             okLabel: Revoke
-          successMessage: Revoked. The controller removes the access shortly.
+          successMessageKey: app.breakglass.revoke.success
+          successMessage: Revoked. The platform removes the access shortly.
           loading:
             display: true
     dataSource: []
@@ -184,11 +213,11 @@ spec:
           {valueKey:"scope",kind:"jsonSchemaType",type:"string",stringValue:.scope},
           {valueKey:"reason",kind:"jsonSchemaType",type:"string",stringValue:.reason,tooltip:.reason},
           {valueKey:"duration",kind:"jsonSchemaType",type:"string",stringValue:.duration},
-          {valueKey:"phase",kind:"tag",stringValue:.phase,color:({Requested:"orange",Approved:"blue",Active:"green",Expired:"gray",Revoked:"red",Denied:"red"}[.phase] // "gray")},
+          {valueKey:"phase",kind:"tag",stringValue:.phase,stringValueKey:("app.breakglass.phase." + .phase),color:({Requested:"orange",Approved:"blue",Active:"green",Expired:"gray",Revoked:"red",Denied:"red"}[.phase] // "gray")},
           {valueKey:"approvedBy",kind:"jsonSchemaType",type:"string",stringValue:(if .approvedBy == "" then "-" else .approvedBy end)},
           {valueKey:"expiresAt",kind:"jsonSchemaType",type:"string",stringValue:(if .expiresAt == "" then "-" else .expiresAt end)},
-          {valueKey:"readsSecrets",kind:"tag",stringValue:(if .readsSecrets then "Can read Secrets" else "No" end),color:(if .readsSecrets then "red" else "gray" end)},
-          {valueKey:"access",kind:"jsonSchemaType",type:"string",stringValue:(if .access == "" then "-" else .access end)},
+          {valueKey:"readsSecrets",kind:"tag",stringValue:(if .readsSecrets then "Can read Secrets" else "No" end),stringValueKey:(if .readsSecrets then "app.breakglass.reads-secrets.yes" else "app.breakglass.reads-secrets.no" end),color:(if .readsSecrets then "red" else "gray" end)},
+          ({valueKey:"access",kind:"jsonSchemaType",type:"string",stringValue:(if .access == "" then "-" else .access end)} + (if .access == "Through the access gateway only" then {stringValueKey:"app.breakglass.access.gateway"} else {} end)),
           {valueKey:"canDecide",kind:"jsonSchemaType",type:"string",stringValue:(if $u != "" and .phase == "Requested" and .requester != $u then "true" else "false" end)},
           {valueKey:"canRevoke",kind:"jsonSchemaType",type:"string",stringValue:(if $u != "" and (.phase == "Approved" or .phase == "Active") then "true" else "false" end)} ] ] }
     {{- /* The signed-in person, as snowplow took it from the token, as the plain string the decision records. The policy checks it equals the authenticated user. */}}
@@ -216,7 +245,9 @@ spec:
   widgetData:
     layout: vertical
     submitActionId: submit
-    notice: {{ printf "You are asking for access in your own name. A different member of %s must approve it, and access then exists only through the PAM gateway route until the grant expires or is revoked." (include "break-glass.adminGroups" . | fromJsonArray | join " or ") | quote }}
+    noticeKey: app.breakglass.form.notice
+    noticeParams: { groups: {{ include "break-glass.adminGroups" . | fromJsonArray | join ", " | quote }} }
+    notice: {{ printf "You are asking for access in your own name. A different member of %s must approve it, and access then exists only through the access gateway until the grant expires or is revoked." (include "break-glass.adminGroups" . | fromJsonArray | join " or ") | quote }}
     noticeVariant: alert
     schema:
       type: object
@@ -225,25 +256,32 @@ spec:
         scope:
           type: string
           title: Scope
+          titleKey: app.breakglass.form.scope-title
           description: What the access allows. Only the scopes the platform declares are offered.
+          descriptionKey: app.breakglass.form.scope-description
           enum: {{ include "break-glass.scopeNames" . }}
         reason:
           type: string
           title: Reason
+          titleKey: app.breakglass.form.reason-title
           description: Why the access is needed. It is kept on the grant and shown to the approver.
+          descriptionKey: app.breakglass.form.reason-description
           minLength: 1
           maxLength: 500
           pattern: '\S'
         duration:
           type: string
           title: Duration
+          titleKey: app.breakglass.form.duration-title
           description: How long the access lasts once approved, at most 4 hours.
+          descriptionKey: app.breakglass.form.duration-description
           enum: {{ include "break-glass.portalDurations" . }}
     initialValues:
       duration: {{ .Values.defaultDuration | quote }}
     buttonConfig:
       primary:
         label: Request access
+        labelKey: app.breakglass.form.submit
     actions:
       rest:
         - id: submit
@@ -251,6 +289,7 @@ spec:
           resourceRefId: create-grant
           headers:
             - 'Content-Type: application/json'
+          successMessageKey: app.breakglass.form.submitted
           successMessage: Access requested. A different admin must approve it.
           payload:
             apiVersion: breakglass.krateo.io/v1alpha1

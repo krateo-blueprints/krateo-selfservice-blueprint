@@ -230,9 +230,10 @@ and uid) and carries:
   duplicates by request id, phase and action.
 
 **Every name is in one file**, `files/audit-names.json`: the instrumentation scope, the service name, the actions, the body texts and
-every attribute key (a key set to null is left off every record). The actions, `krateo.audit.time_source` and the keys under
-`krateo.audit.acted_by.` and `krateo.audit.grant.` are planned for audit v0.32.0; until then `auditschema check -writer controller` reports
-them. A change of name is a change of that file only.
+every attribute key (a key set to null is left off every record). A change of name is a change of that file only.
+`tests/audit-schema.sh` feeds every record the audit suite sends to the audit library's own check (`auditschema check -writer controller`,
+audit v0.32.0): all must pass, all five steps (request, approval, denial, revoke, end) must have been checked, and a planted record without
+its outcome must fail.
 
 **A restart, or several steps between two passes, doesn't skip a step.** The steps are read from the grant's stored state on every pass,
 never from what one process saw happen. The grant itself remembers, in `status.audit.recorded`, which steps the collector accepted (an
@@ -381,7 +382,7 @@ Behind `portal.enabled` (default **false**; the page needs the portal's widget C
 | `page-break-glass` | Flex | the page, with the `krateo.io/nav-*` annotations that make its menu entry |
 | `breakglass-header` | PageHeader | title, and the statement that access exists only while a grant is Active and only through the PAM gateway route |
 | `breakglass-new` | Button | "Request access": opens the request form in a drawer |
-| `breakglass-table` | Table | every grant (with the row actions Approve, Deny and Revoke, below): name, requester, scope, reason, duration, **phase as a pill** (Requested orange, Approved blue, Active green, Expired grey, Revoked and Denied red), approvedBy, expiresAt, and, on an Active grant, the line "Through the PAM gateway route only" |
+| `breakglass-table` | Table | every grant (with the row actions Approve, Deny and Revoke, below): name, requester, scope, reason, duration, **phase as a pill** (Requested orange, Approved blue, Active green, Expired grey, Revoked and Denied red), approvedBy, expiresAt, and, on an Active grant, the line "Through the access gateway only" |
 | `breakglass-request-form` | Form | scope (the scopes declared in values), reason, duration (`portal.durations`, at most 4h, default `defaultDuration`) |
 | `breakglass-admin-list`, `breakglass-admin-form` | RESTAction | list: the rows (newest first, `portal.maxRows`) and the signed-in username; form: the username and whether grants are readable |
 
@@ -479,3 +480,15 @@ expiry; it is off by default and must stay off in a real install.
   answer on any of them or on `list flexes`, the page's Role writes nothing and reads no Secret, a planted binding to `system:authenticated`
   must make the tenant check fail, and the form's field names (read from the render) become a real Grant that the policy admits for the
   filer and refuses for a different requester.
+
+## Translations
+
+Every visible text of the admin page and of the request form has a catalogue key (`app.breakglass.*`) beside its English text (`titleKey`,
+`subtitleKey`, `labelKey`, `descriptionKey`, `messageKey`, `okLabelKey`, `successMessageKey`, `noticeKey`, `stringValueKey`, and the
+`krateo.io/nav-label-key` annotation), so the portal shows the person's language and falls back to the English text where its catalogue has
+no entry. The approver groups and the row's values are passed as parameters (`subtitleParams`, `noticeParams`, `titleParams`,
+`messageParams`). The menu entry and the header title carry their key only while `portal.nav.label` is the default, so a label an
+installation changed is shown as written. The groups parameter joins the group names with a comma (the English fallback text joins them with "or"). `tests/translation-keys.txt` is the list of keys the chart uses (`tests/filters.sh` keeps it equal
+to the render); the English and Italian texts live in the frontend's catalogue. The "Access" cell's line for an Active grant ("Through the access gateway only") is built by the list RESTAction and carries `app.breakglass.access.gateway`.
+
+**Which frontend.** The widget schemas of every frontend version this chart supports (1.8.222 or later) already carry `titleKey`, `subtitleKey`, `labelKey`, `descriptionKey`, `messageKey`, `okLabelKey`, `successMessageKey`, `noticeKey`, `stringValueKey` and the `*Params` fields (read in the widget schemas of 1.8.222, 1.8.237 and 1.8.243), so nothing is refused; a catalogue without an entry for a key shows the English text. The Italian texts of these keys are in the frontend catalogue from 1.8.245.
