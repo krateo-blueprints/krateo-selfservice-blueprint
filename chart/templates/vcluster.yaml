@@ -864,7 +864,7 @@ componentValues:
 {{-   if or (lt (int $minutes) 10) (gt (int $minutes) 1440) -}}
 {{-     fail (printf "krateo-system/selfservice-platform child-session-lifetime is %q: give a whole number of minutes or hours between 10m and 24h, for example 1h or 90m" $sessionLifetime) -}}
 {{-   end -}}
-{{-   /* The authn: node, as written so far, is read back, the variable is set in its env (kept, if it has one) and the node is written again:
+{{- /* The authn: node, as written so far, is read back, the variable is set in its env (kept, if it has one) and the node is written again:
           never a second authn: or env: key, of which YAML would keep only one. Nothing else of the values is touched. */ -}}
 {{-   $authnNode := regexFind "\\n  authn:\\n(    [^\\n]*\\n)*" $installerValues -}}
 {{-   $authn := dict -}}
