@@ -615,8 +615,8 @@
         },
         "apiServerEgress": {
           "type": "string",
-          "enum": ["address", "port"],
-          "description": "How the host API rule names the API server: address (apiServerCIDRs on apiServerPorts; an empty list renders no rule) or port (apiServerPorts alone, which must be set and not list 443, with apiServerCIDRs empty)."
+          "enum": ["address", "port", "cilium"],
+          "description": "How the host API rule names the API server: address (apiServerCIDRs on apiServerPorts; an empty list renders no rule), port (apiServerPorts alone, which must be set and not list 443, with apiServerCIDRs empty) or cilium (a CiliumNetworkPolicy that selects the API server by entity on apiServerPorts, which must be set to the API server's own port; apiServerCIDRs empty; the cluster must serve cilium.io/v2 CiliumNetworkPolicy)."
         },
         "apiServerPorts": {
           "type": "array",
@@ -625,7 +625,29 @@
             "minimum": 1,
             "maximum": 65535
           },
-          "description": "TCP ports of the host API rule. With apiServerEgress address: those ports to those addresses. With port: those ports to any destination (the API server's own port, 6443 on a Cilium cluster whose API server sits on the nodes); 443 is refused at render."
+          "description": "TCP ports of the host API rule. With apiServerEgress address: those ports to those addresses. With port: those ports to any destination (the API server's own port, 6443 on a Cilium cluster whose API server sits on the nodes); 443 is refused at render. With cilium: those ports to the API server entity only (the same own port)."
+        },
+        "tenantPolicy": {
+          "type": "object",
+          "description": "Tenancy rules of the host namespace. No switch here: the platform key child-tenancy-tenants turns them on (with full isolation). Tenants are every namespace of the customer platform that is not one of the platform's own (platformNamespaces, the incident-provider namespaces and the service desk's); the label is for display and status only.",
+          "additionalProperties": false,
+          "properties": {
+            "tenantNamespaceLabel": {"type": "object", "additionalProperties": false, "properties": {"key": {"type": "string"}, "value": {"type": "string"}}},
+            "platformNamespaces": {"type": "array", "items": {"type": "string"}},
+            "privateCIDRs": {"type": "array", "items": {"type": "string"}},
+            "allowedCIDRs": {
+              "type": "array",
+              "items": {"type": "object", "additionalProperties": false, "required": ["cidr", "ports"], "properties": {"cidr": {"type": "string"}, "ports": {"type": "array", "minItems": 1, "items": {"type": "integer"}}}}
+            },
+            "telemetryCollector": {
+              "type": "object", "additionalProperties": false,
+              "properties": {"namespace": {"type": "string"}, "podLabels": {"type": "object", "additionalProperties": {"type": "string"}}, "ports": {"type": "array", "items": {"type": "integer"}}}
+            },
+            "modelGateway": {
+              "type": "object", "additionalProperties": false,
+              "properties": {"enabled": {"type": "boolean"}, "names": {"type": "array", "items": {"type": "string"}}, "port": {"type": "integer"}}
+            }
+          }
         },
         "parentGateway": {
           "type": "object",

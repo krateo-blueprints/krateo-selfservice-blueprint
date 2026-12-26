@@ -1,0 +1,209 @@
+# Tenancy inside a customer's own platform (platform key child-tenancy-tenants).
+suite: child tenancy key without isolation enabled
+templates:
+  - templates/networkpolicy.yaml
+  - templates/vcluster.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: "0.3.940"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        child-tenancy-tenants: alpha.dev
+        tenant-isolation: '{"enabled":false,"podCIDRs":["10.240.0.0/13"]}'
+        child-tenancy-compositions: "webapps, databases"
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: the render stops when the key is set and tenantIsolation.enabled is false
+    template: templates/vcluster.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'child-tenancy-tenants needs full tenant isolation \(tenantIsolation.enabled and podCIDRs\)'
+---
+# Tenancy inside a customer's own platform (platform key child-tenancy-tenants).
+suite: child tenancy key without podCIDRs
+templates:
+  - templates/networkpolicy.yaml
+  - templates/vcluster.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: "0.3.940"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        child-tenancy-tenants: alpha.dev
+        tenant-isolation: '{"enabled":true}'
+        child-tenancy-compositions: "webapps, databases"
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: the render stops when the key is set and podCIDRs is empty
+    template: templates/vcluster.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'child-tenancy-tenants needs full tenant isolation \(tenantIsolation.enabled and podCIDRs\)'
+---
+# Tenancy inside a customer's own platform (platform key child-tenancy-tenants).
+suite: child tenancy key with full isolation
+templates:
+  - templates/networkpolicy.yaml
+  - templates/vcluster.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: "0.3.940"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        child-tenancy-tenants: alpha.dev
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+        child-tenancy-compositions: "webapps, databases"
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: with the switch AND full isolation (enabled and podCIDRs) the tenants' rule is rendered
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: dev-tenant-isolation-tenants}
+    asserts:
+      - isKind: {of: NetworkPolicy}
