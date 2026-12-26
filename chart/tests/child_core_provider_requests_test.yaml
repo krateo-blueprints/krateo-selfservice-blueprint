@@ -17,7 +17,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^core-provider:\n  resources:\n    requests:\n      cpu: 250m\n  chartInspector:\n    resources:\n      requests:\n        cpu: 250m\n  cdc:\n"
+          pattern: "(?m)^core-provider:\n  resources:\n    requests:\n      cpu: \"250m\"\n  chartInspector:\n    resources:\n      requests:\n        cpu: \"250m\"\n  cdc:\n"
 
   - it: takes both values from the chart
     profile:
@@ -27,14 +27,14 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^core-provider:\n  resources:\n    requests:\n      cpu: 300m\n  chartInspector:\n    resources:\n      requests:\n        cpu: 400m\n"
+          pattern: "(?m)^core-provider:\n  resources:\n    requests:\n      cpu: \"300m\"\n  chartInspector:\n    resources:\n      requests:\n        cpu: \"400m\"\n"
 
   - it: sizes the pages CDC pool in the same core-provider key, memory only
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^core-provider:\n  resources:\n    requests:\n      cpu: 250m\n  chartInspector:\n    resources:\n      requests:\n        cpu: 250m\n  cdc:\n    pool:\n      overrides:\n        pages:\n          workers: 16\n          resources:\n            requests:\n              memory: 832Mi\n            limits:\n              memory: 1344Mi\n(  otel:\n(    .*\n)*)?componentValues:"
+          pattern: "(?m)^core-provider:\n  resources:\n    requests:\n      cpu: \"250m\"\n  chartInspector:\n    resources:\n      requests:\n        cpu: \"250m\"\n  cdc:\n    pool:\n      overrides:\n        \"pages\":\n          workers: 16\n          resources:\n            requests:\n              memory: \"832Mi\"\n            limits:\n              memory: \"1344Mi\"\n(  otel:\n(    .*\n)*)?componentValues:"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
           pattern: "(?s)^core-provider:.*\ncore-provider:"
@@ -48,7 +48,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^        pages:\n          workers: 8\n          resources:\n            requests:\n              memory: 512Mi\n            limits:\n              memory: 1Gi\n"
+          pattern: "(?m)^        \"pages\":\n          workers: 8\n          resources:\n            requests:\n              memory: \"512Mi\"\n            limits:\n              memory: \"1Gi\"\n"
 
   - it: renders one override per pool, in sorted name order, each with the shape of the pages block
     profile:
@@ -59,7 +59,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^      overrides:\n        observability:\n          workers: 4\n          resources:\n            requests:\n              memory: 256Mi\n            limits:\n              memory: 512Mi\n        pages:\n          workers: 16\n          resources:\n            requests:\n              memory: 832Mi\n            limits:\n              memory: 1344Mi\n(  otel:\n(    .*\n)*)?componentValues:"
+          pattern: "(?m)^      overrides:\n        \"observability\":\n          workers: 4\n          resources:\n            requests:\n              memory: \"256Mi\"\n            limits:\n              memory: \"512Mi\"\n        \"pages\":\n          workers: 16\n          resources:\n            requests:\n              memory: \"832Mi\"\n            limits:\n              memory: \"1344Mi\"\n(  otel:\n(    .*\n)*)?componentValues:"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
           pattern: "(?s)^core-provider:.*\ncore-provider:"

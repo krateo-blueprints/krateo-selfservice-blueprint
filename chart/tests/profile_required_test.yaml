@@ -62,4 +62,4 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^  snowplow:\n    resources:\n      requests:\n        cpu: 321m\n"
+          pattern: "(?m)^  snowplow:\n    resources:\n      requests:\n        cpu: \"321m\"\n"
