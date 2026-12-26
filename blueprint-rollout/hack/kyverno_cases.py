@@ -123,7 +123,7 @@ RMSG = {
     "pin-url": "blueprint-rollout: {name}: chart.url must be oci://<host>/<path>/<chart> or https://<host>/<path>/<chart> (a Helm repository URL and the chart's name); plain http:// is not accepted.",
     "pin-mix": "blueprint-rollout: {name}: an oci:// chart is pinned by chart.digest (the manifest digest) and an https:// chart by chart.archiveDigest (the sha256 of its .tgz); the two are never mixed.",
     "pin-digest": "blueprint-rollout: {name}: the chart's pin digest (chart.digest for oci://, chart.archiveDigest for https://) must be sha256: followed by 64 lowercase hex characters.",
-    "gate-shape": "blueprint-rollout: {name}: chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters, at most 30000 characters in all).",
+    "gate-shape": "blueprint-rollout: {name}: chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters, at most 30000 bytes in all).",
     "groups-shape": "blueprint-rollout: {name}: chart.groups must be a compact JSON array of 1 to 100 group/plural names, sorted, none twice, none in composition.krateo.io.",
     "gate-gone": "blueprint-rollout: {name}: The approved version declares critical actions, but this version doesn't say whether it has any. Submit it again; if it has none any more, that has to be stated with an empty list, which needs an up-to-date portal.",
     "gate-forbidden": "blueprint-rollout: {name}: a gate cannot name the core group, rbac.authorization.k8s.io, admissionregistration.k8s.io, apiextensions.k8s.io, or a * in a group or resource.",

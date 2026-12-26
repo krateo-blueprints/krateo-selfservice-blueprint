@@ -181,11 +181,11 @@ hold any character but a quote, a backslash, ";", a control character, DEL, U+20
 {{- $gateEntry := printf `\{"acr":"[A-Za-z0-9:._-]+","capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","covers":\[%s(,%s)*\],"label":"[^";\\\x00-\x1f\x7f\x{2028}\x{2029}]+","operations":\[%s(,%s)*\]\}` $gateCover $gateCover $gateOp $gateOp }}
 {{- $gateEntryEarlier := printf `\{"capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","acr":"[A-Za-z0-9:._-]+","label":"[^";\\\x00-\x1f\x7f\x{2028}\x{2029}]+","operations":\[%s(,%s)*\],"covers":\[%s(,%s)*\]\}` $gateOp $gateOp $gateCover $gateCover }}
 {{- /* One regular expression for each order, and only the one the string starts like is run: the two in one pattern cost twice as much,
-       and a long list then goes over the cost limit of an expression. A string over 30000 characters is refused by its shape without
-       running either: the cost of a match grows with the length, and somewhat above that it ends in an error instead of a sentence. */ -}}
+       and a long list then goes over the cost limit of an expression. A string over 30000 bytes is refused by its shape without
+       running either: the cost of a match grows with the number of bytes, and somewhat above that it ends in an error instead of a sentence. */ -}}
 {{- $gateRe := printf `^\[%s(,%s)*\]$` $gateEntry $gateEntry }}
 {{- $gateReEarlier := printf `^\[%s(,%s)*\]$` $gateEntryEarlier $gateEntryEarlier }}
-{{- $gateIs := printf `size(g) <= 30000 && (g == "[]" || (g.startsWith('[{"acr":') ? g.matches(%s) : g.matches(%s)))` ($gateRe | quote) ($gateReEarlier | quote) }}
+{{- $gateIs := printf `size(bytes(g)) <= 30000 && (g == "[]" || (g.startsWith('[{"acr":') ? g.matches(%s) : g.matches(%s)))` ($gateRe | quote) ($gateReEarlier | quote) }}
 {{- $groupsRe := `^\["[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+"(,"[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+")*\]$` }}
 {{- $resourceRe := `^[a-z0-9]{1,63}$` }}
 {{- /* The console of a record (rules 63 to 66): a compact JSON object with the client of the console and the level its sign-in asks for. */ -}}
@@ -662,7 +662,7 @@ spec:
         + (!variables.isCreate && (variables.verChanged || variables.appChanged) && !(variables.old["approved.gate"] in ["", "[]"]) && variables.new["chart.gate"] == ""
         ? ["74\u0001blueprint-rollout: " + variables.name + ": The approved version declares critical actions, but this version doesn't say whether it has any. Submit it again; if it has none any more, that has to be stated with an empty list, which needs an up-to-date portal."] : [])
         + (!variables.gateOk
-        ? ["30\u0001blueprint-rollout: " + variables.name + ": chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters, at most 30000 characters in all)."] : [])
+        ? ["30\u0001blueprint-rollout: " + variables.name + ": chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters, at most 30000 bytes in all)."] : [])
         + (!variables.groupsOk
         ? ["31\u0001blueprint-rollout: " + variables.name + ": chart.groups must be a compact JSON array of 1 to 100 group/plural names, sorted, none twice, none in composition.krateo.io."] : [])
         + (variables.gateForbidden
