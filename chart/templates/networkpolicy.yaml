@@ -29,7 +29,8 @@ Two modes:
 {{- $full := not (empty $ti.podCIDRs) }}
 {{- $edge := not (empty $.Values.childKrateo.ingress.domain) }}
 {{- $inExcept := concat ($ti.podCIDRs | default list) ($ti.serviceCIDRs | default list) }}
-{{- $outExcept := concat $inExcept ($ti.nodeCIDRs | default list) }}
+{{- /* Link-local addresses (169.254.0.0/16) are not the internet: the internet rule leaves them out. The DNS rule keeps the nodes' resolvers (nodeResolverCIDRs, port 53). */}}
+{{- $outExcept := concat $inExcept ($ti.nodeCIDRs | default list) (list "169.254.0.0/16") }}
 {{- /* A child's CoreDNS runs with dnsPolicy Default, so it forwards to the resolver its NODE uses,
        which is neither kube-dns nor anything in dnsCIDRs. The all-ports internet rule used to
        carry that traffic by accident. With a port limit nothing does: the child cannot resolve a
@@ -48,6 +49,17 @@ Two modes:
        networkpolicy-assistants.yaml. The egress half moves, unchanged, to <cluster>-tenant-isolation-egress, which selects
        every pod, so the targets keep it. This policy keeps its name: the new policies are created first (that file sorts
        before this one), this is updated last. See docs/child-assistants-network.md. */ -}}
+{{- /* Tenancy (the platform key child-tenancy-tenants with full isolation; helper selfservice-krateo.tenantPolicy). OFF: the render below is the one
+       it always was, except for the link-local entry in the internet exception list. ON: the tenants of a customer platform run in ONE host namespace together with the platform. The syncer writes vcluster.loft.sh/namespace (the pod's namespace inside the customer platform) on every pod it
+       creates, after the tenant's own labels. A selector has no prefix match and the tenant list is not known at render time, so a TENANT is
+       everything that is NOT one of the platform's own namespaces: label present and NotIn the list. That fails CLOSED: a platform namespace missing
+       from the list is cut off, visibly. The rules below say which pods the every-pod
+       policy still selects: platform pods (label In the list) and unlabelled ones (the control plane). Tenant pods get the allow list further down.
+       THE LIST EXISTS TWICE: here (host rules) and in tenant-onboarding (tenantNetworkIsolation.platformNamespaces, the trigger of the per-tenant
+       rule). hack/check-platform-namespaces.sh names the namespaces of a running platform that are on neither list. */}}
+{{- $tpj := include "selfservice-krateo.tenantPolicy" . | fromJson }}
+{{- $tpOn := $tpj.on }}
+{{- if not $tpOn -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -86,6 +98,194 @@ spec:
   egress:
     {{- include "selfservice-krateo.isolationEgress" $iso | nindent 4 }}
   {{- end }}
+{{- else }}
+{{- $name := include "selfservice-krateo.clusterName" . }}
+{{- $splitExprs := list }}
+{{- if $split }}
+{{-   $cl := include "selfservice-krateo.assistantClasses" . | fromJson }}
+{{-   $splitExprs = list (dict "key" "app.kubernetes.io/name" "operator" "NotIn" "values" (concat $cl.names (keys $cl.groups | sortAlpha))) (dict "key" "app.kubernetes.io/part-of" "operator" "NotIn" "values" (list $cl.agent.partOf)) }}
+{{- end }}
+{{- range $vi, $variant := (list "" "unlabelled") }}
+{{- if $vi }}
+---
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-tenant-isolation{{ with $variant }}-{{ . }}{{ end }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" $ | nindent 4 }}
+spec:
+  # The pods of this child's host namespace that are the platform's own (not a tenant's): {{ ternary "the control plane's, which carry no namespace label" "those whose namespace label is a platform namespace" (eq $variant "unlabelled") }}.
+  podSelector:
+    matchExpressions:
+      {{- toYaml (concat $splitExprs (ternary $tpj.unlabelled $tpj.platform (eq $variant "unlabelled"))) | nindent 6 }}
+  policyTypes:
+    - Ingress
+    {{- if not $split }}
+    - Egress
+    {{- end }}
+  ingress:
+    {{- include "selfservice-krateo.isolationIngress" $iso | nindent 4 }}
+  {{- if not $split }}
+  egress:
+    {{- include "selfservice-krateo.isolationEgress" $iso | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- if $tpOn }}
+---
+{{- /* The tenants' allow list. Everything else is closed, and nothing is opened in advance:
+         ingress: the gateways only (the apps a tenant publishes); NOT the platform's other pods, NOT the control plane.
+         egress:  DNS of the tenant's own platform; telemetry to the collector (sending only); the internet on internetEgressTCPPorts, but not
+                  the private ranges beyond pods, services and nodes (privateCIDRs) except what allowedCIDRs lists. Their OWN namespace is not a rule
+                  here: it comes from one NetworkPolicy per tenant namespace that the main cluster generates (tenant-onboarding,
+                  templates/network-policy.yaml). Until it exists the tenant is closed, also towards itself.
+         The platform never starts a connection to a tenant: nothing here admits a platform pod, and the platform rules above do not select tenants.
+         sync.toHost.networkPolicies stays OFF (refused at render). */}}
+{{- $tp := $ti.tenantPolicy | default dict }}
+{{- $nsLabel := "vcluster.loft.sh/namespace" }}
+{{- $miLabel := "vcluster.loft.sh/managed-by" }}
+{{- $name := include "selfservice-krateo.clusterName" . }}
+{{- /* How the status recognises a tenant: the syncer copies the labels of a virtual namespace onto its host pods under a key of its own,
+       SafeConcatName("vcluster.loft.sh/ns-label", <vcluster name>, "x", first 10 hex of sha256(<label key>)): the parts are joined with "-", and a
+       result longer than 63 characters is cut to 52, then "-" and the first 10 hex of sha256 of the whole long string, with ".-" made "-"
+       (vcluster v0.37.9, pkg/util/translate/types.go + single_namespace.go convertLabelKeyWithPrefix + translate.go SafeConcatName).
+       Computed HERE, because a RESTAction cannot hash; written as an annotation on this rule, which the status reads anyway. It serves display
+       only: never write this key by hand and never select by it. No annotation: nothing shows as a tenant, everything shows as unknown. */}}
+{{- $nl := $tp.tenantNamespaceLabel | default dict }}
+{{- $nlKey := required "tenantIsolation.tenantPolicy.tenantNamespaceLabel.key is required" $nl.key }}
+{{- $hostKey := printf "vcluster.loft.sh/ns-label-%s-x-%s" $name (substr 0 10 (sha256sum $nlKey)) }}
+{{- if gt (len $hostKey) 63 }}{{ $hostKey = replace ".-" "-" (printf "%s-%s" (substr 0 52 $hostKey) (substr 0 10 (sha256sum $hostKey))) }}{{ end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-tenant-isolation-tenants
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    krateo.io/mark-label-key: {{ $hostKey | quote }}
+    krateo.io/mark-label-value: {{ $nl.value | default "true" | quote }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      {{- toYaml $tpj.tenant | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    {{- if $edge }}
+    # The tenant's own edge Gateway: its proxy pods run in this host namespace (the gateway controller makes them, so they do
+    # NOT carry vcluster.loft.sh/managed-by). Same selector as the <instance>-edge-ingress policy: a tenant pod that gives
+    # itself the gateway-name label still carries the syncer's marker and is not admitted.
+    - from:
+        - podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: {{ include "selfservice-krateo.edgeGateway" . | quote }}
+            matchExpressions:
+              - key: {{ $miLabel }}
+                operator: DoesNotExist
+    {{- end }}
+    {{- with $ti.parentGateway }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchExpressions:
+              - key: gateway.networking.k8s.io/gateway-name
+                operator: In
+                values:
+                  {{- range .name }}
+                  - {{ . | quote }}
+                  {{- end }}
+    {{- end }}
+  egress:
+    # DNS: the tenant asks its OWN platform's CoreDNS (a pod of this host namespace, vcluster.loft.sh/namespace=kube-system,
+    # k8s-app=vcluster-kube-dns, same managed-by; the Service's port 53 is the pod's 1053: vcluster 0.37.9 pkg/coredns/template.go).
+    # Not the main cluster's kube-system and not the nodes' resolvers: there the answers would not be limited to this platform's own names.
+    - to:
+        - podSelector:
+            matchLabels:
+              k8s-app: vcluster-kube-dns
+              {{ $nsLabel }}: kube-system
+              {{ $miLabel }}: {{ $name | quote }}
+      ports:
+        - protocol: UDP
+          port: 1053
+        - protocol: TCP
+          port: 1053
+    {{- with $tp.telemetryCollector }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+              {{ $nsLabel }}: {{ .namespace | default "krateo-system" | quote }}
+              {{ $miLabel }}: {{ $name | quote }}
+      ports:
+        {{- range .ports }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+    {{- end }}
+    {{- range $tp.allowedCIDRs }}
+    - to:
+        - ipBlock:
+            cidr: {{ .cidr | quote }}
+      ports:
+        {{- range .ports }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+    {{- end }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml (concat $outExcept ($tp.privateCIDRs | default list) | uniq) | nindent 14 }}
+      {{- with $ti.internetEgressTCPPorts }}
+      ports:
+        {{- range . }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+      {{- end }}
+{{- /* Optional, OFF: where assistants are on, tenant pods may reach the model gateway and only it. */}}
+{{- if ($tp.modelGateway | default dict).enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-tenant-model-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      {{- toYaml $tpj.tenant | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ti.parentGateway.namespace | quote }}
+          podSelector:
+            matchExpressions:
+              - key: gateway.networking.k8s.io/gateway-name
+                operator: In
+                values:
+                  {{- range $tp.modelGateway.names }}
+                  - {{ . | quote }}
+                  {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ $tp.modelGateway.port | default 443 }}
+{{- end }}
+{{- end }}
 {{- /* The host API server (the vcluster syncer, the etcd snapshot job). It is NOT a rule of the policy
        above, which selects every pod: that would give every tenant workload a path to the host API.
        Its own policy selects only the pods the syncer did NOT create. The syncer sets
@@ -104,12 +304,33 @@ spec:
          node, so an address rule blocks the API server. apiServerPorts must be set (an empty list would
          render a rule that allows everything), must be the API server's own port, and must not list 443
          (a port without an address would open every HTTPS destination, the internet included).
-         apiServerCIDRs must be empty: both at once is a mistake and is refused. */ -}}
+         apiServerCIDRs must be empty: both at once is a mistake and is refused.
+       - cilium: a CiliumNetworkPolicy (cilium.io/v2) that selects the API server by ENTITY (toEntities kube-apiserver) on
+         apiServerPorts, for the same platform pods, in place of the NetworkPolicy below. For a Cilium cluster: the destination is
+         the API server and nothing else, where `port` opens the port to every destination. apiServerPorts is required and is the
+         API server's OWN port, the one in the EndpointSlice of the kubernetes Service (6443 where the API server sits on the nodes):
+         Cilium decides after the Service address is translated to the endpoint, so 443 alone is blocked there. apiServerCIDRs
+         must be empty, and the cluster must serve the kind cilium.io/v2 CiliumNetworkPolicy: a cluster that does not is refused
+         at render, not left without the rule. */ -}}
 {{- $apiMode := $ti.apiServerEgress | default "address" }}
 {{- $apiCIDRs := $ti.apiServerCIDRs | default list }}
 {{- $apiPorts := $ti.apiServerPorts | default list }}
-{{- if not (has $apiMode (list "address" "port")) }}
-{{-   fail "tenantIsolation.apiServerEgress must be address or port" }}
+{{- if not (has $apiMode (list "address" "port" "cilium")) }}
+{{-   fail "tenantIsolation.apiServerEgress must be address, port or cilium" }}
+{{- end }}
+{{- if and $full (eq $apiMode "cilium") }}
+{{-   if not $apiPorts }}
+{{-     fail "tenantIsolation.apiServerEgress is cilium and tenantIsolation.apiServerPorts is empty: list the API server's own port (the one in the EndpointSlice of the kubernetes Service), 443 alone is blocked by Cilium" }}
+{{-   end }}
+{{-   if and (eq (len $apiPorts) 1) (eq (int (index $apiPorts 0)) 443) }}
+{{-     fail "tenantIsolation.apiServerEgress is cilium and tenantIsolation.apiServerPorts lists only 443: Cilium decides after the Service address is translated to the API server's own port, so 443 alone blocks the API server; list the port in the EndpointSlice of the kubernetes Service" }}
+{{-   end }}
+{{-   if $apiCIDRs }}
+{{-     fail "tenantIsolation.apiServerEgress is cilium and tenantIsolation.apiServerCIDRs is not empty: the rule selects the API server by entity, not by address; leave apiServerCIDRs empty" }}
+{{-   end }}
+{{-   if not ($.Capabilities.APIVersions.Has "cilium.io/v2/CiliumNetworkPolicy") }}
+{{-     fail "tenantIsolation.apiServerEgress is cilium but this cluster does not serve cilium.io/v2 CiliumNetworkPolicy: use apiServerEgress address or port, or install Cilium" }}
+{{-   end }}
 {{- end }}
 {{- if and $full (eq $apiMode "port") }}
 {{-   if not $apiPorts }}
@@ -123,6 +344,31 @@ spec:
 {{-       fail "tenantIsolation.apiServerPorts lists 443 with apiServerEgress port: a port without an address opens that port to every destination, the internet included. List the API server's own port, which is not 443 where the API server sits on the nodes" }}
 {{-     end }}
 {{-   end }}
+{{- end }}
+{{- if and $full (eq $apiMode "cilium") }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "selfservice-krateo.clusterName" . }}-api-server-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  # Platform pods only: every pod the syncer created carries this label.
+  endpointSelector:
+    matchExpressions:
+      - key: vcluster.loft.sh/managed-by
+        operator: DoesNotExist
+  egress:
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            {{- range $apiPorts }}
+            - port: {{ . | int | quote }}
+              protocol: TCP
+            {{- end }}
 {{- end }}
 {{- if and $full (or (and (eq $apiMode "address") $apiCIDRs) (eq $apiMode "port")) }}
 ---

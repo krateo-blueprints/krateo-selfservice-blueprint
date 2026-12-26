@@ -166,6 +166,14 @@ jobs:
       - name: The cause shown for a customer's platform names the field and the reason, not the rejected value (hack/check-cause-redact.sh)
         run: bash hack/check-cause-redact.sh
 
+      - name: The check finds a network rule that selects by the tenant mark, with a negative-control case (hack/check-mark-not-in-network-rules.sh)
+        run: bash hack/check-mark-not-in-network-rules.sh --self-test
+      - name: No network rule selects by the tenant mark; the rules go by the list of the platform's own namespaces
+        run: bash hack/check-mark-not-in-network-rules.sh
+      - name: The two lists of the platform's own namespaces agree, with a negative-control difference (hack/check-platform-namespaces-drift.sh)
+        run: |
+          bash hack/check-platform-namespaces-drift.sh --self-test
+          bash hack/check-platform-namespaces-drift.sh
       - name: Every kind script waits for Kyverno to serve before it applies a policy (hack/wait-kyverno-ready.sh, hack/check-kyverno-wait.sh)
         run: |
           bash hack/wait-kyverno-ready.sh --self-test
@@ -491,6 +499,9 @@ jobs:
       # stages exist, the docs carry no copy, the release attaches it; planted controls must fail.
       - name: selfservice-krateo component entry tests
         run: bash selfservice-status/tests/component-entry.sh
+      # Authoritative. status.tenantIsolation: a forgotten platform namespace is named, a tenant is recognised by the label on all its pods, never by name.
+      - name: selfservice-status tenant isolation tests
+        run: bash selfservice-status/tests/tenant-isolation.sh
       # Authoritative. composition-images' jq filter, rendered, against fixture pod lists: sorted, de-duplicated, bounded.
       - name: composition-images filter tests
         run: bash composition-images/tests/filters.sh

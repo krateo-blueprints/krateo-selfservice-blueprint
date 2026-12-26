@@ -253,3 +253,11 @@ Proved by `hack/kind-service-floor.sh`, run by `.github/workflows/tenant-admissi
 a real vcluster and a real apiserver on kind, the policies from the checkout, and planted controls
 (the edge's own LoadBalancer, a ClusterIP, a namespace without the tenant label, a platform with the key
 absent, empty, or the ConfigMap missing).
+
+## Labels the platform keeps for itself (`tenant-admission`)
+
+`templates/pods.yaml` refuses a pod synced from a child that carries a label set the platform keeps for itself ("this label set is reserved for the platform"),
+at create and at update. `templates/compositions.yaml` refuses the labels the platform sets on a composition when anybody else writes them. The checks
+are `tenant-admission/hack/pod-labels-proof.sh` and `tenant-admission/hack/composition-labels-proof.sh` (a negative control turns each red).
+
+`templates/namespaces.yaml` refuses to create a namespace whose name contains `-x-` or starts with `x-` ("This namespace name isn't available on this platform. Choose another one."). The check is `tenant-admission/hack/namespace-names-proof.sh`.

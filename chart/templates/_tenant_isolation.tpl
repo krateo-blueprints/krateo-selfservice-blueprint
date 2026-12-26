@@ -220,3 +220,45 @@ agents:
   app.kubernetes.io/part-of: kagent
   app.kubernetes.io/managed-by: kagent
 {{- end -}}
+
+{{/*
+The namespaces incident-provider uses inside a customer platform, in ONE place: the platform creates the checks namespace (vcluster.yaml) and the
+tenancy rules count both as the platform's own. They are the values incident-provider names checks.namespace and apply.recordsNamespace;
+hack/check-incident-namespaces.sh fails when the chart the installer pins says otherwise.
+*/}}
+{{- define "selfservice-krateo.incidentNamespaces" -}}
+checks: krateo-incident-checks
+records: krateo-incident-records
+{{- end -}}
+
+{{/*
+Tenancy rules of the host namespace, as JSON (docs/tenant-network-isolation.md). "on" is true only with the platform key child-tenancy-tenants naming this
+instance (the ONE switch: it also turns on the tenants' identity) AND full isolation (podCIDRs set). Otherwise nothing is rendered by the callers.
+  platNs  the platform's own namespaces: the values' list, the two incident-provider namespaces and the service desk's namespace when it is on.
+  exprs   matchExpressions of a platform pod (label In platNs) and of an unlabelled pod (the control plane: label absent).
+  tenant  matchExpressions of a tenant pod: label present and NOT in platNs. Fails closed. No managed-by in the selector, on purpose.
+Refuses sync.toHost.networkPolicies of the customer platform when on.
+*/}}
+{{- define "selfservice-krateo.tenantPolicy" -}}
+{{- $ti := .Values.tenantIsolation -}}
+{{- $tp := $ti.tenantPolicy | default dict -}}
+{{- $full := not (empty $ti.podCIDRs) -}}
+{{- $sso := include "selfservice-krateo.parentSSO" . | fromYaml -}}
+{{- $on := false -}}
+{{- if and $ti.enabled $full (eq ($sso.tenancy | default "" | toString) "true") -}}{{- $on = true -}}{{- end -}}
+{{- if $on -}}
+{{-   $sync := ((.Values.vcluster | default dict).sync | default dict) -}}
+{{-   if ((($sync.toHost | default dict).networkPolicies | default dict).enabled) -}}
+{{-     fail "vcluster.sync.toHost.networkPolicies.enabled can't be on together with the platform key child-tenancy-tenants. Turn it off." -}}
+{{-   end -}}
+{{- end -}}
+{{- $nsLabel := "vcluster.loft.sh/namespace" -}}
+{{- $platNs := concat ($tp.platformNamespaces | default list) (values (include "selfservice-krateo.incidentNamespaces" . | fromYaml) | sortAlpha) -}}
+{{- $sdc := (.Values.childKrateo.serviceDesk | default dict) -}}
+{{- if $sdc.enabled -}}{{- $platNs = append $platNs (printf "%s%s" (($sdc.platform | default dict).namespacePrefix | default "zendesk-") .Values.instanceName) -}}{{- end -}}
+{{- $platNs = $platNs | uniq | sortAlpha -}}
+{{- $in := dict "key" $nsLabel "operator" "In" "values" $platNs -}}
+{{- $absent := dict "key" $nsLabel "operator" "DoesNotExist" -}}
+{{- $tenant := list (dict "key" $nsLabel "operator" "Exists") (dict "key" $nsLabel "operator" "NotIn" "values" $platNs) -}}
+{{- dict "on" $on "platNs" $platNs "platform" (list $in) "unlabelled" (list $absent) "tenant" $tenant | toJson -}}
+{{- end -}}

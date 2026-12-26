@@ -104,6 +104,8 @@ spec:
         def app: .metadata.labels["app.kubernetes.io/name"] // .metadata.labels["app"] // "(unlabelled)";
         def innerns: .metadata.labels["vcluster.loft.sh/namespace"] // "(unknown)";
         def isready: any(.status.conditions[]?; .type == "Ready" and .status == "True");
+        # the labels the syncer copied from the virtual namespace (vcluster.loft.sh/ns-label-*): what ALL pods of a namespace carry (a pod's own label of that name does not count)
+        def nslabels: (.metadata.labels // {}) | with_entries(select(.key | startswith("vcluster.loft.sh/ns-label-")));
         def reason: ([(.status.containerStatuses // [])[] | (.state.waiting.reason // .state.terminated.reason // empty)] | .[0])
                     // ([.status.conditions[]? | select(.type == "Ready" and .status != "True") | (.reason // empty)] | .[0])
                     // ([.status.conditions[]? | select(.type == "PodScheduled" and .status != "True") | (.reason // empty)] | .[0])
@@ -114,6 +116,11 @@ spec:
                      and ((.status.phase // "") | . != "Failed" and . != "Succeeded"))) as $live
         | ($live | map(select(isready | not))) as $bad
         | { images: ($live | map(digests[]) | unique | .[:64]),
+            innerNamespaces: ($live | map(innerns) | map(select(. != "(unknown)")) | unique | .[:256]),
+            nsLabels: ($live | map(select(innerns != "(unknown)")) | group_by(innerns)
+              | map({ key: (.[0] | innerns),
+                      value: (map(nslabels) | .[0] as $f | reduce .[1:][] as $o ($f; with_entries(select($o[.key] == .value)))) })
+              | map(select(.value | length > 0)) | .[:256] | from_entries),
             presentApps: ($live | map(select(innerns == "{{ .Values.platformNamespace }}") | .metadata.labels["app.kubernetes.io/name"] // empty) | unique | .[:256]),
             byComposition: ($live
               | map(select((.metadata.labels["krateo.io/composition-id"] // "") != "")
@@ -142,6 +149,38 @@ spec:
                           | .[:64] | add // {}) } }
       continueOnError: true
       errorKey: childFleetError
+    # tenantPolicy (docs/tenant-network-isolation.md): the host rule <instance>-tenant-isolation-tenants that selfservice-krateo renders when tenancy is
+    # on. Its selector holds the list of the platform's own namespaces (vcluster.loft.sh/namespace NotIn [...]), so this stage reads the list from the
+    # object that ENFORCES it: there is no third copy to drift. {on:false} when the object is absent (tenancy off: nothing to check).
+    # Namespaced like every stage, the namespace from the composition's extras; the instance name comes from the vcluster stage.
+    - name: tenantPolicy
+      dependsOn:
+        name: vcluster
+      path: '${ "/apis/networking.k8s.io/v1/namespaces/" + (.compositionNamespace // "") + "/networkpolicies/" + (.vcluster.name // "") + "-tenant-isolation-tenants" }'
+      filter: |
+        if (.tenantPolicy.metadata.name // "") == "" then { on: false, list: [], labelKey: "", labelValue: "" }
+        else { on: true,
+               labelKey: (.tenantPolicy.metadata.annotations["krateo.io/mark-label-key"] // ""),
+               labelValue: (.tenantPolicy.metadata.annotations["krateo.io/mark-label-value"] // ""),
+               list: ([.tenantPolicy.spec.podSelector.matchExpressions[]? | select(.key == "vcluster.loft.sh/namespace" and .operator == "NotIn") | .values[]?] | unique) }
+        end
+      continueOnError: true
+      errorKey: tenantPolicyError
+    # tenantRules: the per-tenant rules the main cluster generates for the tenants' OWN namespaces (tenant-onboarding, tenantNetworkIsolation), as the
+    # list of the customer-platform namespaces they cover (their pod selector's vcluster.loft.sh/namespace). A tenant namespace without one cannot reach
+    # itself: the host rule fails closed, so a switch that was forgotten shows as "the rule for the tenant's own namespace is missing", never as open.
+    # The objects are selected by the label Kyverno writes on everything a generating policy makes (generate.kyverno.io/policy-name, the policy's name): Kyverno
+    # sets app.kubernetes.io/managed-by itself, to kyverno, so a label of the template is not kept (measured on Kyverno 1.19.2, fixture
+    # tests/fixtures/tenant-rules-generated-by-kyverno.json).
+    # A stage that fails leaves covered null and the expression then says nothing about it.
+    - name: tenantRules
+      dependsOn:
+        name: tenantPolicy
+      path: '${ "/apis/networking.k8s.io/v1/namespaces/" + (.compositionNamespace // "") + "/networkpolicies?labelSelector=generate.kyverno.io%2Fpolicy-name%3Dkrateo-tenant-network-isolation" }'
+      filter: |
+        { covered: ([.tenantRules.items[]? | .spec.podSelector.matchLabels["vcluster.loft.sh/namespace"] // empty] | unique) }
+      continueOnError: true
+      errorKey: tenantRulesError
     # childCause (docs/child-cause.md): why the child's platform has not come up, as the child's own installer-cause reporter
     # (a small Deployment in the child's krateo-system) writes it into the ConfigMap installer-cause, which vcluster's
     # force-sync copies to this namespace. Read only: a list of ConfigMaps in the composition's namespace, selected by the

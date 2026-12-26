@@ -219,7 +219,7 @@ jobs:
           if grep -q CHART_VERSION "${stage}/compositiondefinition.yaml"; then
             echo "::error::CHART_VERSION survived the stamp"; exit 1
           fi
-          # The component entry the platform installer registers SelfserviceKrateo with (apiRef, upgradePolicy, the eleven statusDataTemplate
+          # The component entry the platform installer registers SelfserviceKrateo with (apiRef, upgradePolicy, the twelve statusDataTemplate
           # entries): one file, tested by selfservice-status/tests/component-entry.sh, attached as it is. It carries no version to stamp.
           cp selfservice-status/component-entry/selfservice-krateo.component-entry.yaml "${stage}/selfservice-krateo.component-entry.yaml"
           RELEASE_NOTES="selfservice-krateo ${VERSION}. Apply the attached CompositionDefinition to register this version; the platform installer carries the attached component entry." bash hack/publish-release-assets.sh "${VERSION}" "${stage}/compositiondefinition.yaml" "${stage}/selfservice-krateo.component-entry.yaml"

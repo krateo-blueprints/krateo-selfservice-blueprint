@@ -1,0 +1,84 @@
+{{- /*
+Per-tenant network rule of a customer platform, made on the MAIN cluster (docs/tenant-network-isolation.md).
+
+Why here: the tenants of a customer platform run as pods in the customer's ONE host namespace. The host policy of the customer
+(selfservice-krateo, tenantIsolation.tenantPolicy) takes tenant pods out of the every-pod rule, so a tenant pod can reach nothing,
+not even a neighbour in its own namespace. This policy gives it back its OWN namespace and nothing else: it writes one
+NetworkPolicy per distinct tenant namespace into the host namespace the trigger pod is in. It is generated on the main cluster, by
+the platform. sync.toHost.networkPolicies of the customer platform stays off.
+
+Trigger: a Pod created in any namespace that carries the syncer's labels vcluster.loft.sh/namespace (not in platformNamespaces, the
+customer platform's own namespaces: a TENANT is everything else, which fails closed) and vcluster.loft.sh/managed-by. Rule: podSelector = pods
+with that namespace value AND that managed-by; ingress from and egress to the same. Name: namePrefix + managed-by + "." + the namespace
+value (a NetworkPolicy name may be 253 characters, a label value at most 63, so no hash is needed). THE LIST EXISTS TWICE (here and in
+selfservice-krateo tenantIsolation.tenantPolicy.platformNamespaces, the host rules; a unit test compares the defaults): a namespace missing
+here only gets an own-namespace rule; one missing in the host rule's list is cut off. Never deletes (synchronize off, no delete verb in the ClusterRole below): a rule of a tenant that is gone does no harm.
+Off by default: nothing is rendered.
+*/}}
+{{- if .Values.tenantNetworkIsolation.enabled }}
+{{- $ni := .Values.tenantNetworkIsolation }}
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: krateo-tenant-network-isolation
+spec:
+  useServerSideApply: true
+  evaluation:
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: false
+    orphanDownstreamOnPolicyDelete:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+    objectSelector:
+      matchExpressions:
+        - key: vcluster.loft.sh/namespace
+          operator: Exists
+        - key: vcluster.loft.sh/managed-by
+          operator: Exists
+        - key: vcluster.loft.sh/namespace
+          operator: NotIn
+          values: {{ toJson $ni.platformNamespaces }}
+  variables:
+    - name: ns
+      expression: object.metadata.namespace
+    - name: tenant
+      expression: object.metadata.labels["vcluster.loft.sh/namespace"]
+    - name: vc
+      expression: object.metadata.labels["vcluster.loft.sh/managed-by"]
+    - name: policy
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("networking.k8s.io/v1"),
+            "kind": dyn("NetworkPolicy"),
+            "metadata": dyn({"name": dyn({{ $ni.namePrefix | quote }} + variables.vc + "." + variables.tenant), "namespace": dyn(variables.ns)}),
+            "spec": dyn({
+              "podSelector": dyn({"matchLabels": dyn({"vcluster.loft.sh/namespace": variables.tenant, "vcluster.loft.sh/managed-by": variables.vc})}),
+              "policyTypes": dyn(["Ingress", "Egress"]),
+              "ingress": dyn([{"from": [{"podSelector": {"matchLabels": {"vcluster.loft.sh/namespace": variables.tenant, "vcluster.loft.sh/managed-by": variables.vc}}}]}]),
+              "egress": dyn([{"to": [{"podSelector": {"matchLabels": {"vcluster.loft.sh/namespace": variables.tenant, "vcluster.loft.sh/managed-by": variables.vc}}}]}])
+            })
+          }
+        ]
+  generate:
+    - expression: 'generator.Apply(variables.ns, variables.policy)'
+---
+# NO delete verb: the policy never deletes, and without the verb a misconfiguration cannot make Kyverno delete a rule either.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-tenant-network-isolation:kyverno-background
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, update, patch]
+{{- end }}

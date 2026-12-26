@@ -98,7 +98,7 @@ check "expr: every projected value validates against the declared schema ($n sam
 fleet() { jq -c "$fleet_filter" "$here/fixtures/$1.json"; }
 fj()    { fleet "$1" | jq -c "$2"; }
 check "fleet: no pods gives empty images, no compositions, zero counts" "$(fleet fleet-none)" \
-  '{"images":[],"presentApps":[],"byComposition":[],"platform":{"total":0,"ready":0,"notReady":0,"notReadyPods":[],"versions":{}}}'
+  '{"images":[],"innerNamespaces":[],"nsLabels":{},"presentApps":[],"byComposition":[],"platform":{"total":0,"ready":0,"notReady":0,"notReadyPods":[],"versions":{}}}'
 check "fleet: counts exclude pods without managed-by, terminating, Succeeded and Failed pods (15 in, 11 counted)" \
   "$(fj fleet-mixed .platform | jq -c '[.total,.ready,.notReady]')" '[11,6,5]'
 check "fleet: not-Ready pods are grouped by inner namespace and app name, sorted, with the reason (multi-container pods use the container's waiting reason)" \

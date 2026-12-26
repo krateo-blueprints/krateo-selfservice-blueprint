@@ -27,10 +27,10 @@
 #      carries krateo.io/composition-id = the composition's uid, and a real Ready condition.
 #   4. Transitions through snowplow /call and through the composition's status.health: no pods, then all Ready,
 #      then one NotReady, then Ready again, with ready:true only when all three are Ready.
-#   5. The CRD core-provider generates for the fixture lists all eleven status fields of the component entry file
+#   5. The CRD core-provider generates for the fixture lists all twelve status fields of the component entry file
 #      (selfservice-status/component-entry), each with the type or schema type the file gives; a copy of the file with a
 #      schema or a type removed must be reported.
-#   6. In the ready phase the composition's status carries every one of the eleven fields with the value the fixture implies
+#   6. In the ready phase the composition's status carries every one of the twelve fields with the value the fixture implies
 #      (the route's hostname and annotations, the labelled pods, a child-access state ConfigMap); none goes unchecked.
 #
 # Needs kind, kubectl, helm, docker, jq, yq (mikefarah v4), curl and openssl on PATH.
@@ -244,7 +244,7 @@ spec:
           # with ITS namespace (the image list covers all the tenant's workloads; only the health reads the platform's namespace).
           apiVersion: v1
           kind: Namespace
-          metadata: {name: shop}
+          metadata: {name: shop, labels: {krateo.io/tenant: "true"}}
           ---
           apiVersion: apps/v1
           kind: Deployment
@@ -413,12 +413,12 @@ spec:
 EOF
 K -n "$ns" rollout status deploy/fixture-repo --timeout=3m
 
-log "fixture CompositionDefinition: apiRef selfservice-status, and all eleven statusDataTemplate entries exactly as the component entry file gives them"
-# The entries are lifted from the component entry file the installer carries, not retyped: all eleven, so the live run is what the installer
+log "fixture CompositionDefinition: apiRef selfservice-status, and all twelve statusDataTemplate entries exactly as the component entry file gives them"
+# The entries are lifted from the component entry file the installer carries, not retyped: all twelve, so the live run is what the installer
 # registers. Only statusDataTemplate is taken; the fixture's apiRef names the RESTAction installed in its own namespace.
 yq '{"statusDataTemplate": .statusDataTemplate}' \
   "$here/component-entry/selfservice-krateo.component-entry.yaml" > "$work/entry.yaml"
-[ "$(yq '.statusDataTemplate | length' "$work/entry.yaml")" = 11 ] || fail "selfservice-status/component-entry/selfservice-krateo.component-entry.yaml does not hold eleven statusDataTemplate entries"
+[ "$(yq '.statusDataTemplate | length' "$work/entry.yaml")" = 12 ] || fail "selfservice-status/component-entry/selfservice-krateo.component-entry.yaml does not hold twelve statusDataTemplate entries"
 yq -o=json '.' "$work/entry.yaml" > "$work/entry.json"
 jq -n --argjson e "$(cat "$work/entry.json")" --arg ns "$ns" '{
   apiVersion: "core.krateo.io/v1alpha1", kind: "CompositionDefinition",
@@ -433,7 +433,7 @@ crd_kind="$(K get crd -o json | jq -r '.items[] | select(.spec.group == "composi
 [ -n "$crd_kind" ] || fail "no ChildReadinessFixture CRD generated"
 
 # ---------------------------------------------------------------------------------------------------------------
-log "5. the generated CRD lists the eleven status fields of the component entry file with the file's types"
+log "5. the generated CRD lists the twelve status fields of the component entry file with the file's types"
 # For each entry: the type is the entry's `type`, else its schema's type; an object schema's property names and an array schema's item
 # type must match too. Printed one line per mismatch; nothing printed means the CRD is what the file says.
 entry_vs_crd() { # <entry.json> <status.properties of the CRD, json>
@@ -449,8 +449,8 @@ entry_vs_crd() { # <entry.json> <status.properties of the CRD, json>
 }
 crd_props="$(K get crd "$crd_kind.composition.krateo.io" -o json | jq -c '[.spec.versions[] | select(.served)] | first | .schema.openAPIV3Schema.properties.status.properties')"
 echo "$crd_props" | jq -c 'to_entries | map({(.key): .value.type}) | add'
-check "5. the CRD has every one of the eleven fields, typed as the entry file says" "$(entry_vs_crd "$work/entry.json" "$crd_props")" ""
-check "5. the eleven forPaths of the file are all in the CRD's status" \
+check "5. the CRD has every one of the twelve fields, typed as the entry file says" "$(entry_vs_crd "$work/entry.json" "$crd_props")" ""
+check "5. the twelve forPaths of the file are all in the CRD's status" \
   "$(jq -nr --slurpfile e "$work/entry.json" --argjson c "$crd_props" '[$e[0].statusDataTemplate[].forPath | select($c[.] == null)] | length')" 0
 jq '(.statusDataTemplate[] | select(.forPath == "health")) |= del(.schema)' "$work/entry.json" > "$work/entry-planted-schema.json"
 check "5. planted control: the entry file with the schema of health removed is reported" \
@@ -541,9 +541,9 @@ rbac() { # name -> prints "<http status>\n<body>"
 out="$(rbac selfservice-status)"; code="$(tail -n1 <<<"$out")"; body="$(sed '$d' <<<"$out")"
 echo "$body" | jq -c '{restaction, rows: [.readSet[] | {group, version, resource, namespace, verb}]}'
 check "2. GET /rbac for selfservice-status answers 200" "$code" 200
-check "2. its read-set names pods, vclusters and httproutes, every row namespaced to the composition's namespace" \
-  "$(jq -r '[.readSet[] | select(.resource == "pods" or .resource == "vclusters" or .resource == "httproutes")] | (map(.resource) | unique | join(",")) + "/" + (map(.namespace) | unique | join(","))' <<<"$body")" \
-  "httproutes,pods,vclusters/tenant-ci"
+check "2. its read-set names pods, vclusters, httproutes and networkpolicies, every row namespaced to the composition's namespace" \
+  "$(jq -r '[.readSet[] | select(.resource == "pods" or .resource == "vclusters" or .resource == "httproutes" or .resource == "networkpolicies")] | (map(.resource) | unique | join(",")) + "/" + (map(.namespace) | unique | join(","))' <<<"$body")" \
+  "httproutes,networkpolicies,pods,vclusters/tenant-ci"
 out="$(rbac ci-control-unknown-dependency)"
 check "2. planted control: a RESTAction with an unknown dependency answers 422 (so 200 above is not a blanket)" "$(tail -n1 <<<"$out")" 422
 
@@ -568,6 +568,41 @@ metadata:
   namespace: $tenant
   labels: {krateo.io/child-access: "true", krateo.io/composition-id: "$uid"}
 data: {version: v1, identity: showback-reader, secretName: ci-child-access, secretKey: kubeconfig, observedAt: "2026-12-22T00:00:00Z"}
+EOF
+# The host rule selfservice-krateo renders when tenancy is on (<instance>-tenant-isolation-tenants): the platform's namespaces in a NotIn list, and the host
+# key of the tenant label as an annotation. Like the real rule it selects only pods whose namespace carries that label, so the platform's own pods are
+# untouched. And the rule tenant-onboarding generates for the tenant's own namespace (selected by the label Kyverno writes).
+# The host key is computed here independently (vcluster's SafeConcatName rule), the same arithmetic as selfservice-status/tests/tenant-isolation.sh.
+hostkey="$(python3 -I -c '
+import hashlib, sys
+name, key = sys.argv[1], sys.argv[2]
+full = "-".join(["vcluster.loft.sh/ns-label", name, "x", hashlib.sha256(key.encode()).hexdigest()[:10]])
+if len(full) > 63:
+    full = (full[:52] + "-" + hashlib.sha256(full.encode()).hexdigest()[:10]).replace(".-", "-")
+print(full)' "$vc" krateo.io/tenant)"
+K apply -f - <<EOF >/dev/null
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: $vc-tenant-isolation-tenants
+  namespace: $tenant
+  annotations: {krateo.io/mark-label-key: "$hostkey", krateo.io/mark-label-value: "true"}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: $hostkey, operator: Exists}
+      - {key: vcluster.loft.sh/namespace, operator: NotIn, values: [krateo-system, kube-system]}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tenant-ns-$vc.shop
+  namespace: $tenant
+  labels: {generate.kyverno.io/policy-name: krateo-tenant-network-isolation}
+spec:
+  podSelector: {matchLabels: {vcluster.loft.sh/namespace: shop}}
+  policyTypes: [Ingress]
 EOF
 extras="$(jq -nc --arg ns "$tenant" --arg id "$uid" '{compositionNamespace: $ns, compositionId: $id}')"
 api_call() { sp -fsG --data-urlencode 'apiVersion=templates.krateo.io/v1' --data-urlencode 'resource=restactions' \
@@ -658,14 +693,14 @@ poll "4c. composition status.health is {} and the composition is Ready=True" 600
 ready_cond
 
 # ---------------------------------------------------------------------------------------------------------------
-log "6. all eleven status fields of the component entry file, in the ready phase"
-ten_filled() { comp | jq -e '.status | (.url // "") != "" and (.plan // "") != "" and (.expiresAt // "") != "" and (.assistant // "") != "" and (.assistantReason // "") != ""
-  and ((.runningImages // []) | length) > 0 and ((.runningImagesByComposition // []) | length) > 0 and (.childPlatform | type) == "object" and (.childAccess | type) == "object"' >/dev/null; }
-poll "6. the composition's status carries url, plan, expiresAt, assistant, assistantReason, runningImages, runningImagesByComposition, childPlatform and childAccess" 600 ten_filled
+log "6. all twelve status fields of the component entry file, in the ready phase"
+all_filled() { comp | jq -e '.status | (.url // "") != "" and (.plan // "") != "" and (.expiresAt // "") != "" and (.assistant // "") != "" and (.assistantReason // "") != ""
+  and ((.runningImages // []) | length) > 0 and ((.runningImagesByComposition // []) | length) > 0 and (.childPlatform | type) == "object" and (.childAccess | type) == "object" and (.tenantIsolation | type) == "object"' >/dev/null; }
+poll "6. the composition's status carries url, plan, expiresAt, assistant, assistantReason, runningImages, runningImagesByComposition, childPlatform, childAccess and tenantIsolation" 600 all_filled
 # keys sorted: the API server does not keep the order a controller wrote
 st() { comp | jq -cS ".status | $1"; }
-echo "status of the eleven fields:"
-for f in url plan expiresAt assistant assistantReason health runningImages runningImagesByComposition childPlatform childAccess; do echo "  status.$f = $(st ".$f")"; done
+echo "status of the twelve fields:"
+for f in url plan expiresAt assistant assistantReason health runningImages runningImagesByComposition childPlatform childAccess console tenantIsolation; do echo "  status.$f = $(st ".$f")"; done
 check "6. status.url is the route's hostname"                 "$(st .url)" '"https://ci-child.example.test"'
 check "6. status.plan is the route's krateo.io/plan"          "$(st .plan)" '"trial"'
 check "6. status.expiresAt is the route's trial-expires-at"   "$(st .expiresAt)" '"2099-01-01T00:00:00Z"'
@@ -681,6 +716,14 @@ check "6. status.childPlatform counts the live pods: at least the three, all Rea
   "$(st '.childPlatform | (.total >= 3) and (.ready == .total) and (.notReady == 0) and ((.notReadyPods // []) | length == 0)')" true
 check "6. status.childAccess is the state ConfigMap, without a secret" \
   "$(st .childAccess)" '{"identity":"showback-reader","observedAt":"2026-12-22T00:00:00Z","secretRef":{"key":"kubeconfig","name":"ci-child-access"},"version":"v1"}'
+check "6. status.tenantIsolation reads the host rule and the tenant's own rule: ok, no unknown namespace, no missing rule" \
+  "$(st '.tenantIsolation | {ok, unknown, missingRule, closed, message: (.message | startswith("every namespace of the customer platform is a platform namespace or carries the tenant label"))}')" \
+  '{"closed":[],"message":true,"missingRule":[],"ok":true,"unknown":[]}'
+# planted: the same completeness test as all_filled, on the status without that field, is refused (a missing tenantIsolation cannot pass as "every field")
+check "6. control for it: the real status passes the same test" \
+  "$(comp | jq -e '.status | (.childAccess | type) == "object" and (.tenantIsolation | type) == "object"' >/dev/null && echo filled || echo missing)" filled
+check "6. planted control: the status without tenantIsolation is not all filled" \
+  "$(comp | jq 'del(.status.tenantIsolation)' | jq -e '.status | (.childAccess | type) == "object" and (.tenantIsolation | type) == "object"' >/dev/null && echo filled || echo missing)" missing
 check "6. planted control: a wrong expectation is refused (status.plan is not standard)" "$(st '.plan == "standard"')" false
 
 mk_unready "$(pod_of snowplow)"

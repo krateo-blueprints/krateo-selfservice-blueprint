@@ -1,0 +1,67 @@
+name: tenant-admission-pod-labels-kind
+
+# Live proof of the reserved pod labels (tenant-admission/templates/pods.yaml) on a real kube-apiserver: the three label sets of the platform's own host
+# objects are refused on a pod a child syncs, at create and at update; ordinary pods, the child's agent gateway and the platform's own pods are admitted;
+# a negative control in the rule must turn the proof red (tenant-admission/hack/pod-labels-proof.sh).
+on:
+  pull_request:
+    paths:
+      - "tenant-admission/**"
+      - ".github/workflows/tenant-admission-pod-labels-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Create a cluster
+        run: kind create cluster --image mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 180s
+
+      - name: The rule on a real apiserver
+        run: bash tenant-admission/hack/pod-labels-proof.sh
+
+      - name: Negative control, the proof must fail
+        run: |
+          if NEGATIVE_CONTROL=1 bash tenant-admission/hack/pod-labels-proof.sh; then echo "the negative control was not caught"; exit 1; fi
+          echo "the negative control turned the proof red"
+          if NEGATIVE_CONTROL=off bash tenant-admission/hack/pod-labels-proof.sh; then echo "the rule-off fault was not caught"; exit 1; fi
+          echo "with the rule off the proof is red"
+
+      - name: The labels the platform sets on a composition, on a real apiserver
+        run: bash tenant-admission/hack/composition-labels-proof.sh
+
+      - name: Negative control in the composition rule, the proof must fail
+        run: |
+          if NEGATIVE_CONTROL=1 bash tenant-admission/hack/composition-labels-proof.sh; then echo "the negative control was not caught"; exit 1; fi
+          echo "the negative control turned the proof red"
+
+      - name: Negative control, every account of the platform namespace exempt, the proof must fail
+        run: |
+          if NEGATIVE_CONTROL=ns bash tenant-admission/hack/composition-labels-proof.sh; then echo "the negative control was not caught"; exit 1; fi
+          echo "the negative control turned the proof red"
+
+      - name: Namespace names on a real apiserver
+        run: bash tenant-admission/hack/namespace-names-proof.sh
+
+      - name: Negative control in the namespace rule, the proof must fail
+        run: |
+          if NEGATIVE_CONTROL=1 bash tenant-admission/hack/namespace-names-proof.sh; then echo "the negative control was not caught"; exit 1; fi
+          echo "the negative control turned the proof red"
+          if NEGATIVE_CONTROL=off bash tenant-admission/hack/namespace-names-proof.sh; then echo "the rule-off fault was not caught"; exit 1; fi
+          echo "with the rule off the proof is red"

@@ -251,8 +251,8 @@ spec:
             "metadata": dyn({
               "name": dyn(variables.ns),
               "labels": dyn(size(variables.user) <= 63
-                ? {"krateo.io/tenant": "true", "krateo.io/tenant-user": variables.user}
-                : {"krateo.io/tenant": "true"}),
+                ? {{ "{" }}{{ .Values.tenantMark.label | quote }}: {{ .Values.tenantMark.value | quote }}, "krateo.io/tenant-user": variables.user}
+                : {{ "{" }}{{ .Values.tenantMark.label | quote }}: {{ .Values.tenantMark.value | quote }}}),
               "annotations": dyn(
 {{- if .Values.acceptedRequest.enabled }}
                 variables.requestStamp != "" ? ({{ include "tenant-onboarding.nsAnnotations" ", \"krateo.io/tenant-request-uid\": variables.requestStamp" }}) :
