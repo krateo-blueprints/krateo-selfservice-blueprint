@@ -13,6 +13,7 @@ on:
       - "hack/kind-git-provider-token.sh"
       - "hack/kind-git-provider-token-null.sh"
       - "hack/kind-git-server-host.sh"
+      - "hack/lib-git-server-host.sh"
       - "chart/templates/_helpers.tpl"
       - "chart/files/platform-keys.yaml"
       - ".github/workflows/git-provider-token-kind.yaml"
@@ -35,7 +36,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # hack/kind-git-server-host.sh checks out the chart before the annotation (OLD_REF)
+          fetch-depth: 0
 
       - name: Install kind (no cluster; the script creates its own)
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
@@ -54,5 +55,5 @@ jobs:
       - name: A null in permissions does not survive the API server (hack/kind-git-provider-token-null.sh)
         run: bash hack/kind-git-provider-token-null.sh
 
-      - name: The token's Secret names the server it is for; an existing platform gets it without a control-plane restart (hack/kind-git-server-host.sh)
+      - name: The token's Secret names the server it is for; a host change reaches a platform without a control-plane restart (hack/kind-git-server-host.sh)
         run: bash hack/kind-git-server-host.sh
