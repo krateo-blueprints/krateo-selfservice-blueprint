@@ -103,7 +103,13 @@ Y
 fi
 
 comp_res() { k -n "$ns" get compositiondefinition "$1" -o jsonpath='{.status.resource}.{.status.managed.group}'; }
-comp_ready() { [ "$(k -n "$ns" get "$(comp_res "$1")" "$2" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]; }
+cond() { k -n "$ns" get "$(comp_res "$1")" "$2" -o jsonpath="{.status.conditions[?(@.type==\"$3\")].$4}"; } # <package> <name> <type> <field>
+# The profile release holds one object that reports no status, so core-provider answers Ready=Unknown, reason ZeroEvidence, for it
+# and never Ready=True: for that package, a reconciled release with that answer counts as installed.
+comp_ready() {
+  [ "$(cond "$1" "$2" Ready status)" = True ] ||
+    { [ "$1" = child-platform-profile ] && [ "$(cond "$1" "$2" Synced status)" = True ] && [ "$(cond "$1" "$2" Ready reason)" = ZeroEvidence ]; }
+}
 install() { # <package> <name>
   if [ "$MODE" = helm ]; then hm upgrade --install "$2" "${work}/charts/$1-0.0.1.tgz" -n "$ns" -f "${work}/$1.values.yaml" --wait --timeout 6m
   else
