@@ -10,6 +10,7 @@ set:
   childAdmin.username: a
   childAdmin.password: not-a-credential
   childKrateo.ssoFederation.enabled: false
+profile:
   childKrateo.installer.version: "0.3.984"
 tests:
   - it: "unset, or the key removed: nothing is written, so an existing customer keeps the last value"
@@ -270,7 +271,8 @@ tests:
           errorPattern: "child-session-lifetime is .*: give a whole number of minutes or hours between 10m and 24h"
   - it: "with telemetry and several tenants, one authn node with one env, and both settings stay"
     documentSelector: {path: kind, value: Vcluster}
-    set:
+    profile:
+      childKrateo.installer.version: "0.3.984"
       childKrateo.otlpEndpoint: http://collector.example:4318
     kubernetesProvider:
       scheme:
