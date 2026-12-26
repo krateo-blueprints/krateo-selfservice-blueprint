@@ -846,6 +846,31 @@ componentValues:
       absent is a no-op there, so a customer that never had the key is not touched in any way that matters. */}}
 {{-   $installerValues = include "selfservice-krateo.addUnsetPath" (list $installerValues "incident-provider.closedReason") -}}
 {{- end -}}
+{{/* How long a sign-in in the customer's platform lasts (platform key child-session-lifetime, never the CR): authn's requested lifetime of the
+     certificate and of the session token. It goes INTO the authn: node when one is already written (a second authn: key would replace it), else
+     it makes one. Unset writes nothing, so authn's own default applies. A customer's installer applies componentValues as a merge patch: a key
+     that is removed later keeps its last value on an existing customer (docs/configuration.md). Kubernetes refuses a certificate request below
+     10 minutes. */}}
+{{- $sessionLifetime := "" -}}
+{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "selfservice-platform") -}}
+{{-   $sessionLifetime = include "selfservice-krateo.platformKey" (list $ .data "child-session-lifetime") -}}
+{{- end -}}
+{{- if $sessionLifetime -}}
+{{-   $minutes := 0 -}}
+{{-   if regexMatch "^[1-9][0-9]{0,3}[hm]$" $sessionLifetime -}}
+{{-     $n := atoi (trimSuffix "m" (trimSuffix "h" $sessionLifetime)) -}}
+{{-     $minutes = ternary (mul $n 60 | int) $n (hasSuffix "h" $sessionLifetime) -}}
+{{-   end -}}
+{{-   if or (lt (int $minutes) 10) (gt (int $minutes) 1440) -}}
+{{-     fail (printf "krateo-system/selfservice-platform child-session-lifetime is %q: give a whole number of minutes or hours between 10m and 24h, for example 1h or 90m" $sessionLifetime) -}}
+{{-   end -}}
+{{-   $authnEnv := printf "  authn:\n    env:\n      AUTHN_KUBECONFIG_CRT_EXPIRES_IN: %q\n" $sessionLifetime -}}
+{{-   if contains "\n  authn:\n" $installerValues -}}
+{{-     $installerValues = replace "\n  authn:\n" (printf "\n%s" $authnEnv) $installerValues -}}
+{{-   else -}}
+{{-     $installerValues = replace "\ncomponentValues:\n" (printf "\ncomponentValues:\n%s" $authnEnv) $installerValues -}}
+{{-   end -}}
+{{- end -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
      non-empty ingress.domain: with no external domain there are no browser-facing
      SSO hosts / issuer to derive, so the child stays substrate-only (installer only).
