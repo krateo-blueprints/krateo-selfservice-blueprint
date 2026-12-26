@@ -1,0 +1,149 @@
+{
+ "kind": "NetworkPolicyList",
+ "apiVersion": "networking.k8s.io/v1",
+ "items": [
+  {
+   "apiVersion": "networking.k8s.io/v1",
+   "kind": "NetworkPolicy",
+   "metadata": {
+    "creationTimestamp": "2026-12-24T15:26:35Z",
+    "generation": 1,
+    "labels": {
+     "app.kubernetes.io/managed-by": "kyverno",
+     "generate.kyverno.io/policy-name": "krateo-tenant-network-isolation",
+     "generate.kyverno.io/trigger-group": "",
+     "generate.kyverno.io/trigger-kind": "Pod",
+     "generate.kyverno.io/trigger-name": "client-x-app-of-alice-x-c1",
+     "generate.kyverno.io/trigger-namespace": "tenant-c1",
+     "generate.kyverno.io/trigger-uid": "b6c0e327-6d52-4995-a399-70796b8c82f0",
+     "generate.kyverno.io/trigger-version": "v1"
+    },
+    "name": "tenant-ns-c1.app-of-alice",
+    "namespace": "tenant-c1",
+    "resourceVersion": "3225",
+    "uid": "b53aab34-6aeb-4b39-be8b-1095375e3fba"
+   },
+   "spec": {
+    "egress": [
+     {
+      "to": [
+       {
+        "podSelector": {
+         "matchLabels": {
+          "vcluster.loft.sh/managed-by": "c1",
+          "vcluster.loft.sh/namespace": "app-of-alice"
+         }
+        }
+       }
+      ]
+     }
+    ],
+    "ingress": [
+     {
+      "from": [
+       {
+        "podSelector": {
+         "matchLabels": {
+          "vcluster.loft.sh/managed-by": "c1",
+          "vcluster.loft.sh/namespace": "app-of-alice"
+         }
+        }
+       }
+      ]
+     }
+    ],
+    "podSelector": {
+     "matchLabels": {
+      "vcluster.loft.sh/managed-by": "c1",
+      "vcluster.loft.sh/namespace": "app-of-alice"
+     }
+    },
+    "policyTypes": [
+     "Ingress",
+     "Egress"
+    ]
+   }
+  },
+  {
+   "apiVersion": "networking.k8s.io/v1",
+   "kind": "NetworkPolicy",
+   "metadata": {
+    "creationTimestamp": "2026-12-24T15:26:35Z",
+    "generation": 1,
+    "labels": {
+     "app.kubernetes.io/managed-by": "kyverno",
+     "generate.kyverno.io/policy-name": "krateo-tenant-network-isolation",
+     "generate.kyverno.io/trigger-group": "",
+     "generate.kyverno.io/trigger-kind": "Pod",
+     "generate.kyverno.io/trigger-name": "apiclient-x-tenant-alice-x-c1",
+     "generate.kyverno.io/trigger-namespace": "tenant-c1",
+     "generate.kyverno.io/trigger-uid": "18d5bf3b-092f-428e-8336-9cdab8cacfc6",
+     "generate.kyverno.io/trigger-version": "v1"
+    },
+    "name": "tenant-ns-c1.tenant-alice",
+    "namespace": "tenant-c1",
+    "resourceVersion": "3223",
+    "uid": "d3e5ced1-b1a6-45f9-8cde-9cb5f9117974"
+   },
+   "spec": {
+    "egress": [
+     {
+      "to": [
+       {
+        "podSelector": {
+         "matchLabels": {
+          "vcluster.loft.sh/managed-by": "c1",
+          "vcluster.loft.sh/namespace": "tenant-alice"
+         }
+        }
+       }
+      ]
+     }
+    ],
+    "ingress": [
+     {
+      "from": [
+       {
+        "podSelector": {
+         "matchLabels": {
+          "vcluster.loft.sh/managed-by": "c1",
+          "vcluster.loft.sh/namespace": "tenant-alice"
+         }
+        }
+       }
+      ]
+     }
+    ],
+    "podSelector": {
+     "matchLabels": {
+      "vcluster.loft.sh/managed-by": "c1",
+      "vcluster.loft.sh/namespace": "tenant-alice"
+     }
+    },
+    "policyTypes": [
+     "Ingress",
+     "Egress"
+    ]
+   }
+  },
+  {
+   "apiVersion": "networking.k8s.io/v1",
+   "kind": "NetworkPolicy",
+   "metadata": {
+    "name": "tenant-ns-c1.planted",
+    "namespace": "tenant-c1",
+    "labels": {
+     "app.kubernetes.io/managed-by": "krateo-tenant-network-isolation"
+    }
+   },
+   "spec": {
+    "podSelector": {
+     "matchLabels": {
+      "vcluster.loft.sh/managed-by": "c1",
+      "vcluster.loft.sh/namespace": "planted"
+     }
+    }
+   }
+  }
+ ]
+}

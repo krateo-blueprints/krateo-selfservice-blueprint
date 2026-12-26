@@ -1,0 +1,42 @@
+suite: tenant-onboarding mark guard
+templates:
+  - templates/mark-guard.yaml
+tests:
+  - it: renders no guard at the defaults (negative control for the next case)
+    template: templates/mark-guard.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders the guard and its binding when switched on, naming the mark and the writers
+    template: templates/mark-guard.yaml
+    set:
+      tenantMark.guard.enabled: true
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: ValidatingAdmissionPolicy}
+        documentIndex: 0
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 0
+      - equal: {path: 'spec.matchConstraints.resourceRules[0].resources', value: [namespaces]}
+        documentIndex: 0
+      - equal: {path: 'spec.matchConstraints.resourceRules[0].operations', value: [CREATE, UPDATE]}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'system:serviceaccount:kyverno:kyverno-background-controller'}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'system:masters'}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.variables[0].expression', pattern: 'krateo.io/tenant'}
+        documentIndex: 0
+      - equal: {path: 'spec.validations[0].expression', value: variables.now == variables.before}
+        documentIndex: 0
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 1
+  - it: the label name has one place, and the guard follows it
+    template: templates/mark-guard.yaml
+    set:
+      tenantMark.guard.enabled: true
+      tenantMark.label: example.test/tenant
+    asserts:
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: 'example.test/tenant'}
+        documentIndex: 0
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: '"krateo.io/tenant"'}
+        documentIndex: 0
