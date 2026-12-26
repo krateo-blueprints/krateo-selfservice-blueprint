@@ -255,6 +255,12 @@ U1="$(untouched)"; echo "control-plane state after:  $U1"
 pass "STEP 4: both sides carry git.krateo.io/server-host=github.com; data exactly [token]; every label that arrived before still arrives; token hash unchanged on both sides; config Secret, control-plane and etcd workload generation, pod template, pod uids and restarts identical"
 
 echo "STEP 5: the host changes: platform key and the parent's serverHost name two hosts"
+# STEP 3 removed the CI StorageClass so that the disks got a real one. A render of an existing etcd platform checks that the default class is of the
+# snapshot class's CSI driver, as on a real cluster: put the class back (the disks keep theirs).
+python3 -I - "$root/chart/ci/profile-objects.yaml" <<'PY' | K apply -f - >/dev/null
+import sys, yaml
+print(yaml.safe_dump_all([d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("kind") == "StorageClass"]))
+PY
 K -n "$cns" patch configmap selfservice-platform --type merge -p '{"data":{"git-provider-server-host":"git.example.org,git.example.org:8443"}}' >/dev/null
 parent "git.example.org\\,git.example.org:8443" "$work/parent2.yaml" || die "the parent chart refused two matching hosts"
 render "$work/newchart" "$work/new2-render.yaml"
