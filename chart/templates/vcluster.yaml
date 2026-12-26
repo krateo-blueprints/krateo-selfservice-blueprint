@@ -1715,12 +1715,8 @@ adminTokenSecret:
      tenant's render fails loudly rather than silently, which is an admin error there: the
      tenant-placement chart cannot be installed on such a cluster either.
 
-     Every lookup here is a COLLECTION read, filtered by name in the template. chart-inspector
-     derives this controller's RBAC from the calls the render makes. A collection read is granted
-     get/list/watch. A named read of an object the chart does not render is cut to get/list/watch on
-     that one name, but nothing is cut in an API group where the chart renders a kind it cannot
-     resolve, or when it cannot read the rendered manifest: there a named read is granted every verb.
-     Keep these as collection reads, which never depend on that. */}}
+     All lookups here are collection reads, filtered by name in the template. A collection read is always
+     read-only. Keep it that way. */}}
 {{- $designated := false -}}
 {{- with (lookup "v1" "ConfigMap" "krateo-system" "tenant-trust") -}}
 {{-   $designated = hasKey (.data | default dict) $.Release.Namespace -}}
