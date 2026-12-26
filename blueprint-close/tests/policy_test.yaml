@@ -1,0 +1,117 @@
+suite: blueprint-close policy
+templates:
+  - templates/policy.yaml
+release:
+  name: blueprint-close
+set:
+  enabled: true
+  coreProviderUser: system:serviceaccount:krateo-system:installer-core-provider
+tests:
+  - it: renders nothing while it is off
+    set:
+      enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: refuses to render without the core-provider account
+    set:
+      coreProviderUser: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: coreProviderUser is required when enabled
+
+  - it: rejects an account that is not a service account
+    set:
+      coreProviderUser: someone
+    asserts:
+      - failedTemplate: {}
+
+  - it: matches CREATE of the composition group and nothing else
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [composition.krateo.io]
+              apiVersions: ["*"]
+              operations: [CREATE]
+              resources: ["*"]
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal: {path: spec.paramKind, value: {apiVersion: v1, kind: ConfigMap}}
+
+  - it: gives the refusal text of rule 72, with the reason Forbidden
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    asserts:
+      - equal: {path: 'spec.validations[0].message', value: "This blueprint isn't offered any more. Existing applications keep running. [rule 72]"}
+      - equal: {path: 'spec.validations[0].reason', value: Forbidden}
+
+  - it: exempts core-provider by exact name and the controllers by an anchored pattern in the controller namespace
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    asserts:
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'in \["system:serviceaccount:krateo-system:installer-core-provider"\]'}
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'matches\("\^system:serviceaccount:krateo-system:\('}
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'cdc-pool-\[a-z0-9-\]\+\)\$"\)'}
+      - notMatchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'startsWith|contains'}
+
+  - it: adds exemptUsers as exact names and takes the controller namespace from the value
+    set:
+      exemptUsers: [system:serviceaccount:backup:restore]
+      controllerNamespace: ctlns
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    asserts:
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'installer-core-provider","system:serviceaccount:backup:restore"\]'}
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'system:serviceaccount:ctlns:'}
+
+  - it: in mode records reads the records namespace and counts only guarded names whose install.state is removed
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    asserts:
+      - matchRegex: {path: 'spec.validations[0].expression', pattern: 'params.metadata.name.startsWith\("blueprint-record-"\)'}
+      - matchRegex: {path: 'spec.validations[0].expression', pattern: "'install.state' in params.data && params.data\\['install.state'\\] == 'removed'"}
+      - matchRegex: {path: 'spec.validations[0].expression', pattern: "'chart.resource' in params.data && params.data\\['chart.resource'\\] == request.resource.resource"}
+      - matchRegex: {path: 'spec.validations[0].expression', pattern: 'has\(params.data\)'}
+
+  - it: binds every ConfigMap of the records namespace, and an empty namespace closes nothing
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal: {path: spec.paramRef, value: {namespace: krateo-blueprint-records, selector: {}, parameterNotFoundAction: Allow}}
+
+  - it: in mode closed reads the closed ConfigMaps and creates their namespace, kept on uninstall
+    set:
+      mode: closed
+    asserts:
+      - documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+        matchRegex: {path: 'spec.validations[0].expression', pattern: "request.resource.resource in params.data && params.data\\[request.resource.resource\\] == 'closed'"}
+      - documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+        notMatchRegex: {path: 'spec.validations[0].expression', pattern: 'startsWith'}
+      - documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
+        equal: {path: spec.paramRef.namespace, value: krateo-blueprint-closed}
+      - documentSelector: {path: kind, value: Namespace}
+        equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+
+  - it: does not create the closed namespace when told not to
+    set:
+      mode: closed
+      createClosedNamespace: false
+    asserts:
+      - hasDocuments: {count: 2}
+
+  - it: every read of a parameter is guarded, in both modes
+    asserts:
+      - documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+        matchRegex: {path: 'spec.validations[0].expression', pattern: '^!\(params != null && has\(params.data\)'}
+
+  - it: refuses by default (Deny)
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}
+
+  - it: enforce false keeps the policy and the binding and refuses nothing (Audit)
+    set:
+      enforce: false
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: spec.validationActions, value: [Audit]}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}

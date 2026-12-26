@@ -1,0 +1,29 @@
+# Off by default: nothing renders until enabled is true.
+enabled: false
+
+# true: a create of a closed blueprint is refused. false: the policy and its binding stay and refuse nothing (validationActions Audit). Switch off with
+# enforce: false; don't uninstall and don't set enabled: false while blueprints are closed (README, "Way back").
+enforce: true
+
+# Where the closed blueprints are read from.
+#   records  the platform: the blueprint records of blueprint-rollout. A record closes its blueprint while its install.state is removed. Only objects whose
+#            name starts with recordPrefix count, the objects the record guard protects; any other ConfigMap in the namespace closes nothing.
+#   closed   a child: every ConfigMap in closedNamespace whose data lists a plural with the value closed (data: {<plural>: closed}).
+mode: records
+
+# mode records
+recordNamespace: krateo-blueprint-records
+recordPrefix: blueprint-record-
+
+# mode closed
+closedNamespace: krateo-blueprint-closed
+createClosedNamespace: true
+
+# The account core-provider runs as, exact. No default: it comes from the release name of the installation (kubectl -n <controllerNamespace> get deploy
+# <core-provider> -o jsonpath='{.spec.template.spec.serviceAccountName}'). Required when enabled. core-provider's own writes are never refused.
+coreProviderUser: ""
+# The namespace the composition controllers run in. Their accounts (<resource>-v<major>-<minor>-<patch> and cdc-pool-<name>) are never refused, so an
+# application that holds another blueprint keeps working.
+controllerNamespace: krateo-system
+# Other accounts that are never refused: exact names (a restore tool, for example).
+exemptUsers: []
