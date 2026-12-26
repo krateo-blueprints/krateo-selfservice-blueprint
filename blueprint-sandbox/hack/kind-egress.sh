@@ -34,7 +34,9 @@ cleanup() {
   rc=$?
   echo; echo "== delete the cluster $NAME =="
   kind delete cluster --name "$NAME" 2>&1 | tail -2
-  if kind get clusters 2>/dev/null | grep -qx "$NAME" || docker ps -a --format '{{.Names}}' | grep -q "^$NAME-"; then
+  local clusters nodes
+  clusters=$(kind get clusters 2>/dev/null); nodes=$(docker ps -a --format '{{.Names}}')
+  if grep -qx "$NAME" <<<"$clusters" || grep -q "^$NAME-" <<<"$nodes"; then
     echo "FAIL  cluster $NAME still exists"; rc=1
   else echo "PASS  cluster $NAME is gone"; fi
   [ "$FAILS" = 0 ] || rc=1
@@ -54,11 +56,15 @@ sbx() { h upgrade --install blueprint-sandbox "${CHART:-$S/chart}" -n kyverno --
 # The except list of the 0.0.0.0/0 block of the generated NetworkPolicy, one CIDR per line, in order.
 excepts() { k -n $SBX get networkpolicy $NP -o jsonpath='{range .spec.egress[0].to[0].ipBlock.except[*]}{@}{"\n"}{end}' 2>/dev/null; }
 excepts_is() { [ "$(excepts | tr '\n' ' ' | sed 's/ $//')" = "$1" ]; }          # excepts_is "<space separated list>"
-has_addr() { excepts | grep -qx "$1"; }
+# No helper pipes a command into grep -q: grep -q stops reading at its first hit, the writer may then die of SIGPIPE, and with pipefail
+# the pipeline reports "not found" for a line that is there (and a negated test then passes although the line is there).
+has_line() { [[ $'\n'"$2"$'\n' == *$'\n'"$1"$'\n'* ]]; }                          # has_line LINE TEXT: TEXT holds LINE as a whole line
+has_addr() { local ex; ex=$(excepts) || return 1; has_line "$1" "$ex"; }
 # settled_for IP: the annotation lists IP and the deny list has IP/32. settled_all: the same for every address in $S/expect.txt.
-settled_for() { ann | tr ',' '\n' | grep -qx "$1" && has_addr "$1/32"; }
+settled_for() { local a; a=$(ann) || return 1; [[ ",$a," == *",$1,"* ]] && has_addr "$1/32"; }
 settled_all() { local ip; while read -r ip; do settled_for "$ip" || return 1; done < "$S/expect.txt"; }
-no_addr() { ! has_addr "$1"; }
+# no_addr is true only if the list was read and is not empty: a failed read is not an absent address.
+no_addr() { local ex; ex=$(excepts) || return 1; [ -n "$ex" ] && ! has_line "$1" "$ex"; }
 # setip NAME NS IP...: set status.loadBalancer.ingress through the status subresource (kind has no cloud controller to do it)
 setip() {
   local n=$1 ns=$2 ing=""; shift 2
@@ -280,7 +286,7 @@ if [ -z "${UPGRADE_FROM:-}" ]; then echo "      (UPGRADE_FROM not set: the upgra
   # One line per miss: the sample number, the time, the address and what the deny list held at that moment.
   ( n=0; while [ ! -e "$S/stop" ]; do
       n=$((n+1)); ex="$(excepts)"
-      while read -r ip; do printf '%s\n' "$ex" | grep -qx "$ip/32" || echo "sample $n at $(date +%T.%N): $ip/32 missing; the deny list held: $(printf '%s' "$ex" | tr '\n' ' ')" >> "$S/missing.txt"; done < "$S/expect.txt"
+      while read -r ip; do has_line "$ip/32" "$ex" || echo "sample $n at $(date +%T.%N): $ip/32 missing; the deny list held: $(printf '%s' "$ex" | tr '\n' ' ')" >> "$S/missing.txt"; done < "$S/expect.txt"
       echo x >> "$S/ticks.txt"; sleep 0.3
     done ) &
   SAMPLER=$!
