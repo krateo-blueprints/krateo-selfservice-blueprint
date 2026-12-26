@@ -259,7 +259,7 @@ entry or a stray comma is refused. An entry that matches no tenant is not an err
 {{-     if and $withUid (contains "/" $e) -}}
 {{-       $bound := splitList "/" $e -}}
 {{-       if or (ne (len $bound) 2) (not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" (index $bound 1))) -}}
-{{-         fail (printf "krateo-system/selfservice-platform %s: entry %d is not <owner>.<instance> or <owner>.<instance>/<namespace uid>: after the slash goes the UID of the customer's namespace (lower-case hex, 8-4-4-4-12)" $key (int $n)) -}}
+{{-         fail (printf "entry %d of %s in krateo-system/selfservice-platform is not <owner>.<instance> or <owner>.<instance>/<namespace uid> (after the slash goes the UID of the customer's namespace, lower-case hex, 8-4-4-4-12)" (int $n) $key) -}}
 {{-       end -}}
 {{-       $e = index $bound 0 -}}
 {{-       $uid = index $bound 1 -}}
