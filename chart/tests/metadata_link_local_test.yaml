@@ -1,0 +1,64 @@
+# The internet rule of the every-pod policy leaves the link-local range (the cloud metadata address) out, with and without nodeCIDRs, with and
+# without an edge, standalone and on a platform. Without it a pod of any customer reaches 169.254.169.254 on 443.
+suite: the every-pod policy does not open link-local addresses
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  tenantIsolation.podCIDRs: [10.0.0.0/14]
+  tenantIsolation.serviceCIDRs: [10.4.0.0/20]
+  tenantIsolation.nodeResolverCIDRs: [169.254.169.254/32]
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+tests:
+  - it: the internet rule excludes 169.254.0.0/16 (no nodeCIDRs)
+    documentIndex: 0
+    asserts:
+      - contains: {path: 'spec.egress[-1:].to[0].ipBlock.except', content: 169.254.0.0/16}
+      - equal: {path: 'spec.egress[-1:].to[0].ipBlock.cidr', value: 0.0.0.0/0}
+  - it: the internet rule excludes it together with the node ranges
+    documentIndex: 0
+    set:
+      tenantIsolation.nodeCIDRs: [10.128.0.0/20]
+    asserts:
+      - equal: {path: 'spec.egress[-1:].to[0].ipBlock.except', value: [10.0.0.0/14, 10.4.0.0/20, 10.128.0.0/20, 169.254.0.0/16]}
+  - it: the nodes' resolver address stays reachable for DNS only (port 53), not on the internet's port
+    documentIndex: 0
+    asserts:
+      - contains: {path: 'spec.egress[1].to', content: {ipBlock: {cidr: 169.254.169.254/32}}}
+      - contains: {path: 'spec.egress[1].ports', content: {protocol: UDP, port: 53}}
+      - notContains: {path: 'spec.egress[-1:].to[0].ipBlock.except', content: 169.254.169.254/32}
+  - it: the legacy ingress-only mode renders no egress, so nothing changes there
+    documentIndex: 0
+    set:
+      tenantIsolation.podCIDRs: []
+    asserts:
+      - notExists: {path: spec.egress}
+  - it: with 80 and 443 both allowed to the internet, link-local is still excluded (80 and 443 closed to 169.254.169.254), the internet stays open
+    documentIndex: 0
+    set:
+      tenantIsolation.internetEgressTCPPorts: []
+    asserts:
+      - contains: {path: 'spec.egress[-1:].to[0].ipBlock.except', content: 169.254.0.0/16}
+      - equal: {path: 'spec.egress[-1:].to[0].ipBlock.cidr', value: 0.0.0.0/0}
+      - notExists: {path: 'spec.egress[-1:].ports'}
+  - it: internet 443 stays open by default (the rule still allows TCP 443 to 0.0.0.0/0)
+    documentIndex: 0
+    asserts:
+      - equal: {path: 'spec.egress[-1:].ports', value: [{protocol: TCP, port: 443}]}
+      - equal: {path: 'spec.egress[-1:].to[0].ipBlock.cidr', value: 0.0.0.0/0}
