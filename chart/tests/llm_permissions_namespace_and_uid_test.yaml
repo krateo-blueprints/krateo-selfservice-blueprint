@@ -1,0 +1,151 @@
+# The permissions namespace that does not exist yet (the ConfigMap is left out, the key keeps its permissions) and the entry that names one namespace by its UID.
+suite: LLM key permissions, a missing permissions namespace and an entry bound to a namespace UID
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ssoFederation.enabled: false
+  childKrateo.agents.enabled: true
+  childKrateo.agents.llmGatewayUrl: https://llm.test/v1
+  childKrateo.agents.clientKey: not-a-key
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
+    - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: 0a1b2c3d-0000-4000-8000-000000000001, labels: {krateo.io/tenant-user: alice}}}
+    - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-other, uid: 0a1b2c3d-0000-4000-8000-000000000002}}
+    - {apiVersion: v1, kind: Namespace, metadata: {name: llm-permissions, uid: 00000000-0000-4000-8000-0000000000aa}}
+    - {apiVersion: v1, kind: Secret, metadata: {name: acme-llm-client, namespace: tenant-acme}, data: {apiKey: c3RhYmxlLXRlc3Qta2V5}}
+    - {apiVersion: v1, kind: Secret, metadata: {name: ghost-llm-client, namespace: tenant-ghost}, data: {apiKey: c3RhYmxlLXRlc3Qta2V5}}
+tests:
+  - it: the permissions namespace exists - the ConfigMap is rendered in it
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
+    asserts:
+      - equal: {path: metadata.namespace, value: llm-permissions}
+  - it: the permissions namespace is missing and lookups answer - the ConfigMap is left out
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: not-yet, llm-external-models-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions, skipEmptyTemplates: true}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the permissions namespace is missing and lookups answer - the key still carries the permissions
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: not-yet, llm-external-models-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: '"externalModels":"allowed"'}
+      - matchRegex: {path: stringData.acme, pattern: '"tenantUid":"0a1b2c3d-0000-4000-8000-000000000001"'}
+  - it: the platform names no namespace - no ConfigMap and no failure
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1"}}
+    documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions, skipEmptyTemplates: true}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the namespace of the release cannot be read (lookups silent) - the ConfigMap is rendered, as before
+    release: {name: ghost, namespace: tenant-ghost}
+    set: {instanceName: ghost}
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: not-yet, llm-external-models-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: tenant-ghost-ghost-llm-permissions}
+    asserts:
+      - equal: {path: metadata.namespace, value: not-yet}
+      - notExists: {path: data.tenantUid}
+  - it: an entry with the UID of this namespace lists the customer
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme/0a1b2c3d-0000-4000-8000-000000000001}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: '"externalModels":"allowed"'}
+  - it: an entry with another UID does not list the customer
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme/0a1b2c3d-0000-4000-8000-000000000002}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - notMatchRegex: {path: stringData.acme, pattern: 'externalModels'}
+  - it: an entry with another UID does not list the customer - the ConfigMap says the same
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme/0a1b2c3d-0000-4000-8000-000000000002}}
+    documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
+    asserts:
+      - notExists: {path: data.externalModels}
+      - equal: {path: data.tenantUid, value: 0a1b2c3d-0000-4000-8000-000000000001}
+  - it: an entry without a UID still lists any namespace of that name
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: 'externalModels'}
+  - it: two entries for the same customer side by side - the one that fits lists the customer
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: "other.other,acme.acme/0a1b2c3d-0000-4000-8000-000000000002, acme.acme/0a1b2c3d-0000-4000-8000-000000000001"}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: 'externalModels'}
+  - it: the UID form works for speech on its own
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-speech-tenants: acme.acme/0a1b2c3d-0000-4000-8000-000000000001}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: '"externalSpeech":"allowed"'}
+      - notMatchRegex: {path: stringData.acme, pattern: 'externalModels'}
+  - it: an entry with a UID never lists a customer whose namespace UID cannot be read
+    release: {name: ghost, namespace: tenant-ghost}
+    set: {instanceName: ghost}
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: ghost.ghost/0a1b2c3d-0000-4000-8000-000000000001}}
+    documentSelector: {path: metadata.name, value: tenant-ghost-ghost-llm-permissions}
+    asserts:
+      - notExists: {path: data.externalModels}
+  - it: a malformed entry is refused by its position, never by its text - not a UID
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: "other.other, acme.acme/not-a-uid"}}
+    asserts:
+      - failedTemplate: {errorPattern: 'entry 2 of llm-external-models-tenants in krateo-system/selfservice-platform is not <owner>.<instance>'}
+  - it: a malformed entry is refused by its position, never by its text - upper-case UID
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: "other.other, acme.acme/0A1B2C3D-0000-4000-8000-000000000001"}}
+    asserts:
+      - failedTemplate: {errorPattern: 'entry 2 of llm-external-models-tenants in krateo-system/selfservice-platform is not <owner>.<instance>'}
+  - it: a malformed entry is refused by its position, never by its text - two slashes
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: "other.other, acme.acme/0a1b2c3d-0000-4000-8000-000000000001/x"}}
+    asserts:
+      - failedTemplate: {errorPattern: 'entry 2 of llm-external-models-tenants in krateo-system/selfservice-platform is not <owner>.<instance>'}
+  - it: a malformed entry is refused by its position, never by its text - empty UID
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: "other.other, acme.acme/"}}
+    asserts:
+      - failedTemplate: {errorPattern: 'entry 2 of llm-external-models-tenants in krateo-system/selfservice-platform is not <owner>.<instance>'}
+  - it: a malformed owner.instance part keeps the old refusal
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: "acme/0a1b2c3d-0000-4000-8000-000000000001"}}
+    asserts:
+      - failedTemplate: {errorPattern: 'joined by one dot'}
