@@ -96,7 +96,8 @@ Rules, in the order a violation is reported (the first wins):
   25  an approval carries the submission's usage: approved.usage = chart.usage (absent on both sides is equal), as
       approved.digest = chart.digest. A later change to chart.usage is a new submission (rules 8 to 10) that leaves
       approved.usage as it was until a new approval, as for approved.metering
-  30  chart.gate, when present, is a compact JSON array of capabilities with the shape above; 1 to 50 entries, sorted by capability with no
+  30  chart.gate, when present, is `[]` (no critical action) or a compact JSON array of capabilities with the shape above, its keys all in alphabetical
+      order or all in the earlier one (capability, acr, label, operations, covers: a transition); 1 to 50 entries, sorted by capability with no
       capability twice, 1 to 50 operations each, a label of 1 to 160 characters
   31  chart.groups, when present, is a compact JSON array of 1 to 100 API group names, sorted, none twice
   32  a gate (chart.gate or approved.gate) never names the core group (the empty name), rbac.authorization.k8s.io, admissionregistration.k8s.io,
@@ -129,6 +130,8 @@ Rules, in the order a violation is reported (the first wins):
   52-61  the install decision (install.*), see below and docs/blueprint-rollout.md
   62  UPDATE: an undecided submission (its pin neither approved nor rejected) changes its package data (chart.version, the pin, metering, usage, gate, groups,
       resource) only by its submitter, chart.by; anyone else rejects it first, then submits. A record with no submission yet is not protected
+  74  UPDATE: while approved.gate names an action (it is neither absent nor `[]`, which mean the same), a submission or an approval with chart.gate
+      absent is refused; a chart that declares no critical action any more says `[]`, which the approval carries (rule 38)
   50  chart.groups and approved.groups name no reserved group: the platform's own groups and the system components' (built in, extendable with
       extraReservedGroups, never reducible)
   26  contract.version, when present, is "v2" (checked on CREATE and when the value changes)
@@ -173,8 +176,16 @@ characters (so json.unmarshal cannot fail on an accepted string); the counts, th
 hold any character but a quote, a backslash, ";", a control character, DEL, U+2028 and U+2029: it sits behind the byte-exact denial prefix. */ -}}
 {{- $gateOp := `\{"group":"[a-z0-9.*-]*","resource":"[a-z0-9*/-]+","verbs":\["[a-z*]+"(,"[a-z*]+")*\]\}` }}
 {{- $gateCover := `\{"groups":\["[a-z0-9.*-]*"(,"[a-z0-9.*-]*")*\],"resources":\["[a-z0-9*/.-]+"(,"[a-z0-9*/.-]+")*\],"verbs":\["[a-z*]+"(,"[a-z*]+")*\]\}` }}
+{{- /* The order of the keys of an entry: alphabetical, or, for a transition, the earlier one (docs/blueprint-rollout.md says when it goes).
+       A list is all of one or all of the other; `[]` says that the chart declares no critical action (rule 74). */}}
 {{- $gateEntry := printf `\{"acr":"[A-Za-z0-9:._-]+","capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","covers":\[%s(,%s)*\],"label":"[^";\\\x00-\x1f\x7f\x{2028}\x{2029}]+","operations":\[%s(,%s)*\]\}` $gateCover $gateCover $gateOp $gateOp }}
+{{- $gateEntryEarlier := printf `\{"capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","acr":"[A-Za-z0-9:._-]+","label":"[^";\\\x00-\x1f\x7f\x{2028}\x{2029}]+","operations":\[%s(,%s)*\],"covers":\[%s(,%s)*\]\}` $gateOp $gateOp $gateCover $gateCover }}
+{{- /* One regular expression for each order, and only the one the string starts like is run: the two in one pattern cost twice as much,
+       and a long list then goes over the cost limit of an expression. A string over 30000 bytes is refused by its shape without
+       running either: the cost of a match grows with the number of bytes, and somewhat above that it ends in an error instead of a sentence. */ -}}
 {{- $gateRe := printf `^\[%s(,%s)*\]$` $gateEntry $gateEntry }}
+{{- $gateReEarlier := printf `^\[%s(,%s)*\]$` $gateEntryEarlier $gateEntryEarlier }}
+{{- $gateIs := printf `size(bytes(g)) <= 30000 && (g == "[]" || (g.startsWith('[{"acr":') ? g.matches(%s) : g.matches(%s)))` ($gateRe | quote) ($gateReEarlier | quote) }}
 {{- $groupsRe := `^\["[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+"(,"[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+")*\]$` }}
 {{- $resourceRe := `^[a-z0-9]{1,63}$` }}
 {{- /* The console of a record (rules 63 to 66): a compact JSON object with the client of the console and the level its sign-in asks for. */ -}}
@@ -327,15 +338,22 @@ spec:
         && variables.appUsageNames.all(i, n, i == 0 || variables.appUsageNames[i - 1] < n))
     # The gate (rules 30 to 38): chart.* and approved.* parsed the same way. A string that does not match its shape parses to nothing here and
     # is refused by its shape rule, so json.unmarshal only ever sees a string the regular expressions accepted.
+    # One variable for each string: the cost limit is per expression.
+    - name: chartGateReady
+      expression: >-
+        [variables.new["chart.gate"]].map(g, {{ $gateIs }})[0]
+    - name: approvedGateReady
+      expression: >-
+        [variables.new["approved.gate"]].map(g, {{ $gateIs }})[0]
     - name: gateReady
       expression: >-
-        [variables.new["chart.gate"], variables.new["approved.gate"]].map(g, g == "" ? false : g.matches({{ $gateRe | quote }}))
+        [variables.chartGateReady, variables.approvedGateReady]
     - name: groupsReady
       expression: >-
         [variables.new["chart.groups"], variables.new["approved.groups"]].map(g, g == "" ? false : g.matches({{ $groupsRe | quote }}))
     - name: gateLists
       expression: >-
-        [variables.new["chart.gate"], variables.new["approved.gate"]].map(g, g != "" && g.matches({{ $gateRe | quote }}) ? json.unmarshal(g) : [])
+        [variables.gateReady[0] ? json.unmarshal(variables.new["chart.gate"]) : [], variables.gateReady[1] ? json.unmarshal(variables.new["approved.gate"]) : []]
     - name: groupLists
       expression: >-
         [variables.new["chart.groups"], variables.new["approved.groups"]].map(g, g != "" && g.matches({{ $groupsRe | quote }}) ? json.unmarshal(g) : [])
@@ -641,8 +659,10 @@ spec:
         ? ["24\u0001blueprint-rollout: " + variables.name + ": approved.usage changes only together with an approval."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.appUseBound
         ? ["25\u0001blueprint-rollout: " + variables.name + ": approved.usage must be the chart.usage of the version approved (absent means none)."] : [])
+        + (!variables.isCreate && (variables.verChanged || variables.appChanged) && !(variables.old["approved.gate"] in ["", "[]"]) && variables.new["chart.gate"] == ""
+        ? ["74\u0001blueprint-rollout: " + variables.name + ": The approved version declares critical actions, but this version doesn't say whether it has any. Submit it again; if it has none any more, that has to be stated with an empty list, which needs an up-to-date portal."] : [])
         + (!variables.gateOk
-        ? ["30\u0001blueprint-rollout: " + variables.name + ": chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters)."] : [])
+        ? ["30\u0001blueprint-rollout: " + variables.name + ": chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters, at most 30000 bytes in all)."] : [])
         + (!variables.groupsOk
         ? ["31\u0001blueprint-rollout: " + variables.name + ": chart.groups must be a compact JSON array of 1 to 100 group/plural names, sorted, none twice, none in composition.krateo.io."] : [])
         + (variables.gateForbidden

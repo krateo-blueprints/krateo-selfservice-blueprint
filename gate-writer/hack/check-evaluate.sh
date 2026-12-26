@@ -100,6 +100,11 @@ status_ok
 rec web 'not json {'; out=$(run)
 check "an approved.gate that is not JSON is invalid" "$(echo "$out" | line krateo.gate.record | jq -c '[.record,.state]')" '["web","invalid"]'
 check "and the run line counts it" "$(echo "$out" | line krateo.gate.run | jq -c .invalid)" '1'
+# `[]` says "no critical action" and reads like an absent gate: no line for the record, nothing invalid.
+status_ok; slots3 ""; rec web ""; absent=$(run | jq -c 'select(.event != "krateo.gate.writer") | [.event, .record, .state, .invalid, .notPlaced]')
+rec web "[]"; empty=$(run | jq -c 'select(.event != "krateo.gate.writer") | [.event, .record, .state, .invalid, .notPlaced]')
+check "an empty list reads like an absent gate" "$empty" "$absent"
+check "and gives no line for the record" "$(printf '%s' "$empty" | grep -c krateo.gate.record)" '0'
 rec web '[{"x":1}]'; out=$(run); check "a gate without a capability is invalid" "$(echo "$out" | line krateo.gate.record | jq -c .state)" '"invalid"'
 rec web '{"capability":"a"}'; out=$(run); check "a declaration that is not a list is invalid" "$(echo "$out" | line krateo.gate.record | jq -c .state)" '"invalid"'
 rec web ''; out=$(run); check "no declaration at all is no gate, not invalid" "$(echo "$out" | grep -c krateo.gate.record || true)" '0'

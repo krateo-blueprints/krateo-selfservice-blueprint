@@ -904,6 +904,9 @@ tenantClaimGroups: {{ list $tclaim | toJson }}
 {{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $e) -}}
 {{-       fail "krateo-system/selfservice-platform child-tenancy-compositions: every entry must be the plural of a kind of the composition.krateo.io group (a-z, 0-9, -); a wildcard is refused" -}}
 {{-     end -}}
+{{-     if has $e (list "krateoauthbasics" "krateoauthbasic") -}}
+{{-       fail "krateo-system/selfservice-platform child-tenancy-compositions: account blueprints can't be offered to tenants. Remove krateoauthbasics from the list; administrators can still order it." -}}
+{{-     end -}}
 {{-     if has $e (list "selfservicekrateoes" "selfservicekrateos" "selfservicekrateo") -}}
 {{-       fail "krateo-system/selfservice-platform child-tenancy-compositions: the platform's own kind is not allowed in this list. The list is empty by default; an empty list allows no kinds." -}}
 {{-     end -}}

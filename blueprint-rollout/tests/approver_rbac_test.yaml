@@ -133,3 +133,44 @@ tests:
   - it: renders no Role in the values namespace while the values guard is off
     asserts:
       - hasDocuments: {count: 4}
+
+  - it: lets approvers list the records when listRecords is on, and adds nothing else
+    set:
+      approverRbac.listRecords: true
+      approverGroups: [ops, "platform:approvers"]
+    asserts:
+      - hasDocuments: {count: 6}
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-records}
+        equal: {path: metadata.namespace, value: krateo-blueprint-records}
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-records}
+        equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, list, patch]
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-rollout}
+        equal: {path: "rules[0].verbs", value: [get]}
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-records-a92c36e66a}
+        equal: {path: "subjects[0].name", value: ops}
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-records-a92c36e66a}
+        equal: {path: roleRef.name, value: blueprint-rollout-approver-records}
+
+  - it: keeps get and patch only on the typed sandbox values namespace when listRecords is on
+    set:
+      approverRbac.listRecords: true
+      valuesGuard: {enabled: true}
+    documentSelector: {path: metadata.name, value: blueprint-rollout-approver-values}
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, patch]
+
+  - it: rejects a listRecords that is not a boolean
+    set:
+      approverRbac.listRecords: "yes"
+    asserts:
+      - failedTemplate: {}
