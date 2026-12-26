@@ -95,11 +95,11 @@ tests:
     asserts:
       # SSO is active (platform domain set), so the installer is the 4th init-helm entry.
       - equal: {path: 'spec.experimental.deploy.vcluster.helm[3].release.name', value: installer}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'url: https://llm\.platform\.test/v1'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-client-credential'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'AUTHN_API_BASE_URL: https://authn\.acme\.platform\.test'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'url: "https://llm\.platform\.test/v1"'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: "llm-client-credential"'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'AUTHN_API_BASE_URL: "https://authn\.acme\.platform\.test"'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'evil'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'baseHost: acme\.platform\.test'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'baseHost: "acme\.platform\.test"'}
 
   - it: syncs the child key from the host Secret under the new name, writes no key Secret into the manifests, and carries the platform's pull token by sync
     template: templates/vcluster.yaml

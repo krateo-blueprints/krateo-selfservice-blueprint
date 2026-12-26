@@ -47,7 +47,8 @@ spec.pop("title", None)
 crd = {
     "apiVersion": "apiextensions.k8s.io/v1",
     "kind": "CustomResourceDefinition",
-    "metadata": {"name": "childplatformprofiles.selfservice.krateo.io"},
+    "metadata": {"name": "childplatformprofiles.selfservice.krateo.io",
+                 "annotations": {"helm.sh/resource-policy": "keep"}},
     "spec": {
         "group": "selfservice.krateo.io",
         "scope": "Cluster",

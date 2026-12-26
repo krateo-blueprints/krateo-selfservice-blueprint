@@ -1,0 +1,71 @@
+{{- /* Test-only (chart/tests is not packaged). Renders templates/vcluster.yaml twice, with the test's values and with every
+       value that carries the marker "zz: " replaced by "plain", and reports every key path that is in one and not in the
+       other, after parsing each embedded YAML text. Driven by the ConfigMap probe/yaml-keys. */ -}}
+{{- if (lookup "v1" "ConfigMap" "probe" "yaml-keys") -}}
+{{- $given := deepCopy .Values.AsMap -}}
+{{- $plain := include "probe.plain" $given | fromJson -}}
+{{- $a := include "probe.render" (list $ (deepCopy $given)) | fromJson -}}
+{{- $b := include "probe.render" (list $ $plain.v) | fromJson -}}
+{{- $diff := list -}}
+{{- range $a.paths -}}{{- if not (has . $b.paths) -}}{{- $diff = append $diff (printf "added %s" .) -}}{{- end -}}{{- end -}}
+{{- range $b.paths -}}{{- if not (has . $a.paths) -}}{{- $diff = append $diff (printf "missing %s" .) -}}{{- end -}}{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: probe-result
+data:
+  diff: {{ join "; " $diff | quote }}
+  seen: {{ join " " $b.paths | quote }}
+{{- end -}}
+{{- define "probe.plain" -}}
+{{- dict "v" (include "probe.replace" (dict "v" .) | fromJson).v | toJson -}}
+{{- end -}}
+{{- define "probe.replace" -}}
+{{- $v := .v -}}
+{{- if kindIs "map" $v -}}
+{{-   $out := dict -}}
+{{-   range $k, $x := $v -}}{{- $_ := set $out $k (include "probe.replace" (dict "v" $x) | fromJson).v -}}{{- end -}}
+{{-   dict "v" $out | toJson -}}
+{{- else if and (kindIs "string" $v) (contains "zz: " (toString $v)) -}}
+{{-   dict "v" "plain" | toJson -}}
+{{- else -}}
+{{-   dict "v" $v | toJson -}}
+{{- end -}}
+{{- end -}}
+{{- define "probe.render" -}}
+{{- $root := index . 0 -}}
+{{- $ctx := dict "Values" (index . 1) "Release" $root.Release "Chart" $root.Chart "Files" $root.Files "Capabilities" $root.Capabilities "Template" $root.Template -}}
+{{- $text := include (print $root.Template.BasePath "/vcluster.yaml") $ctx -}}
+{{- $paths := list -}}
+{{- range splitList "\n---\n" $text -}}
+{{-   $doc := fromYaml . -}}
+{{-   if eq (toString $doc.kind) "Vcluster" -}}
+{{-     $paths = concat $paths ((include "probe.paths" (list "" $doc.spec.experimental) | fromJson).p | default list) -}}
+{{-   end -}}
+{{- end -}}
+{{- dict "paths" ($paths | uniq | sortAlpha) | toJson -}}
+{{- end -}}
+{{- define "probe.paths" -}}
+{{- $at := index . 0 -}}
+{{- $v := index . 1 -}}
+{{- $p := list -}}
+{{- if kindIs "map" $v -}}
+{{-   range $k, $x := $v -}}
+{{-     $here := printf "%s.%s" $at $k -}}
+{{-     $p = append $p $here -}}
+{{-     $p = concat $p ((include "probe.paths" (list $here $x) | fromJson).p | default list) -}}
+{{-   end -}}
+{{- else if kindIs "slice" $v -}}
+{{-   range $i, $x := $v -}}{{- $p = concat $p ((include "probe.paths" (list (printf "%s[%d]" $at $i) $x) | fromJson).p | default list) -}}{{- end -}}
+{{- else if and (kindIs "string" $v) (contains "\n" (toString $v)) -}}
+{{-   range $i, $part := splitList "\n---\n" $v -}}
+{{-     $doc := fromYaml $part -}}
+{{-     if hasKey $doc "Error" -}}
+{{-       $p = append $p (printf "%s<%d>:not-yaml" $at $i) -}}
+{{-     else -}}
+{{-       $p = concat $p ((include "probe.paths" (list (printf "%s<%d>" $at $i) $doc) | fromJson).p | default list) -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- dict "p" $p | toJson -}}
+{{- end -}}

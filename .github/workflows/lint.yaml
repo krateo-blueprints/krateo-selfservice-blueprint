@@ -185,6 +185,11 @@ jobs:
           python3 -I hack/check-error-message-text.py --self-test
           python3 -I hack/check-error-message-text.py
 
+      - name: Objects outside the customer's namespace name it as their owner (hack/check-outside-namespace.py)
+        run: |
+          python3 -I hack/check-outside-namespace.py --self-test
+          python3 -I hack/check-outside-namespace.py
+
   # A credential must never sit in a CR spec, a values file or a ConfigMap: every published chart is rendered and every object that is not a
   # Secret is scanned for credential-shaped values, including inside the YAML text a Vcluster CR carries (hack/check-rendered-credentials.sh).
   # The planted control proves the scanner finds a literal in a ConfigMap, a CR spec, an init manifest and an installer values string.

@@ -20,7 +20,7 @@ reaches without leaving the cluster; vcluster.yaml adds that host to the serving
 {{- $cluster := include "selfservice-krateo.clusterName" . -}}
 {{- $ns := .Release.Namespace -}}
 {{- $st := include "selfservice-krateo.childAccessState" . | fromJson -}}
-{{- /* Collection read, filtered here: a named read would be granted the full verb set by the chart inspector. */ -}}
+{{- /* Collection read, filtered here: its right is read-only in every case (see vcluster.yaml). */ -}}
 {{- $src := dict -}}
 {{- range (lookup "v1" "Secret" $ns "").items | default list -}}
 {{-   $a := .metadata.annotations | default dict -}}

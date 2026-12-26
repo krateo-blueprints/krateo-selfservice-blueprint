@@ -53,7 +53,7 @@ tests:
     asserts:
       - equal: {path: 'spec.sync.fromHost.secrets.enabled', value: true}
       - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName', value: {"/acme-registry-pull": "krateo-system/agentiko-registry-credential", "/acme-llm-client": "krateo-system/llm-client-credential", "/acme-admin-password": "krateo-system/admin-password"}}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'passwordRef:\n      name: agentiko-registry-credential\n      namespace: krateo-system\n      key: token'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'passwordRef:\n      name: "agentiko-registry-credential"\n      namespace: "krateo-system"\n      key: token'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n    password:'}
 
   - it: renders the token only in a host Secret in the tenant namespace

@@ -18,3 +18,7 @@ breaking change (a removed or retyped value, a CRD field, a changed contract) al
 
 `hack/unittest-chart.sh` runs the chart's unit tests; `hack/test-changelog-assemble.sh` and `hack/test-changelog-check.sh` test the
 changelog tooling. Every workflow under `.github/workflows` shows the rest of what CI runs.
+
+## Charts
+
+A delete hook promises nothing when the whole namespace is deleted.

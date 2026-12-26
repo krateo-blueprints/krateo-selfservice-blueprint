@@ -43,6 +43,7 @@ GONE under vcluster's syncer.
 {{- $parentSSO := include "selfservice-krateo.parentSSO" . | fromYaml -}}
 {{- $childAdmin := .Values.childAdmin | default dict -}}
 {{- $childUser := $childAdmin.username | default "" -}}
+{{- include "selfservice-krateo.checkNameLength" $childUser -}}
 {{- $adminPw := dict -}}
 {{- if $parentSSO -}}
 {{-   if $childAdmin.password -}}
@@ -69,12 +70,12 @@ GONE under vcluster's syncer.
 {{- if $ck.ingress.domain -}}{{- $exposureType = $ck.exposure.edgeType | default "Gateway" -}}{{- end -}}
 {{- with $ck.ingress.domain -}}
 {{- $h := include "selfservice-krateo.portalHost" $ -}}
-{{- $frontendConfig = printf "\n    config:\n      AUTHN_API_BASE_URL: https://authn.%s\n      SNOWPLOW_API_BASE_URL: https://snowplow.%s\n      EVENTS_API_BASE_URL: https://sse.%s\n      EVENTS_PUSH_API_BASE_URL: https://sse.%s" $h $h $h $h -}}
+{{- $frontendConfig = printf "\n    config:\n      AUTHN_API_BASE_URL: %s\n      SNOWPLOW_API_BASE_URL: %s\n      EVENTS_API_BASE_URL: %s\n      EVENTS_PUSH_API_BASE_URL: %s" ((printf "https://authn.%s" $h) | quote) ((printf "https://snowplow.%s" $h) | quote) ((printf "https://sse.%s" $h) | quote) ((printf "https://sse.%s" $h) | quote) -}}
 {{/* The Autopilot rail's backend: the child's own agent gateway, on its own tenant host (agent.<owner>.<domain>,
      routed by templates/ingress.yaml). Without it the rail posts to the frontend's default /autopilot, which
      nothing serves. Only with agents on: the gateway exists only then (docs/child-agent-gateway.md). */}}
 {{- if (($.Values.childKrateo.agents | default dict).enabled) -}}
-{{-   $frontendConfig = printf "%s\n      AUTOPILOT_API_BASE_URL: https://agent.%s" $frontendConfig $h -}}
+{{-   $frontendConfig = printf "%s\n      AUTOPILOT_API_BASE_URL: %s" $frontendConfig ((printf "https://agent.%s" $h) | quote) -}}
 {{- end -}}
 {{- end -}}
 {{/* Child Autopilot + metered LLM. childKrateo.agents.enabled drives
@@ -216,11 +217,11 @@ GONE under vcluster's syncer.
 {{-   if not $pullToken -}}
 {{-     fail "childKrateo.agents.registryPull: the Secret it names has no data key of the name registryPull asks for" -}}
 {{-   end -}}
-{{-   $registryAuthYaml = printf "\nregistryAuth:\n  registries:\n  - repo: %s\n    username: %s\n    passwordRef:\n      name: %s\n      namespace: %s\n      key: token" ($pull.repo | default "oci://ghcr.io/krateo-agentiko/charts") ($pull.username | default "krateo") $pullSecret $childNs -}}
+{{-   $registryAuthYaml = printf "\nregistryAuth:\n  registries:\n  - repo: %s\n    username: %s\n    passwordRef:\n      name: %s\n      namespace: %s\n      key: token" (($pull.repo | default "oci://ghcr.io/krateo-agentiko/charts") | quote) (($pull.username | default "krateo") | quote) ($pullSecret | quote) ($childNs | quote) -}}
 {{- end -}}
 {{- if $coreAgents -}}
 {{-   $gwUrl := required "childKrateo.agents.llmGatewayUrl is required when childKrateo.agents.enabled" $agents.llmGatewayUrl -}}
-{{-   $modelRouteYaml = printf "\n  model-configs:\n    agentgateway:\n      modelRoute:\n        enabled: true\n        url: %s\n        apiKeySecret: %s" $gwUrl $keySecret -}}
+{{-   $modelRouteYaml = printf "\n  model-configs:\n    agentgateway:\n      modelRoute:\n        enabled: true\n        url: %s\n        apiKeySecret: %s" ($gwUrl | quote) ($keySecret | quote) -}}
 {{/* builder-gate (installed only with coreAgents) refuses an empty `instances` since 1.8.132, and
      the child installer passes componentValues through without applying the schema default, so
      the instances must be written here. An empty or absent list (a portal form submits `[]`) falls
@@ -261,7 +262,7 @@ GONE under vcluster's syncer.
 {{-   $dbGroups := append (include "selfservice-krateo.customerAdminGroups" $ | fromJsonArray) "krateo:alert-provider" -}}
 {{-   $modelRouteYaml = printf "%s\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: %s" $modelRouteYaml ($dbGroups | toJson) -}}
 {{-   with $ck.ingress.domain -}}
-{{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - https://%s.%s" $modelRouteYaml (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
+{{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - %s" $modelRouteYaml ((printf "https://%s.%s" (required "instanceName is required for ingress.domain" $.Values.instanceName) .) | quote) -}}
 {{-   end -}}
 {{- end -}}
 {{/* Service desk (childKrateo.serviceDesk, docs/service-desk.md). OFF by default: both fragments stay
@@ -360,7 +361,7 @@ GONE under vcluster's syncer.
 {{-   if $sdReply -}}{{- $sdRD = printf "%s\n      reply:\n        enabled: true" $sdRD -}}{{- end -}}
 {{-   if $sdHist -}}{{- $sdRD = printf "%s\n      history:\n        enabled: true" $sdRD -}}{{- end -}}
 {{-   if $sdRD -}}{{- $sdKog = printf "%s\n    restDefinitions:%s" $sdKog $sdRD -}}{{- end -}}
-{{-   $sdOrg := printf "\n  zendesk-organisations:\n    zendesk:\n      baseUrl: %s\n    organisations:\n    - name: %s\n      namespace: %s\n      createNamespace: true\n      tokenSecretRef:\n        name: %s\n        key: %s\n      requesterGroups: %s\n      tokenRotation: %v" ($sdBase | toJson) $sdName $sdNs ($sdSecret.name | default "zendesk-request-token") ($sdSecret.key | default "token") ($sdGroups | toJson) $sdRotate -}}
+{{-   $sdOrg := printf "\n  zendesk-organisations:\n    zendesk:\n      baseUrl: %s\n    organisations:\n    - name: %s\n      namespace: %s\n      createNamespace: true\n      tokenSecretRef:\n        name: %s\n        key: %s\n      requesterGroups: %s\n      tokenRotation: %v" ($sdBase | toJson) ($sdName | quote) ($sdNs | quote) (($sdSecret.name | default "zendesk-request-token") | quote) (($sdSecret.key | default "token") | quote) ($sdGroups | toJson) $sdRotate -}}
 {{-   if $sdRotate -}}{{- $sdOrg = printf "%s\n      oauthClientId: %s" $sdOrg ($sdClient | toJson) -}}{{- end -}}
 {{-   if $sdConv -}}{{- $sdOrg = printf "%s\n      conversation: true" $sdOrg -}}{{- end -}}
 {{-   if $sdReply -}}{{- $sdOrg = printf "%s\n      reply: true" $sdOrg -}}{{- end -}}
@@ -463,7 +464,7 @@ GONE under vcluster's syncer.
 {{-   $poolWorkers := int (required "childKrateo.coreProvider.cdcPool.<pool>.workers is required" $pool.workers) -}}
 {{-   $poolMemReq := required "childKrateo.coreProvider.cdcPool.<pool>.requests.memory is required" (($pool.requests | default dict).memory) -}}
 {{-   $poolMemLim := required "childKrateo.coreProvider.cdcPool.<pool>.limits.memory is required" (($pool.limits | default dict).memory) -}}
-{{-   $cdcOverrides = printf "%s\n        %s:\n          workers: %d\n          resources:\n            requests:\n              memory: %s\n            limits:\n              memory: %s" $cdcOverrides $poolName $poolWorkers $poolMemReq $poolMemLim -}}
+{{-   $cdcOverrides = printf "%s\n        %s:\n          workers: %d\n          resources:\n            requests:\n              memory: %s\n            limits:\n              memory: %s" $cdcOverrides ($poolName | quote) $poolWorkers ($poolMemReq | quote) ($poolMemLim | quote) -}}
 {{- end -}}
 {{/* The child's core-provider audit records, written under the one switch childKrateo.auditRecords (see the audit block above). core-provider is a
      subchart of the installer's release, so its values sit at the ROOT, in the one core-provider: block of this file (a second block of that name would
@@ -580,7 +581,7 @@ GONE under vcluster's syncer.
         "agentiko" (dict "enabled" false)
         "httpRoute" (dict "enabled" false)
         "networkPolicy" (dict "enabled" false) -}}
-{{-   $voiceComponent = printf "\n  - name: voice-ui\n    kind: KrateoVoiceUi\n    version: %q\n    tier: platform\n    repo: %s\n    chart: krateo-voice-ui" $vuVersion ($pull.repo | default "oci://ghcr.io/krateo-agentiko/charts") -}}
+{{-   $voiceComponent = printf "\n  - name: voice-ui\n    kind: KrateoVoiceUi\n    version: %q\n    tier: platform\n    repo: %s\n    chart: krateo-voice-ui" $vuVersion (($pull.repo | default "oci://ghcr.io/krateo-agentiko/charts") | quote) -}}
 {{-   $voiceValues = printf "\n%s" (dict "voice-ui" $vuNode | toYaml | indent 2) -}}
 {{-   $rolloutComponents = printf "%s%s" $rolloutComponents $voiceComponent -}}
 {{-   $serviceDeskValues = printf "%s%s" $serviceDeskValues $voiceValues -}}
@@ -814,15 +815,15 @@ componentValues:
   # release where .Values.components began honouring registerOnly and tier for a PINNED
   # component (before it, only version was read and this block was silently ignored).%s%s
 `
-  $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart $osStatusData
-  $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
+  ($ck.openstack.kind | quote) $ck.openstack.version ($ck.openstack.repo | quote) ($ck.openstack.chart | quote) $osStatusData
+  ($ck.authBasic.kind | quote) $ck.authBasic.version ($ck.authBasic.repo | quote) ($ck.authBasic.chart | quote)
   (printf "%s%s" $serviceDeskComponent $rolloutComponents)
-  $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
-  $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $cdcOverrides $coreAuditValues
+  ($ck.features.portal | toJson) $coreAgents ($ck.features.specialistAgents | toJson) $coreAgents $serviceDeskFeature $serviceDeskOwned
+  ($ck.vertexAI.enabled | toJson) ($exposureType | quote) ($coreProviderCPU | quote) ($inspectorCPU | quote) $cdcOverrides $coreAuditValues
   $telemetryGatewayValues
   $obsStorage
   $tagPropsKind $tagPropsConfig
-  $snowplowCPU $otelValues
+  ($snowplowCPU | quote) $otelValues
   $frontendConfig (printf "%s%s" $serviceDeskValues $tenancyValues) $modelRouteYaml $registryAuthYaml -}}
 {{/* Assistants need the agent gateway (helper assistantsNeedGateway). The installer values just built are read back (helper
      assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
@@ -891,7 +892,7 @@ componentValues:
 {{/*  Both empty (parent SSO on, childAdmin omitted) => no basic-auth identity: child-sso-federation
       skips its basic User and this chart skips sso-identity. Written as "" so the release gets an
       empty string, not a YAML null. A set name renders exactly as before. */}}
-{{-   $demoUserYaml := $demoUser | default "\"\"" -}}
+{{-   $demoUserYaml := $demoUser | default "" | toString | quote -}}
 {{/*  Per-tenant keys child-sso-federation requires (no defaults there: it used to bake one fixed
       persona into every child). None of them needs a CR edit:
         mfa.username       ssoFederation.username, else the krateo.io/tenant-username annotation on the
@@ -911,6 +912,10 @@ componentValues:
 {{-   if not $mfaUser -}}
 {{-     fail (printf "SSO federation needs the tenant's username for the step-up (mfa) user, and none resolved: set childKrateo.ssoFederation.username, annotate namespace %s with krateo.io/tenant-username, or set childAdmin.username" .Release.Namespace) -}}
 {{-   end -}}
+{{-   include "selfservice-krateo.checkAccountName" $mfaUser -}}
+{{-   include "selfservice-krateo.checkAccountName" ($demoUser | toString) -}}
+{{-   include "selfservice-krateo.checkGroupName" ($ck.ssoFederation.adminGroup | default "") -}}
+{{-   include "selfservice-krateo.checkProjectName" ($ck.ssoFederation.openstackProject | default "") -}}
 {{-   $mfaGroup := $ck.ssoFederation.adminGroup | default (printf "%s-admins" .Values.instanceName) -}}
 {{-   if $parentSSO -}}
 {{-     $mfaGroup = $parentSSO.claimGroup -}}
@@ -918,13 +923,13 @@ componentValues:
 {{-   $osProject := $ck.ssoFederation.openstackProject | default .Values.instanceName -}}
 {{-   $ssoValues = printf `baseHost: %s
 namespace: %s
-issuer: https://keycloak.%s/realms/krateo
+issuer: %s
 hosts:
-  keycloak: keycloak.%s
-  keystone: keystone.%s
-  horizon: horizon.%s
+  keycloak: %s
+  keystone: %s
+  horizon: %s
   portal: %s
-  ssoBridge: sso-bridge.%s
+  ssoBridge: %s
 %stenantUser:
   username: %s
 mfa:
@@ -935,7 +940,7 @@ openstack:
   compositionVersion: %s
   project: %s
 `
-  $base $childNs $base $base $base $base $base $base (include "selfservice-krateo.keystoneImageLine" .) $demoUserYaml
+  ($base | quote) ($childNs | quote) ((printf "https://keycloak.%s/realms/krateo" $base) | quote) ((printf "keycloak.%s" $base) | quote) ((printf "keystone.%s" $base) | quote) ((printf "horizon.%s" $base) | quote) ($base | quote) ((printf "sso-bridge.%s" $base) | quote) (include "selfservice-krateo.keystoneImageLine" .) $demoUserYaml
   ($mfaUser | quote) ($mfaGroup | quote) ($ck.openstack.version | toString | quote) ($osProject | quote) -}}
 {{/*  OpenStack features of child-sso-federation 0.1.23, both off by default and passed only when on, so the
       release values of a child that sets neither are byte-identical to before. They extend the `openstack:` map
@@ -1085,7 +1090,7 @@ data:
     kind: AuthenticationConfiguration
     jwt:
       - issuer:
-          url: https://keycloak.%s/realms/krateo
+          url: %s
           audiences:
             - kubernetes
         claimMappings:
@@ -1100,7 +1105,7 @@ data:
               valueExpression: "has(claims.acr) ? claims.acr : 'none'"
             - key: "cmp.krateo.io/auth_time"
               valueExpression: "has(claims.auth_time) ? string(int(claims.auth_time)) : '0'"
-` $.Release.Namespace $base -}}
+` ($.Release.Namespace | quote) ((printf "https://keycloak.%s/realms/krateo" $base) | quote) -}}
 {{/*   vcluster-pro 0.36 (distro k8s) apiserver wiring, merged onto .Values.vcluster. */}}
 {{-   $apiserverExtra = dict
         "controlPlane" (dict
@@ -1140,7 +1145,7 @@ data:
 kind: Namespace
 metadata:
   name: %s
-` $childNs -}}
+` ($childNs | quote) -}}
 {{/* The namespace incident-provider runs its check pods in. The component would label it
      enforce: restricted, and vcluster puts every namespace's enforce label back to the child's own
      standard ($pss), stricter or not (pkg/controllers/podsecurity, v0.36.0): the two rewrote the label
@@ -1378,7 +1383,7 @@ openstack:
   project: %s
   osInterface: %s
   underlayMTU: %s
-` $osBase $childNs $osSso.keystoneHost $osSso.horizonHost $osBase (include "selfservice-krateo.keystoneImageLine" .) ($osSso.issuer | quote) ($osSso.clientId | quote) ($osSso.group | quote) ($ck.openstack.version | toString | quote) ($osSso.project | quote) (include "selfservice-krateo.osInterface" . | quote) (include "selfservice-krateo.underlayMTU" .) -}}
+` ($osBase | quote) ($childNs | quote) ($osSso.keystoneHost | quote) ($osSso.horizonHost | quote) ($osBase | quote) (include "selfservice-krateo.keystoneImageLine" .) ($osSso.issuer | quote) ($osSso.clientId | quote) ($osSso.group | quote) ($ck.openstack.version | toString | quote) ($osSso.project | quote) (include "selfservice-krateo.osInterface" . | quote) (include "selfservice-krateo.underlayMTU" .) -}}
 {{-   $osf := $ck.ssoFederation.openstack | default dict -}}
 {{/*  consoleRequiresAcr: the level Horizon's console asks for at every sign-in (platform key openstack-console-requires-acr; empty: nothing is passed and
       the release values stay as they were). The SAME value sets the minimum level and the flow binding of the -os Keycloak client (parent-sso.yaml), so
@@ -1439,7 +1444,7 @@ openstack:
 {{-   $kcOperatorEntry := dict
         "chart" (dict "name" $kc.name "repo" $kc.repo "version" $kc.version)
         "release" (dict "name" "keycloak-operator" "namespace" $childNs)
-        "values" (printf "watchNamespaces: %s\n" $kc.watchNamespaces)
+        "values" (printf "watchNamespaces: %s\n" ($kc.watchNamespaces | quote))
         "timeout" "10m" -}}
 {{/*  childKrateo.keycloak.source installer: no cnpg and no keycloak-operator entry. The installer's keycloak feature installs
       cloudnative-pg, keycloak-operator and the Keycloak from its own pins; the handover Job (init manifests, below) retires the
@@ -1482,7 +1487,7 @@ otpSecret:
 adminTokenSecret:
   name: keycloak-admin-token
   key: token
-` $demoUser -}}
+` ($demoUser | toString | quote) -}}
 {{-     $helm = append $helm (dict
         "chart" (dict "name" $ident.name "repo" $ident.repo "version" $ident.version)
         "release" (dict "name" "sso-identity" "namespace" $childNs)
@@ -1718,11 +1723,8 @@ adminTokenSecret:
      tenant's render fails loudly rather than silently, which is an admin error there: the
      tenant-placement chart cannot be installed on such a cluster either.
 
-     Every lookup here is a COLLECTION read, filtered by name in the template. chart-inspector
-     derives this controller's RBAC from the calls the render makes, and grants a named lookup the
-     full verb set (it cannot tell a named read from a create), while a collection read gets only
-     get/list/watch. A named lookup would hand this controller write access to the very policies
-     that hold the boundary. Do not "simplify" these to named lookups. */}}
+     All lookups here are collection reads, filtered by name in the template. A collection read is always
+     read-only. Keep it that way. */}}
 {{- $designated := false -}}
 {{- with (lookup "v1" "ConfigMap" "krateo-system" "tenant-trust") -}}
 {{-   $designated = hasKey (.data | default dict) $.Release.Namespace -}}
@@ -2003,10 +2005,8 @@ metadata:
     llm.krateo.io/client-keys: "true"
     {{- include "selfservice-krateo.labels" $ | nindent 4 }}
   {{- /* A slot that holds an OLD key carries when it stopped being the current one (epoch seconds); it is rendered until that plus the grace window. */}}
-  {{- with $h.sup }}
-  annotations:
-    krateo.io/superseded-at: {{ . | quote }}
-  {{- end }}
+  {{- $slotAnn := dict }}{{- with $h.sup }}{{- $_ := set $slotAnn "krateo.io/superseded-at" (. | toString) }}{{- end }}
+  {{- include "selfservice-krateo.ownedByNamespace" (list $ "v1" "Secret" $brokerNs $h.name $slotAnn) | nindent 2 }}
 stringData:
   {{ $.Values.instanceName }}: |
     {{- /* `plan` selects the tenant's LLM credit bucket on the parent gateway (ingress-blueprint
@@ -2024,8 +2024,10 @@ stringData:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ printf "%s-%s-llm-permissions" .Release.Namespace (include "selfservice-krateo.clusterName" .) }}
+  {{- $entry := printf "%s-%s-llm-permissions" .Release.Namespace (include "selfservice-krateo.clusterName" .) }}
+  name: {{ $entry }}
   namespace: {{ $permNs }}
+  {{- include "selfservice-krateo.ownedByNamespace" (list . "v1" "ConfigMap" $permNs $entry (dict)) | nindent 2 }}
   labels:
     krateo.io/llm-permissions: "true"
     {{- include "selfservice-krateo.labels" . | nindent 4 }}

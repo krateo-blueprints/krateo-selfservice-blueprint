@@ -17,13 +17,13 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: keycloak-definition-handover
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: keycloak-definition-handover
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 rules:
   - apiGroups: [""]
     resources: ["configmaps"]
@@ -52,7 +52,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: keycloak-definition-handover
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -60,13 +60,13 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: keycloak-definition-handover
-    namespace: {{ $ns }}
+    namespace: {{ $ns | quote }}
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: keycloak-definition-handover-script-{{ $suffix }}
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 data:
   run.sh: |-
 {{ $script | indent 4 }}
@@ -75,7 +75,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: keycloak-definition-handover-{{ $suffix }}
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
   labels:
     app.kubernetes.io/name: keycloak-definition-handover
 spec:

@@ -193,6 +193,7 @@ kind: Alert
 metadata:
   name: {{ printf "%s-snapshot" $sts }}
   namespace: {{ $brokerNs }}
+  {{- include "selfservice-krateo.ownedByNamespace" (list . "observability.krateo.io/v1alpha1" "Alert" $brokerNs (printf "%s-snapshot" $sts) (dict)) | nindent 2 }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 spec:

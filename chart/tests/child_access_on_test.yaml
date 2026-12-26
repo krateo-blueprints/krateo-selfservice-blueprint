@@ -87,9 +87,9 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     template: templates/vcluster.yaml
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: ServiceAccount\nmetadata:\n  name: showback-reader\n  namespace: krateo-system'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: ClusterRoleBinding\nmetadata:\n  name: showback-reader\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole\n  name: showback-reader\nsubjects:\n  - kind: ServiceAccount\n    name: showback-reader\n    namespace: krateo-system'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'type: kubernetes.io/service-account-token\nmetadata:\n  name: showback-reader-token-1\n  namespace: krateo-system\n  annotations:\n    kubernetes.io/service-account.name: showback-reader\n    vcluster.loft.sh/force-sync: "true"'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: ServiceAccount\nmetadata:\n  name: showback-reader\n  namespace: "krateo-system"'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: ClusterRoleBinding\nmetadata:\n  name: showback-reader\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole\n  name: showback-reader\nsubjects:\n  - kind: ServiceAccount\n    name: showback-reader\n    namespace: "krateo-system"'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'type: kubernetes.io/service-account-token\nmetadata:\n  name: showback-reader-token-1\n  namespace: "krateo-system"\n  annotations:\n    kubernetes.io/service-account.name: showback-reader\n    vcluster.loft.sh/force-sync: "true"'}
 
   - it: adds the Service host to the serving certificate's names, and nothing else under controlPlane.proxy
     documentSelector: {path: kind, value: Vcluster}

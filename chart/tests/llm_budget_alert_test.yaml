@@ -35,7 +35,7 @@ kubernetesProvider:
       metadata: {name: unrelated, namespace: elsewhere}
     - apiVersion: v1
       kind: Namespace
-      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+      metadata: {name: tenant-acme, uid: 0a1b2c3d-0000-4000-8000-000000000001, labels: {krateo.io/tenant-user: alice}}
     - apiVersion: v1
       kind: Namespace
       metadata: {name: tenant-globex, labels: {krateo.io/tenant-user: john.doe}}
@@ -195,3 +195,7 @@ tests:
         documentIndex: 1
       - notMatchRegex: {path: spec.description, pattern: "llm-unpriced"}
         documentIndex: 0
+  - it: the customer's namespace owns the unpriced alert, which lies outside it
+    documentSelector: {path: metadata.name, value: llm-unpriced-acme}
+    asserts:
+      - equal: {path: metadata.ownerReferences, value: [{apiVersion: v1, kind: Namespace, name: tenant-acme, uid: 0a1b2c3d-0000-4000-8000-000000000001, blockOwnerDeletion: false}]}

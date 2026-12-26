@@ -578,6 +578,63 @@ trial-reaper reads spend by the same label, so the two always agree.
 {{- end -}}
 
 {{/*
+For every object this chart writes OUTSIDE the customer's namespace: the metadata lines that make that namespace its owner, so the cluster's
+garbage collector removes the object once the namespace is gone. A namespaced object may have a cluster-scoped owner. Neither `controller` nor
+`blockOwnerDeletion: true`: setting it needs no right on the namespace. The uid makes it the namespace of THIS customer: a later one of the
+same name does not keep the object. hack/check-outside-namespace.py refuses a template that leaves it out.
+
+Argument: (list $ <apiVersion> <kind> <namespace> <name> <the object's own annotations, a dict>). Use it under `metadata:` with `nindent 2`;
+it writes `annotations:` as well, so the caller writes none of its own.
+
+The case of a namespace lookup that answers EMPTY is handled here and nowhere else. Helm answers so for "not found" and for a render with
+no cluster; a REFUSED read stops the render instead. Then the reference the live object already carries is kept (Helm would otherwise remove
+it); with no live reference none is written, never an empty or partial one, the render goes on and an annotation says so.
+*/}}
+{{- define "selfservice-krateo.ownedByNamespace" -}}
+{{- $root := index . 0 -}}
+{{- $av := index . 1 -}}
+{{- $kind := index . 2 -}}
+{{- $ns := index . 3 -}}
+{{- $objName := index . 4 -}}
+{{- $ann := deepCopy (index . 5) -}}
+{{- $own := $root.Release.Namespace -}}
+{{- $uid := "" -}}
+{{- with (lookup "v1" "Namespace" "" $own) -}}
+{{-   $uid = .metadata.uid | default "" | toString -}}
+{{- end -}}
+{{- $uids := list -}}
+{{- if $uid -}}
+{{-   $uids = list $uid -}}
+{{- else if or (not (contains "/" $av)) ($root.Capabilities.APIVersions.Has (printf "%s/%s" $av $kind)) -}}
+{{-   $live := lookup $av $kind $ns $objName -}}
+{{-   if $live -}}
+{{-     range ($live.metadata.ownerReferences | default list) -}}
+{{-       if and (eq (.kind | default "") "Namespace") (eq (.apiVersion | default "") "v1") (eq (.name | default "") $own) .uid -}}
+{{-         $uids = append $uids .uid -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- if not $uids -}}
+{{-   $_ := set $ann "selfservice.krateo.io/namespace-owner" "not set: the customer's namespace could not be read" -}}
+{{- end -}}
+{{- with $ann -}}
+annotations:
+{{- toYaml . | nindent 2 }}
+{{- end -}}
+{{- if $uids }}
+ownerReferences:
+{{- range $uids }}
+  - apiVersion: v1
+    kind: Namespace
+    name: {{ $own | quote }}
+    uid: {{ . | quote }}
+    blockOwnerDeletion: false
+{{- end }}
+{{- end -}}
+{{- end -}}
+
+{{/*
 When the tenant's trial ends, or nothing when the tenant is not on a trial. Computed exactly as
 the trial-reaper computes the deadline it enforces: the namespace's creationTimestamp + the
 namespace annotation trial.krateo.io/duration-hours, else the admin's per-tenant override
@@ -1160,8 +1217,8 @@ field, prunes it. So:
                                            with no cluster, and older CRs, as they were).
 A CR without `datastore` follows what exists. A CR that names the OTHER store is refused, so that it
 never says one thing while the child runs another: the render fails and nothing in the child changes.
-A COLLECTION read, like the node and policy lookups in vcluster.yaml and for their reason (a named
-lookup would be granted write verbs). It fails the render when it is forbidden, and is empty only in a
+A COLLECTION read, like the node and policy lookups in vcluster.yaml and for their reason (the right
+stays read-only whatever chart-inspector can make of the render, see vcluster.yaml). It fails the render when it is forbidden, and is empty only in a
 render with no cluster.
 */}}
 {{- define "selfservice-krateo.etcd" -}}
@@ -1287,7 +1344,7 @@ Blueprints exposed by the blueprint-rollout chart (docs/blueprint-rollout.md), a
 so the disabled render is byte-identical to a chart without the feature.
 
 Reads, as COLLECTION lookups filtered by name in the template (chart-inspector derives this controller's
-RBAC from the calls a render makes, and a named lookup would be granted write verbs):
+RBAC from the calls a render makes; see vcluster.yaml for named reads):
   - Namespaces: this render's own namespace (.Release.Namespace) and its krateo.io/tenant-user label, the
     tenant's username. That value, never the namespace name, is what `<name>.tenants` lists. No label
     means "not selected": there is no fallback to the namespace name.
@@ -1365,15 +1422,15 @@ Needs a child installer that stamps helm.sh/resource-policy: keep on appended re
 {{-       $kind := "" -}}
 {{-       range splitList "-" ($chart | replace "_" "-") -}}{{- $kind = printf "%s%s" $kind (title .) -}}{{- end }}
   - name: {{ $name }}
-    kind: {{ $kind }}
+    kind: {{ $kind | quote }}
     version: {{ $ver | quote }}
     tier: catalog
     registerOnly: true
-    repo: {{ regexReplaceAll "/[^/]+$" $url "" }}
-    chart: {{ $chart }}
+    repo: {{ regexReplaceAll "/[^/]+$" $url "" | quote }}
+    chart: {{ $chart | quote }}
     apiRef:
       name: composition-images
-      namespace: {{ $ciNs }}
+      namespace: {{ $ciNs | quote }}
     statusDataTemplate:
       - forPath: runningImages
         expression: '${ .api.images }'
@@ -1564,7 +1621,7 @@ The field exists from alert-provider CRD chart 0.2.98; an older CRD would prune 
 state would see a permanent difference, so the Alerts carry it only where the CRD declares it. With no cluster (helm template, CI) the lookup
 answers nothing and the answer is empty: the render is what it was before the field existed.
 The CRD list is read as a COLLECTION and filtered by name here, like the other CRD read in this chart (_child-admin.tpl): chart-inspector
-grants a collection read get/list/watch, but a named lookup of the same GVR would grant every verb on CustomResourceDefinitions.
+grants a collection read get/list/watch in every case (see vcluster.yaml for named reads).
 It lists every CRD of the cluster (each with its whole schema): call it once per render and reuse the result.
 */}}
 {{- define "selfservice-krateo.alertDeclaresMaintenancePolicy" -}}
@@ -1591,7 +1648,7 @@ is refused, naming the key. Returns the line "keystoneImage: <ref>\n" for the re
 {{-   if not (regexMatch "^[A-Za-z0-9./_:-]+@sha256:[0-9a-f]{64}$" $v) -}}
 {{-     fail "childKrateo.ssoFederation.keystoneImage must carry a digest (name@sha256:<64 hex>): empty means the image the pinned child-sso-federation chart names, and a replacement must be pinned exactly" -}}
 {{-   end -}}
-{{ printf "keystoneImage: %s\n" $v }}
+{{ printf "keystoneImage: %s\n" ($v | quote) }}
 {{- end -}}
 {{- end -}}
 
@@ -1710,6 +1767,89 @@ is refused: nothing in this chart writes one, and guessing would drop an entry.
 {{-   fail "componentValuesUnset in the child installer values is not a block list: this chart cannot extend it safely" -}}
 {{- else -}}
 {{-   printf "%s\ncomponentValuesUnset:\n  - %s\n" ($v | trimSuffix "\n") $path -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Instance names that are host names of the platform itself are refused to a new instance: an instance takes <instanceName>.<domain> and
+*.<instanceName>.<domain>. The list is the platform key reserved-host-names (comma separated host labels); absent or empty, the default below
+stands: the hosts of the platform's own components, www, mail and api. A value replaces the default. The name is compared with each entry as a
+whole, in lower case. An instance whose own Gateway (the one this release created: its name and Helm's release marks) already serves its host
+name is not refused. The Gateway is read only for a reserved name, and only in the release namespace.
+*/}}
+{{- define "selfservice-krateo.hostNameGuard" -}}
+{{- $root := . -}}
+{{- $p := dict -}}
+{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" $root) "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $list := include "selfservice-krateo.platformKey" (list $root $p "reserved-host-names") | default "authn,snowplow,sse,krateo-sse-proxy,frontend,portal,grafana,keycloak,keycloak-service,identity-lifecycle-intake,krateo-agent-gateway,llm,www,mail,api" -}}
+{{- $reserved := false -}}
+{{- range splitList "," $list -}}
+{{-   $r := trim . -}}
+{{-   if $r -}}
+{{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $r) -}}
+{{-       fail "selfservice-platform key reserved-host-names must be a comma separated list of host labels: lower-case letters, digits and -" -}}
+{{-     end -}}
+{{-     if eq $r (lower $root.Values.instanceName) -}}{{- $reserved = true -}}{{- end -}}
+{{-   end -}}
+{{- end -}}
+{{- if $reserved -}}
+{{-   $holds := false -}}
+{{-   $ns := $root.Release.Namespace -}}
+{{-   $base := include "selfservice-krateo.portalHost" $root | lower -}}
+{{-   range (lookup "gateway.networking.k8s.io/v1" "Gateway" $ns "").items | default list -}}
+{{-     $marks := .metadata.annotations | default dict -}}
+{{-     if and (eq .metadata.name (include "selfservice-krateo.edgeGateway" $root)) (eq (index $marks "meta.helm.sh/release-name" | default "") $root.Release.Name) (eq (index $marks "meta.helm.sh/release-namespace" | default "") $ns) -}}
+{{-       range ((.spec | default dict).listeners | default list) -}}
+{{-         if eq (lower (.hostname | default "")) $base -}}{{- $holds = true -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   if not $holds -}}
+{{-     fail "an instance whose host name is already in use on the platform is refused: the platform reserves this instanceName, choose another one" -}}
+{{-   end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+User names, the same limits as values.schema.json (which only acts when an order is written). Takes the name.
+checkNameLength: at most 255 characters, no control character, no line break.
+checkAccountName: a name that becomes an account, limited to what Keycloak accepts in a user name by default
+(UsernameProhibitedCharactersValidator): no white space, no control character and none of <>&"'$%!#?§,;:*~/\|^=[]{}()`.
+Letters of any alphabet, digits, "." "_" "-" "+" and "@" (e-mail addresses) pass. An empty name is checked elsewhere.
+*/}}
+{{- define "selfservice-krateo.checkNameLength" -}}
+{{- if not (regexMatch "^[^\\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}]{0,255}$" (toString .)) -}}
+{{-   fail "childAdmin.username: at most 255 characters, without control characters and line breaks" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "selfservice-krateo.checkAccountName" -}}
+{{- if not (regexMatch "^[^<>&\"'$%!#?§,;:*~/\\\\|^=\\[\\]{}()`\\x00-\\x20\\x7f-\\x{a0}\\x{1680}\\x{180e}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}]{0,255}$" (toString .)) -}}
+{{-   fail "a user name that becomes an account (childKrateo.ssoFederation.username, the namespace annotation krateo.io/tenant-username or childAdmin.username) takes at most 255 characters, without white space, control characters and <>&\"'$%!#?§,;:*~/\\|^=[]{}()`" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Group and project of the federation, the same limits as values.schema.json: Keycloak keeps a group name of up to 255 characters, Keystone takes a
+project name of 1 to 64 characters that is not all blank (keystone/resource/schema.py). Neither takes a control character or a line break here.
+*/}}
+{{- define "selfservice-krateo.checkGroupName" -}}
+{{- if not (regexMatch "^([^\\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}]*[^ \\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}][^\\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}]*)?$" (toString .)) -}}
+{{-   fail "childKrateo.ssoFederation.adminGroup: not blank, without control characters and line breaks" -}}
+{{- end -}}
+{{- if gt (len (splitList "" (toString .))) 255 -}}
+{{-   fail "childKrateo.ssoFederation.adminGroup: at most 255 characters" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "selfservice-krateo.checkProjectName" -}}
+{{- if not (regexMatch "^([^\\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}]*[^ \\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}][^\\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}]*)?$" (toString .)) -}}
+{{-   fail "childKrateo.ssoFederation.openstackProject: not blank, without control characters and line breaks" -}}
+{{- end -}}
+{{- if gt (len (splitList "" (toString .))) 64 -}}
+{{-   fail "childKrateo.ssoFederation.openstackProject: at most 64 characters" -}}
 {{- end -}}
 {{- end -}}
 

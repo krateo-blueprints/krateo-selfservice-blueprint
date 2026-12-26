@@ -1,0 +1,105 @@
+# The key Secrets and the permissions entry live outside the customer's namespace and name it as their owner.
+suite: LLM key, the customer's namespace owns what is written outside it
+templates:
+  - templates/vcluster.yaml
+  - templates/instance-claim.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ssoFederation.enabled: false
+  childKrateo.agents.enabled: true
+  childKrateo.agents.llmGatewayUrl: https://llm.test/v1
+  childKrateo.agents.clientKey: not-a-key
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
+    - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: 0a1b2c3d-0000-4000-8000-000000000001, labels: {krateo.io/tenant-user: alice}}}
+    - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-other, uid: 0a1b2c3d-0000-4000-8000-000000000002}}
+    - {apiVersion: v1, kind: Namespace, metadata: {name: llm-permissions, uid: 00000000-0000-4000-8000-0000000000aa}}
+    - {apiVersion: v1, kind: Secret, metadata: {name: acme-llm-client, namespace: tenant-acme}, data: {apiKey: c3RhYmxlLXRlc3Qta2V5}}
+    - {apiVersion: v1, kind: Secret, metadata: {name: ghost-llm-client, namespace: tenant-ghost}, data: {apiKey: c3RhYmxlLXRlc3Qta2V5}}
+tests:
+  - it: the namespace owns acme-llm-client-key, without controller and without blocking its deletion
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1",llm-permissions-namespace: llm-permissions}}
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - equal: {path: metadata.ownerReferences, value: [{apiVersion: v1, kind: Namespace, name: tenant-acme, uid: 0a1b2c3d-0000-4000-8000-000000000001, blockOwnerDeletion: false}]}
+      - notExists: {path: 'metadata.annotations["selfservice.krateo.io/namespace-owner"]'}
+  - it: the namespace owns tenant-acme-acme-llm-permissions, without controller and without blocking its deletion
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1",llm-permissions-namespace: llm-permissions}}
+    documentSelector: {path: metadata.name, value: tenant-acme-acme-llm-permissions}
+    asserts:
+      - equal: {path: metadata.ownerReferences, value: [{apiVersion: v1, kind: Namespace, name: tenant-acme, uid: 0a1b2c3d-0000-4000-8000-000000000001, blockOwnerDeletion: false}]}
+      - notExists: {path: 'metadata.annotations["selfservice.krateo.io/namespace-owner"]'}
+  - it: an unreadable namespace keeps the reference ghost-llm-client-key already carries
+    release: {name: ghost, namespace: tenant-ghost}
+    set: {instanceName: ghost}
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1",llm-permissions-namespace: llm-permissions}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: ghost-llm-client-key, namespace: krateo-system, ownerReferences: [{apiVersion: v1, kind: ConfigMap, name: other, uid: x}, {apiVersion: v1, kind: Namespace, name: tenant-ghost, uid: 0a1b2c3d-0000-4000-8000-0000000000ff, blockOwnerDeletion: false}]}, data: {ghost: eyJrZXlIYXNoIjogInNoYTI1Njo3MzhmMGJmODYwYTVhOGQ4ODliNzUwZjk4Y2YwYWI1OWE2NDc4OGE2NzRlNTVhZDI1ZTVjOGM1YmU3NTI0ZGNmIiwgIm1ldGFkYXRhIjogeyJ0ZW5hbnQiOiAiZ2hvc3QifX0=}}
+    documentSelector: {path: metadata.name, value: ghost-llm-client-key}
+    asserts:
+      - equal: {path: metadata.ownerReferences, value: [{apiVersion: v1, kind: Namespace, name: tenant-ghost, uid: 0a1b2c3d-0000-4000-8000-0000000000ff, blockOwnerDeletion: false}]}
+  - it: an unreadable namespace keeps the reference tenant-ghost-ghost-llm-permissions already carries
+    release: {name: ghost, namespace: tenant-ghost}
+    set: {instanceName: ghost}
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1",llm-permissions-namespace: llm-permissions}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: tenant-ghost-ghost-llm-permissions, namespace: llm-permissions, ownerReferences: [{apiVersion: v1, kind: Namespace, name: tenant-ghost, uid: 0a1b2c3d-0000-4000-8000-0000000000ff, blockOwnerDeletion: false}]}}
+    documentSelector: {path: metadata.name, value: tenant-ghost-ghost-llm-permissions}
+    asserts:
+      - equal: {path: metadata.ownerReferences, value: [{apiVersion: v1, kind: Namespace, name: tenant-ghost, uid: 0a1b2c3d-0000-4000-8000-0000000000ff, blockOwnerDeletion: false}]}
+  - it: an unreadable namespace and no live object leave ghost-llm-client-key without a reference, and say so
+    release: {name: ghost, namespace: tenant-ghost}
+    set: {instanceName: ghost}
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1",llm-permissions-namespace: llm-permissions}}
+    documentSelector: {path: metadata.name, value: ghost-llm-client-key}
+    asserts:
+      - notExists: {path: metadata.ownerReferences}
+      - equal: {path: 'metadata.annotations["selfservice.krateo.io/namespace-owner"]', value: "not set: the customer's namespace could not be read"}
+  - it: an unreadable namespace and no live object leave tenant-ghost-ghost-llm-permissions without a reference, and say so
+    release: {name: ghost, namespace: tenant-ghost}
+    set: {instanceName: ghost}
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1",llm-permissions-namespace: llm-permissions}}
+    documentSelector: {path: metadata.name, value: tenant-ghost-ghost-llm-permissions}
+    asserts:
+      - notExists: {path: metadata.ownerReferences}
+      - equal: {path: 'metadata.annotations["selfservice.krateo.io/namespace-owner"]', value: "not set: the customer's namespace could not be read"}
+  - it: the customer's namespace owns its claim on the instance name
+    template: templates/instance-claim.yaml
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1",llm-permissions-namespace: llm-permissions}}
+    documentSelector: {path: metadata.name, value: acme-instance-claim}
+    asserts:
+      - equal: {path: metadata.ownerReferences, value: [{apiVersion: v1, kind: Namespace, name: tenant-acme, uid: 0a1b2c3d-0000-4000-8000-000000000001, blockOwnerDeletion: false}]}
+  - it: a claim whose namespace cannot be read carries no reference and says so
+    template: templates/instance-claim.yaml
+    release: {name: ghost, namespace: tenant-ghost}
+    set: {instanceName: ghost}
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1",llm-permissions-namespace: llm-permissions}}
+    documentSelector: {path: metadata.name, value: ghost-instance-claim}
+    asserts:
+      - notExists: {path: metadata.ownerReferences}
+      - exists: {path: 'metadata.annotations["selfservice.krateo.io/namespace-owner"]'}

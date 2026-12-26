@@ -20,7 +20,7 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: keycloak-handover
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -49,13 +49,13 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: keycloak-handover
-    namespace: {{ $ns }}
+    namespace: {{ $ns | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: keycloak-handover
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 rules:
   # helm keeps a release as Secrets of the namespace; the uninstall reads and deletes them.
   - apiGroups: [""]
@@ -91,7 +91,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: keycloak-handover
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -99,26 +99,26 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: keycloak-handover
-    namespace: {{ $ns }}
+    namespace: {{ $ns | quote }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: keycloak-handover-dump
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
   annotations:
     helm.sh/resource-policy: keep
 spec:
   accessModes: ["ReadWriteOnce"]
   resources:
     requests:
-      storage: {{ $cfg.dumpSize }}
+      storage: {{ $cfg.dumpSize | quote }}
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: keycloak-handover-script-{{ $suffix }}
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 data:
   run.sh: |-
 {{ $script | indent 4 }}
@@ -127,7 +127,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: keycloak-handover-{{ $cfg.mode }}-{{ $suffix }}
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 spec:
   backoffLimit: 6
   template:
