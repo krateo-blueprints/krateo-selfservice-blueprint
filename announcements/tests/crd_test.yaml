@@ -2,6 +2,10 @@ suite: the Announcement CRD
 templates:
   - templates/crd.yaml
 tests:
+  - it: stays when the chart is removed, and the objects of its kind with it
+    asserts:
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+
   - it: is the namespaced Announcement kind in selfservice.krateo.io, one served and stored version
     asserts:
       - isKind: {of: CustomResourceDefinition}
