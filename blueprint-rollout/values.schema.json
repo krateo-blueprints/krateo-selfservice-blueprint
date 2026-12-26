@@ -117,6 +117,15 @@
         "enabled": {"type": "boolean", "title": "Render the approver RBAC", "default": true}
       }
     },
+    "blueprintClose": {
+      "type": "object",
+      "title": "This cluster enforces closed blueprints",
+      "description": "On: rule 73 is rendered into the record guard, settings list 72 and 73 in activeRules and write installRules, and the render refuses to proceed unless the blueprint-close binding is in the cluster. Off by default.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "title": "Enable", "default": false}
+      }
+    },
     "definitionGuard": {
       "type": "object",
       "title": "Refuse deleting a blueprint's definition while applications of it exist",

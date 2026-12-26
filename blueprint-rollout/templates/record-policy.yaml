@@ -205,7 +205,7 @@ metadata:
     reports.kyverno.io/disabled: "true"
   annotations:
     # The version of the install.* rules this guard carries (rules 52 to 61). A program that acts on install.* checks it before it acts.
-    blueprints.krateo.io/install-rules: "1"
+    blueprints.krateo.io/install-rules: {{ include "blueprint-rollout.installRulesVersion" . | quote }}
     policies.kyverno.io/title: Blueprint record
     policies.kyverno.io/description: >-
       Guards the blueprint records {{ $ns }}/{{ $prefix }}<name>: who registered, validated and approved a
@@ -716,6 +716,10 @@ spec:
         ? ["61\u0001blueprint-rollout: " + variables.name + ": only an approved version can be made present."] : [])
         + (!variables.isCreate && variables.pkgChanged && variables.pkgOldHasSubmission && !variables.pkgOldDecided && variables.old["chart.by"] != variables.user
         ? ["62\u0001blueprint-rollout: " + variables.name + ": this version is waiting for a decision and was submitted by someone else, and an undecided submission is changed by its submitter. Reject it first, with a reason, then submit the new version."] : [])
+{{- if .Values.blueprintClose.enabled }}
+        + (!variables.isCreate && variables.appChanged && (variables.old["install.state"] == "removed" || variables.new["install.state"] == "removed")
+        ? ["73\u0001blueprint-rollout: " + variables.name + ": A removed blueprint can't get a new version. Offer it again first."] : [])
+{{- end }}
         + (variables.reservedHit != ""
         ? ["50\u0001blueprint-rollout: " + variables.name + ": chart.groups and approved.groups cannot name " + variables.reservedHit + ", a group of the platform or of a system component."] : [])
         + (variables.valChanged && variables.valMissing

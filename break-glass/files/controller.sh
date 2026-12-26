@@ -218,6 +218,20 @@ sweep_orphans() {
       | .[] | select($m[.grant] != (.uid // "-")) | "\(.kind) \(.ns) \(.name)"' <<<"$all")
 }
 
+# rights_gone <grant> <uid>: reads back that the grant's access is really removed: no binding of this grant is left, and the Secret pam-<grant> is
+# absent. The controller may not read Secrets, so the read back is a delete that finds nothing; a Secret it still deletes means "not yet". The
+# Secret of a newer grant of the same name is left alone.
+rights_gone() {
+  local g="$1" uid="$2" all live out
+  all=$(list_all_bindings "$LBL=$g") || return 1
+  [ "$(jq --arg u "$uid" '[.[] | select(.uid == $u or .uid == "")] | length' <<<"$all")" = 0 ] || return 1
+  live=$(kubectl get "$G" -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.uid}{"\n"}{end}') || return 1
+  # name and uid are compared as whole strings: a name may hold dots, which a pattern would read as "any character"
+  if jq -eRn --arg g "$g" --arg u "$uid" '[inputs | split(" ") | select(.[0] == $g) | .[1]] | length > 0 and index($u) == null' <<<"$live" >/dev/null; then return 0; fi
+  out=$(kubectl -n "$CRED_NS" delete secrets "pam-$g" --ignore-not-found 2>&1 </dev/null) || return 1
+  case "$out" in *deleted*) log "grant $g: $out"; return 1;; esac
+}
+
 patch_status() { # patch_status <grant> <resourceVersion> <status json>: a failure is logged with the exit code and kubectl's stderr (bounded)
   local perr prc; perr=$(mktemp) || { log "ERROR grant $1: mktemp failed, status not patched"; return 1; }
   kubectl patch "$G" "$1" --subresource=status --type=merge -p "$(jq -nc --arg rv "$2" --argjson s "$3" '{metadata:{resourceVersion:$rv},status:$s}')" >/dev/null 2>"$perr"; prc=$?
@@ -244,6 +258,7 @@ AUDIT_NAMES="${AUDIT_NAMES:-/config/audit-names.json}"
 AUDIT_JQ="${AUDIT_JQ:-/config/audit-records.jq}"
 AUDIT_DIR="${AUDIT_DIR:-/tmp/audit}"
 AUDIT_BACKOFF_MAX="${AUDIT_BACKOFF_MAX:-300}"
+AUDIT_HELD='[]'
 AUDIT_UNSENT=0 AUDIT_BROKEN="" AUDIT_NOTE="" AUDIT_LAST_ERR="" AUDIT_LAST_KEY="" AUDIT_FAILS=0 AUDIT_NEXT=0
 declare -A AUDIT_RJ_NEXT=() AUDIT_RJ_FAILS=()
 audit_on() { [ -n "$AUDIT_ENDPOINT" ]; }
@@ -319,6 +334,22 @@ audit_mark() {
   return 1
 }
 
+# audit_hold: a record that says the program itself ended the grant is sent only once rights_gone confirms it. Until then it is held: unsent,
+# kept like any other, tried again every pass. Changes $units and AUDIT_HELD (the caller's).
+audit_hold() {
+  local key name uid
+  key=$(jq -r '.keys.actedByProgram' "$AUDIT_NAMES")
+  while IFS=$'\t' read -r name uid; do
+    [ -n "$name" ] || continue
+    rights_gone "$name" "$uid" && continue
+    log "ERROR audit: grant $name: its access is not confirmed as removed, the record of its end waits"
+    AUDIT_HELD=$(jq -c --arg u "$uid" '. + [$u]' <<<"$AUDIT_HELD")
+    # of a grant that is gone, the whole unit waits: an accepted unit drops its copy
+    units=$(jq -c --arg u "$uid" --arg k "$key" '[.[] | if .uid != $u then . elif .orphan then empty
+      else .records |= map(select(any(.record.attributes[]; .key == $k) | not)) end | select(.records | length > 0)]' <<<"$units")
+  done < <(jq -r --arg k "$key" '.[] | select(any(.records[].record.attributes[]; .key == $k)) | [.name, .uid] | @tsv' <<<"$units")
+}
+
 # audit_pass: the audit stage of one pass. Reads ONE live list of the grants, then:
 #   1. writes the time of each step the grant does not time itself and the controller can bound (files/audit-records.jq), each on the
 #      resourceVersion listed (a write that lost a race is skipped; its record waits for the next pass);
@@ -330,6 +361,7 @@ audit_mark() {
 # AUDIT_UNSENT is then the number of records still not accepted (the pass summary shows it).
 audit_pass() {
   local t0 t1 list err plan name rv times out stamped=0 units alone chunks nchunks i u n rc t one chunk pass_failed=0 acc_orphans='[]' acc_grants='[]' orphan uid rec steps
+  AUDIT_HELD='[]'
   # the controller's own username is the actor of every record: without it (or without curl) no record is sent, and the pass line says why
   AUDIT_BROKEN=""
   [ -n "$AUDIT_ACTOR" ] || AUDIT_BROKEN="AUDIT_ACTOR (the controller's own username) is empty"
@@ -379,6 +411,7 @@ audit_pass() {
     audit_keep; return 0
   fi
   units=$(jq -c --slurpfile o "$AUDIT_DIR/orphans.json" --argjson max "$AUDIT_MAX_GRANTS" '[($o[0][] | .orphan = true)] + .grants[:$max]' <<<"$plan")
+  audit_hold
   alone=$(jq -c --argjson rj "$(audit_rj_json)" '[.[] | select(.uid as $u | $rj | has($u))]' <<<"$units")
   units=$(jq -c --argjson rj "$(audit_rj_json)" '[.[] | select(.uid as $u | $rj | has($u) | not)]' <<<"$units")
   chunks=$(jq -c --argjson max "$AUDIT_MAX_RECORDS" '
@@ -463,7 +496,11 @@ audit_rj_json() { local u out='{}'; for u in "${!AUDIT_RJ_NEXT[@]}"; do out=$(jq
 audit_keep() {
   jq -c --argjson a "$acc_orphans" '[.[] | select(.uid as $u | $a | any(.[]; . == $u) | not)]' "$AUDIT_DIR/orphans.json" > "$AUDIT_DIR/orphans.json.new" \
     && mv "$AUDIT_DIR/orphans.json.new" "$AUDIT_DIR/orphans.json"
-  jq -c --argjson a "$acc_grants" '[.grants[] | select(.uid as $u | $a | any(.[]; . == $u) | not) | {name, uid, records}]' <<<"$plan" > "$AUDIT_DIR/pending.json"
+  # a grant with a held record keeps that record pending although the collector took its others
+  jq -c --argjson a "$acc_grants" --argjson h "$AUDIT_HELD" --arg k "$(jq -r '.keys.actedByProgram' "$AUDIT_NAMES")" '[.grants[] | .uid as $u
+    | if ($a | index($u)) == null then .
+      elif ($h | index($u)) != null then .records |= map(select(any(.record.attributes[]; .key == $k)))
+      else empty end | {name, uid, records}]' <<<"$plan" > "$AUDIT_DIR/pending.json"
   AUDIT_UNSENT=$(jq -s '[.[][].records[]] | length' "$AUDIT_DIR/pending.json" "$AUDIT_DIR/orphans.json")
 }
 
