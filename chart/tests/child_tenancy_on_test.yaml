@@ -68,6 +68,7 @@ kubernetesProvider:
         child-tenancy-tenants: alpha.dev
         tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
         child-tenancy-compositions: "webapps, databases"
+        child-session-lifetime: 1h
         ingress-domain: cmp.example.test
         os-interface: internal
         underlay-mtu: "1460"
@@ -114,6 +115,12 @@ tests:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '\n  authn:\n(    [^\n]*\n|      [^\n]*\n)*    exactUsernames:\n      enabled: true'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '\n  authn:[^`]*\n  authn:'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: 'expiredCredentials'}
+  - it: the session lifetime joins the authn node and exactUsernames and the telemetry address stay in it
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '\n  authn:\n    env:\n      AUTHN_KUBECONFIG_CRT_EXPIRES_IN: "1h"\n(    [^\n]*\n|      [^\n]*\n)*    exactUsernames:\n      enabled: true'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?s)\n  authn:\n.*\n  authn:\n'}
   - it: the tenant group reads the shell, the compositions page and the dashboard, nothing else
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}

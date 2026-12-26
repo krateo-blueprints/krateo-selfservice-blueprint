@@ -12,7 +12,7 @@ set:
   childKrateo.ssoFederation.enabled: false
   childKrateo.installer.version: "0.3.984"
 tests:
-  - it: "unset: authn is given no lifetime"
+  - it: "unset, or the key removed: nothing is written, so an existing customer keeps the last value"
     documentSelector: {path: kind, value: Vcluster}
     kubernetesProvider:
       scheme:
@@ -76,7 +76,7 @@ tests:
             child-session-lifetime: "10m"
     asserts:
       - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "AUTHN_KUBECONFIG_CRT_EXPIRES_IN: \"10m\""}
-  - it: "24h is accepted"
+  - it: "way back: 24h is written as a value, which replaces the shorter one on an existing customer"
     documentSelector: {path: kind, value: Vcluster}
     kubernetesProvider:
       scheme:
@@ -252,7 +252,7 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "child-session-lifetime is .*: give a whole number of minutes or hours between 10m and 24h"
-  - it: "with the authn node already written (telemetry), the value joins it and nothing is replaced"
+  - it: "with the authn node already written (telemetry), the value joins it and the telemetry address stays"
     documentSelector: {path: kind, value: Vcluster}
     set:
       childKrateo.otlpEndpoint: http://collector.example:4318
