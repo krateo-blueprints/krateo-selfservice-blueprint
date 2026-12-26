@@ -55,4 +55,4 @@ tests:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'mfa:\n  enabled: true\n  username: "user-one"\n'}
   - it: fails, never disables mfa, when no username resolves
     asserts:
-      - failedTemplate: {errorPattern: 'SSO federation needs the tenant.s username'}
+      - failedTemplate: {errorPattern: 'SSO federation needs the tenant.s username.*annotate this customer.s namespace'}

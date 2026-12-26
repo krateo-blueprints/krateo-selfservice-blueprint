@@ -163,11 +163,11 @@ tests:
   - it: "dryRun off, no consent: refused, with the count of tenants and the preview command"
     set: {"dryRun": false}
     asserts:
-      - failedTemplate: {errorPattern: "would start to end trial tenants.*tenant namespaces exist now.*TRIAL_PREVIEW_HOURS=<trial.durationHours>"}
+      - failedTemplate: {errorPattern: "would start to end trial tenants.*tenant namespaces exist now.*kubectl -n <release namespace> exec.*TRIAL_PREVIEW_HOURS=<trial.durationHours>"}
   - it: "organization wording: the same refusal says organizations, whole sentence, with the count and the preview command"
     set: {"dryRun": false, "tenancy.word": "organization"}
     asserts:
-      - failedTemplate: {errorPattern: "would start to end trial organizations.*tenant namespaces exist now.*TRIAL_PREVIEW_HOURS=<trial.durationHours>"}
+      - failedTemplate: {errorPattern: "would start to end trial organizations.*tenant namespaces exist now.*kubectl -n <release namespace> exec.*TRIAL_PREVIEW_HOURS=<trial.durationHours>"}
   - it: "dryRun off, consent for another length: refused"
     set: {"dryRun": false, "trial.acceptEndingAtHours": 48}
     asserts:
