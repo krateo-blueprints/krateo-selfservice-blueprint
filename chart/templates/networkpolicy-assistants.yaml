@@ -23,27 +23,44 @@ At no point is a pod selected by no ingress policy, and at no point does a targe
 {{- $full := not (empty $ti.podCIDRs) }}
 {{- $edge := not (empty $.Values.childKrateo.ingress.domain) }}
 {{- $inExcept := concat ($ti.podCIDRs | default list) ($ti.serviceCIDRs | default list) }}
-{{- $outExcept := concat $inExcept ($ti.nodeCIDRs | default list) }}
+{{- /* Link-local addresses (169.254.0.0/16) are not the internet: the internet rule leaves them out. The DNS rule keeps the nodes' resolvers (nodeResolverCIDRs, port 53). */}}
+{{- $outExcept := concat $inExcept ($ti.nodeCIDRs | default list) (list "169.254.0.0/16") }}
 {{- $iso := dict "ctx" $ "ti" $ti "full" $full "edge" $edge "inExcept" $inExcept "outExcept" $outExcept }}
 {{- $cluster := include "selfservice-krateo.clusterName" . }}
 {{- $childNs := required "childKrateo.namespace is required" .Values.childKrateo.namespace }}
 {{- $callers := include "selfservice-krateo.assistantCallers" . | fromYaml }}
 {{- $targets := (include "selfservice-krateo.assistantTargets" . | fromYaml).targets }}
+{{- $tpj := include "selfservice-krateo.tenantPolicy" . | fromJson }}
 {{- if $full }}
+{{- /* With tenancy on (the platform key child-tenancy-tenants) the egress copy must not select tenant pods: its own-namespace rule (podSelector {})
+       would give every tenant a way to every pod of this namespace, the platform's included. It then selects the platform's pods and the unlabelled
+       ones, like <cluster>-tenant-isolation; the tenants keep only their allow list (networkpolicy.yaml). Off: one policy for every pod, as before. */}}
+{{- range $vi, $variant := ternary (list "" "unlabelled") (list "") $tpj.on }}
+{{- if $vi }}
+---
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ $cluster }}-tenant-isolation-egress
-  namespace: {{ .Release.Namespace }}
+  name: {{ $cluster }}-tenant-isolation-egress{{ with $variant }}-{{ . }}{{ end }}
+  namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+    {{- include "selfservice-krateo.labels" $ | nindent 4 }}
 spec:
+  {{- if $tpj.on }}
+  # The platform's own pods: the egress half of <cluster>-tenant-isolation, which no longer selects the assistants' targets.
+  podSelector:
+    matchExpressions:
+      {{- toYaml (ternary $tpj.unlabelled $tpj.platform (eq $variant "unlabelled")) | nindent 6 }}
+  {{- else }}
   # Every pod: the egress half of <cluster>-tenant-isolation, which no longer selects the assistants' targets.
   podSelector: {}
+  {{- end }}
   policyTypes:
     - Egress
   egress:
     {{- include "selfservice-krateo.isolationEgress" $iso | nindent 4 }}
+{{- end }}
 ---
 {{- end }}
 {{- $cl := include "selfservice-krateo.assistantClasses" . | fromJson }}
@@ -77,6 +94,9 @@ spec:
       - key: app.kubernetes.io/managed-by
         operator: NotIn
         values: [{{ $cl.agent.managedBy | quote }}]
+      {{- if $tpj.on }}
+      {{- toYaml $tpj.platform | nindent 6 }}
+      {{- end }}
   policyTypes:
     - Ingress
   ingress:
@@ -105,6 +125,9 @@ spec:
       - key: app.kubernetes.io/part-of
         operator: NotIn
         values: [{{ $cl.agent.partOf | quote }}]
+      {{- if $tpj.on }}
+      {{- toYaml $tpj.platform | nindent 6 }}
+      {{- end }}
   policyTypes:
     - Ingress
   ingress:
@@ -134,6 +157,9 @@ spec:
       - key: app.kubernetes.io/managed-by
         operator: NotIn
         values: [{{ $cl.agent.managedBy | quote }}]
+      {{- if $tpj.on }}
+      {{- toYaml $tpj.platform | nindent 6 }}
+      {{- end }}
   policyTypes:
     - Ingress
   ingress:
@@ -152,9 +178,17 @@ metadata:
 spec:
   # Every pod with these labels, in any namespace of the child, so the carve-out in <cluster>-tenant-isolation
   # and this policy select the same pods.
+{{- if $tpj.on }}
+  # With tenancy on, only the platform's own pods: a pod of a tenant that carries
+  # these labels is still a tenant's, and gets the tenants' allow list only.
+{{- end }}
   podSelector:
     matchLabels:
       {{- toYaml $t.podLabels | nindent 6 }}
+    {{- if $tpj.on }}
+    matchExpressions:
+      {{- toYaml $tpj.platform | nindent 6 }}
+    {{- end }}
   policyTypes:
     - Ingress
   {{- if $t.from }}

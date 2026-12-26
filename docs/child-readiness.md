@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Child readiness (hold a SelfserviceKrateo at Creating until the child portal's pods are Ready)
-description: How the selfservice-status RESTAction reports whether a tenant's child Krateo frontend, authn and snowplow pods are Ready, the health statusDataTemplate entry (one of the eleven in the component entry file the platform installer must carry) that projects it into Ready, and what core-provider does with it.
+description: How the selfservice-status RESTAction reports whether a tenant's child Krateo frontend, authn and snowplow pods are Ready, the health statusDataTemplate entry (one of the twelve in the component entry file the platform installer must carry) that projects it into Ready, and what core-provider does with it.
 tags: [status, readiness, restaction, statusDataTemplate, health, vcluster]
 timestamp: 2026-11-28T00:00:00Z
 ---
@@ -45,8 +45,8 @@ deadline.
 
 ## The entry the installer carries
 
-The `health` entry is one of eleven `statusDataTemplate` entries of the component entry the platform installer registers
-SelfserviceKrateo with. The whole entry (`apiRef`, `upgradePolicy` and the eleven entries, expressions and schemas) is one file,
+The `health` entry is one of twelve `statusDataTemplate` entries of the component entry the platform installer registers
+SelfserviceKrateo with. The whole entry (`apiRef`, `upgradePolicy` and the twelve entries, expressions and schemas) is one file,
 `selfservice-status/component-entry/selfservice-krateo.component-entry.yaml`
 (tested by `selfservice-status/tests/component-entry.sh`, attached to every release as `selfservice-krateo.component-entry.yaml`). This
 chart does not render the CompositionDefinition and the installer does not write the entry: **the installer must carry the file
