@@ -147,6 +147,9 @@ active_grant() {
   waitfor 90 test_phase g1 Active && [ "$(bindings g1)" = 1 ]
 }
 no_controller() { [ -z "$(k -n "$ns" get pods -l app=break-glass-controller -o name)" ]; }
+# Through core-provider the composition's own reconcile can put the replica count back at any moment, so the scale is repeated
+# until no controller pod is left.
+controller_down() { k -n "$ns" scale deploy/break-glass-controller --replicas=0 >/dev/null && no_controller; }
 no_binding() { [ "$(bindings g1)" = 0 ]; }
 # <label>: remove break-glass and time, from the start of the removal, until the binding is gone
 remove_and_time() {
@@ -166,7 +169,7 @@ for mode_case in running controller-gone; do
   active_grant; row $? "$mode_case: an active grant with its binding"
   echo "NOTE  binding owner: $(k get clusterrolebindings -o json | jq -r '.items[] | select(.metadata.name|startswith("pam-g1-")) | .metadata.ownerReferences[] | .kind + "/" + .name')"
   if [ "$mode_case" = controller-gone ]; then
-    k -n "$ns" scale deploy/break-glass-controller --replicas=0 >/dev/null; waitfor 180 no_controller
+    waitfor 180 controller_down
     row $? "$mode_case: no controller pod before the removal"
     [ "$(bindings g1)" = 1 ]; row $? "$mode_case: the binding is there before the removal"
   fi
@@ -178,7 +181,7 @@ done
 step "break-glass, control: a binding without its owner reference, controller gone"
 install break-glass break-glass >/dev/null; row $? "control: installed"
 active_grant; row $? "control: an active grant with its binding"
-k -n "$ns" scale deploy/break-glass-controller --replicas=0 >/dev/null; waitfor 180 no_controller
+waitfor 180 controller_down
 b="$(k get clusterrolebindings -o name | grep /pam-g1-)"
 k patch "$b" --type=json -p '[{"op":"remove","path":"/metadata/ownerReferences"}]' >/dev/null; row $? "control: reference removed"
 remove break-glass break-glass >/dev/null 2>&1; sleep 60
