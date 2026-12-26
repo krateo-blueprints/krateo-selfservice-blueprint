@@ -31,7 +31,7 @@ jobs:
         with:
           version: v3.19.0
 
-      - name: Planted fault (no guard installed): the first row must go red
+      - name: "Planted fault (no guard installed): the first row must go red"
         run: |
           set -uo pipefail
           if PLANT=1 ONLY=refuse bash blueprint-rollout/hack/kind-definition-guard.sh > "$RUNNER_TEMP/planted.txt" 2>&1; then echo "::error::the planted fault did not turn the test red"; exit 1; fi

@@ -58,12 +58,20 @@ mkchart() { # <name> [version]: a chart that renders one ConfigMap; its generate
 ( cd "$srv" && exec python3 -m http.server 8099 --bind 0.0.0.0 </dev/null >"$work/http.log" 2>&1 ) & httppid=$!
 poll 20 curl -fsI "http://$gw:8099/" || die "the chart server does not answer"
 
+# defdiag <ns> <name>: why a definition is not Ready, printed once when the wait for it gives up
+defdiag() {
+  echo "--- definition $1/$2 is not Ready: its status"; K -n "$1" get compositiondefinitions.core.krateo.io "$2" -o jsonpath='{.status}' 2>&1; echo
+  echo "--- node"; K describe nodes 2>&1 | sed -n '/^Allocated resources/,/^Events/p'
+  echo "--- pods not Running"; K get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded 2>&1 | head -20
+  echo "--- last events"; K get events -A --sort-by=.lastTimestamp 2>&1 | tail -20 | cut -c1-300
+  echo "--- core-provider log"; K -n krateo-system logs deploy/core-provider --tail=30 2>&1 | cut -c1-400
+}
 # mkdef <ns> <name> <chart> [version]: a definition of the chart's kind, waited until core-provider has generated its kind and the definition is Ready
 mkdef() {
   K get namespace "$1" >/dev/null 2>&1 || K create namespace "$1" >/dev/null
   printf 'apiVersion: core.krateo.io/v1alpha1\nkind: CompositionDefinition\nmetadata: {name: %s, namespace: %s}\nspec:\n  chart: {url: "http://%s:8099/%s-%s.tgz", version: %s}\n' "$2" "$1" "$gw" "$3" "${4:-0.1.0}" "${4:-0.1.0}" | K apply -f - >/dev/null || return 1
-  poll 240 sh -c "[ -n \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n $1 get compositiondefinitions.core.krateo.io $2 -o jsonpath='{.status.resource}')\" ]" || return 1
-  poll 240 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n $1 get compositiondefinitions.core.krateo.io $2 -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}')\" = True ]"
+  poll 240 sh -c "[ -n \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n $1 get compositiondefinitions.core.krateo.io $2 -o jsonpath='{.status.resource}')\" ]" || { defdiag "$1" "$2"; return 1; }
+  poll 240 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n $1 get compositiondefinitions.core.krateo.io $2 -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}')\" = True ]" || { defdiag "$1" "$2"; return 1; }
 }
 dget() { K -n "$1" get compositiondefinitions.core.krateo.io "$2" -o "jsonpath=$3"; }
 # mkapps <def-ns> <def-name> <count> [<label: yes|no>]: applications of the definition's kind in namespace apps-<def-name>, labelled as core-provider labels them (or, with
@@ -290,10 +298,25 @@ json.dump({"apiVersion": "v1", "kind": "List", "items": items}, sys.stdout)' > "
 fi
 # ---------- 6. Kyverno removed: what a delete does then
 if [ "${PLANT:-}" != 1 ]; then
-  mkchart bp-gone; mkdef kg dk bp-gone || die "definition dk"
+  # The rows need a definition that exists, with no applications: the one of step 5 is both. No further definition is made here: each one
+  # brings a controller with its own CPU request, and on a 4 CPU node the requests of the definitions above leave no room for one more. The one
+  # of the unreadable-list step is finished with and is removed first, so that a controller that restarts for the change below has room.
+  teardown r6 d7
+  poll 180 gone r6 d7 || bad "Kyverno removed: the finished definition d7 did not go away (no room may be left for the change below)"
+  poll 120 sh -c "[ \"\$(kubectl --kubeconfig $kc --context kind-$cluster -n ou get compositiondefinitions.core.krateo.io do -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}')\" = True ]" || die "definition do is not Ready before Kyverno is removed"
   H uninstall kyverno -n kyverno --wait >/dev/null 2>&1
-  sleep 20
-  out="$(K -n kg delete compositiondefinitions.core.krateo.io dk --dry-run=server 2>&1)"; rc=$?
+  poll 120 sh -c "! kubectl --kubeconfig $kc --context kind-$cluster get validatingwebhookconfigurations -o name | grep -q /kyverno-" || echo "NOTE Kyverno's webhook configurations are still there 120 s after its uninstall"
+  # a real write while Kyverno is away: the same package served under a second name. The status must follow, which only a new pass of
+  # core-provider does: an unchanged Ready would prove nothing, the definition was Ready before.
+  cp "$srv/bp-out-0.1.0.tgz" "$srv/bp-out-moved.tgz"; moved="http://$gw:8099/bp-out-moved.tgz"
+  [ "$(dget ou do '{.status.packageUrl}')" != "$moved" ] || die "the status already names the new package URL before the change"
+  g0="$(dget ou do '{.metadata.generation}')"
+  out="$(K -n ou patch compositiondefinitions.core.krateo.io do --type=merge -p "{\"spec\":{\"chart\":{\"url\":\"$moved\"}}}" 2>&1)"; rc=$?
+  g1="$(dget ou do '{.metadata.generation}')"
+  [ "$rc" = 0 ] && [ "$g1" -gt "$g0" ] && ok "Kyverno removed: a change of the definition is accepted (generation $g0 -> $g1)" || bad "Kyverno removed: the change was not accepted: $out"
+  followed() { [ "$(dget ou do '{.status.packageUrl}')" = "$moved" ] && [ "$(dget ou do '{.status.conditions[?(@.type=="Ready")].status}')" = True ]; }
+  poll 240 followed && ok "Kyverno removed: core-provider processed the change and the definition is Ready" || { defdiag ou do; bad "Kyverno removed: 240 s after the change the status does not name the new package URL with Ready True: $(dget ou do '{.status}' | cut -c1-600)"; }
+  out="$(K -n ou delete compositiondefinitions.core.krateo.io do --dry-run=server 2>&1)"; rc=$?
   echo "delete with Kyverno uninstalled: rc=$rc $out" | tee "$work/out/kyverno-removed.txt"
 fi
 echo "rows: $pass passed, $fail failed"

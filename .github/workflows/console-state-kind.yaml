@@ -1,0 +1,45 @@
+name: console-state-kind
+
+# The OpenStack console's state written by the selfservice chart and read by the gate check, both charts on one cluster (hack/kind-console-state.sh).
+on:
+  pull_request:
+    paths:
+      - "chart/templates/_console-state.tpl"
+      - "chart/templates/console-state-record.yaml"
+      - "chart/templates/parent-sso.yaml"
+      - "gate-writer/**"
+      - "hack/kind-console-state.sh"
+      - ".github/workflows/console-state-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels that pull request's older in-progress runs of this workflow. Every other run (push to main, tag,
+# schedule, manual) has its own group keyed on the run id, so it never waits behind or cancels another run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  console-state:
+    name: console state, both charts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: The state the selfservice chart writes is what the gate check reports
+        run: bash hack/kind-console-state.sh

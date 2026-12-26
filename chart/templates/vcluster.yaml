@@ -2001,7 +2001,7 @@ stringData:
     {{ dict "keyHash" $h.hash "metadata" (merge (dict "tenant" $.Values.instanceName "plan" $plan) (include "selfservice-krateo.creditSuspension" $ | fromJson) (include "selfservice-krateo.keyOwner" $ | fromJson) (include "selfservice-krateo.llmPermissions" $ | fromJson)) | toJson }}
 {{- end }}
 {{- $permNs := include "selfservice-krateo.llmPermissionsNamespace" . -}}
-{{- if $permNs }}
+{{- if and $permNs (not (include "selfservice-krateo.llmPermissionsNamespaceMissing" .)) }}
 ---
 {{- /* The same permissions as the key's metadata above (one helper), for the gateway's reader: one ConfigMap per customer in the namespace the platform names.
        Matched by tenantUid; owner is information. The name carries the customer's namespace, so it is unique whatever the instance names are. */}}
