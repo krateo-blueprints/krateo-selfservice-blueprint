@@ -180,7 +180,11 @@ hold any character but a quote, a backslash, ";", a control character, DEL, U+20
        A list is all of one or all of the other; `[]` says that the chart declares no critical action (rule 74). */}}
 {{- $gateEntry := printf `\{"acr":"[A-Za-z0-9:._-]+","capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","covers":\[%s(,%s)*\],"label":"[^";\\\x00-\x1f\x7f\x{2028}\x{2029}]+","operations":\[%s(,%s)*\]\}` $gateCover $gateCover $gateOp $gateOp }}
 {{- $gateEntryEarlier := printf `\{"capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","acr":"[A-Za-z0-9:._-]+","label":"[^";\\\x00-\x1f\x7f\x{2028}\x{2029}]+","operations":\[%s(,%s)*\],"covers":\[%s(,%s)*\]\}` $gateOp $gateOp $gateCover $gateCover }}
-{{- $gateRe := printf `^(\[\]|\[%s(,%s)*\]|\[%s(,%s)*\])$` $gateEntry $gateEntry $gateEntryEarlier $gateEntryEarlier }}
+{{- /* One regular expression for each order, and only the one the string starts like is run: the two in one pattern cost twice as much,
+       and a long list then goes over the cost limit of an expression. */ -}}
+{{- $gateRe := printf `^\[%s(,%s)*\]$` $gateEntry $gateEntry }}
+{{- $gateReEarlier := printf `^\[%s(,%s)*\]$` $gateEntryEarlier $gateEntryEarlier }}
+{{- $gateIs := printf `g == "[]" || (g.startsWith('[{"acr":') ? g.matches(%s) : g.matches(%s))` ($gateRe | quote) ($gateReEarlier | quote) }}
 {{- $groupsRe := `^\["[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+"(,"[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+")*\]$` }}
 {{- $resourceRe := `^[a-z0-9]{1,63}$` }}
 {{- /* The console of a record (rules 63 to 66): a compact JSON object with the client of the console and the level its sign-in asks for. */ -}}
@@ -333,15 +337,22 @@ spec:
         && variables.appUsageNames.all(i, n, i == 0 || variables.appUsageNames[i - 1] < n))
     # The gate (rules 30 to 38): chart.* and approved.* parsed the same way. A string that does not match its shape parses to nothing here and
     # is refused by its shape rule, so json.unmarshal only ever sees a string the regular expressions accepted.
+    # One variable for each string: the cost limit is per expression.
+    - name: chartGateReady
+      expression: >-
+        [variables.new["chart.gate"]].map(g, {{ $gateIs }})[0]
+    - name: approvedGateReady
+      expression: >-
+        [variables.new["approved.gate"]].map(g, {{ $gateIs }})[0]
     - name: gateReady
       expression: >-
-        [variables.new["chart.gate"], variables.new["approved.gate"]].map(g, g == "" ? false : g.matches({{ $gateRe | quote }}))
+        [variables.chartGateReady, variables.approvedGateReady]
     - name: groupsReady
       expression: >-
         [variables.new["chart.groups"], variables.new["approved.groups"]].map(g, g == "" ? false : g.matches({{ $groupsRe | quote }}))
     - name: gateLists
       expression: >-
-        [variables.new["chart.gate"], variables.new["approved.gate"]].map(g, g != "" && g.matches({{ $gateRe | quote }}) ? json.unmarshal(g) : [])
+        [variables.gateReady[0] ? json.unmarshal(variables.new["chart.gate"]) : [], variables.gateReady[1] ? json.unmarshal(variables.new["approved.gate"]) : []]
     - name: groupLists
       expression: >-
         [variables.new["chart.groups"], variables.new["approved.groups"]].map(g, g != "" && g.matches({{ $groupsRe | quote }}) ? json.unmarshal(g) : [])

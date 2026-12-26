@@ -293,16 +293,26 @@ tests:
 
   - it: treats chart.gate and chart.groups as part of a submission, and binds approved.gate and approved.groups to it (rules 30 to 40)
     asserts:
-      # the shape of one entry: keys alphabetical, or the earlier order (capability first) for a transition; `[]` for no critical action
+      # the shape of one entry: keys alphabetical, or the earlier order (capability first) for a transition; `[]` for no critical action.
+      # Only the pattern of the order the string starts with is run, and each string has a variable of its own (cost limit).
       - matchRegex:
-          path: spec.variables[?(@.name == "gateReady")].expression
+          path: spec.variables[?(@.name == "chartGateReady")].expression
           pattern: 'acr.{1,80}capability.{1,80}covers.+label.+operations'
       - matchRegex:
-          path: spec.variables[?(@.name == "gateReady")].expression
+          path: spec.variables[?(@.name == "chartGateReady")].expression
           pattern: 'capability.{1,80}acr.{1,80}label.+operations.+covers'
       - matchRegex:
-          path: spec.variables[?(@.name == "gateReady")].expression
-          pattern: '\^\(\\\\\[\\\\\]\|'
+          path: spec.variables[?(@.name == "chartGateReady")].expression
+          pattern: 'g == "\[\]" \|\| \(g\.startsWith\('
+      - matchRegex:
+          path: spec.variables[?(@.name == "approvedGateReady")].expression
+          pattern: 'acr.{1,80}capability.{1,80}covers.+label.+operations'
+      - matchRegex:
+          path: spec.variables[?(@.name == "approvedGateReady")].expression
+          pattern: 'capability.{1,80}acr.{1,80}label.+operations.+covers'
+      - matchRegex:
+          path: spec.variables[?(@.name == "approvedGateReady")].expression
+          pattern: 'g == "\[\]" \|\| \(g\.startsWith\('
       - matchRegex:
           path: spec.variables[?(@.name == "verChanged")].expression
           pattern: 'variables\.gateChanged'
