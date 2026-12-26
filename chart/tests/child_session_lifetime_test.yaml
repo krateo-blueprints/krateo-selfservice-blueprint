@@ -27,6 +27,22 @@ tests:
           data: {}
     asserts:
       - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "AUTHN_KUBECONFIG_CRT_EXPIRES_IN"}
+  - it: "an empty value counts as not set, as with every platform key"
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: ""
+    asserts:
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "AUTHN_KUBECONFIG_CRT_EXPIRES_IN"}
   - it: "set: the value reaches authn, once"
     documentSelector: {path: kind, value: Vcluster}
     kubernetesProvider:
