@@ -126,6 +126,19 @@ tests:
     set: {tenantRole: {compositionResources: [selfservicekrateoes, novas]}}
     asserts:
       - failedTemplate: {errorPattern: 'compositionResources lists a kind a tenant Role may not write'}
+  - it: account blueprints in tenantRole.compositionResources are refused
+    set: {tenantRole: {compositionResources: [selfservicekrateoes, krateoauthbasics]}}
+    asserts:
+      - failedTemplate: {errorPattern: 'compositionResources lists a kind a tenant Role may not write'}
+  - it: a role.rules entry that writes account blueprints is refused
+    set:
+      role:
+        rules:
+          - apiGroups: [composition.krateo.io]
+            resources: [krateoauthbasics]
+            verbs: [create]
+    asserts:
+      - failedTemplate: {errorPattern: 'role.rules grants a write verb on a kind a tenant Role may not write'}
   - it: a role.rules entry that writes novas is refused
     set:
       role:
