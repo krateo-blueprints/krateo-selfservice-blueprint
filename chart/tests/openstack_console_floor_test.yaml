@@ -1,4 +1,4 @@
-suite: OpenStack console, no federation release takes the level yet, the switch is refused
+suite: OpenStack console, a level needs child-sso-federation 0.5.3 or later
 chart:
   version: 9.8.7
 templates:
@@ -59,7 +59,31 @@ kubernetesProvider:
         parent-sso-hook-secret: identity-lifecycle-idp
         parent-sso-hook-secret-key: clientSecret
 tests:
-  - it: refused for the newest release (0.5.1)
+  - it: refused with federation 0.5.1
     template: templates/vcluster.yaml
+    profile:
+      childKrateo.ssoFederation.chart.version: 0.5.1
     asserts:
-      - failedTemplate: {errorPattern: 'no child-sso-federation release takes openstack.consoleRequiresAcr yet'}
+      - failedTemplate: {errorPattern: 'needs childKrateo.ssoFederation.chart.version 0.5.3 or later'}
+  - it: refused with federation 0.5.2
+    template: templates/vcluster.yaml
+    profile:
+      childKrateo.ssoFederation.chart.version: 0.5.2
+    asserts:
+      - failedTemplate: {errorPattern: 'needs childKrateo.ssoFederation.chart.version 0.5.3 or later'}
+  - it: accepted with federation 0.5.3, the level reaches the federation's values
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.chart.version: 0.5.3
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'consoleRequiresAcr: "?gold"?'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'reconcileConsole: true'}
+  - it: accepted with federation 0.5.4, the level reaches the federation's values
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.chart.version: 0.5.4
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'consoleRequiresAcr: "?gold"?'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'reconcileConsole: true'}

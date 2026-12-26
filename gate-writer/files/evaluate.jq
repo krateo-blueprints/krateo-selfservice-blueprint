@@ -6,6 +6,8 @@
 #   releases       {read, keys: [<record>.<capability>]}
 #   slots          [{name, read: ok|missing|unreadable, owner}]      (the policy of each slot, by name)
 #   records        {read: ok|unreadable, items: [{name, data}]}      (the ConfigMaps of the records namespace, name without prefix)
+#   levels         the platform's levels map {<requiresAcr key>: {acr, group}}
+#   consoles       {read: ok|unreadable, items: [{namespace, name, console}]}   console = the four strings of a customer's console client as JSON text; nothing else is ever read
 # Nothing here copies a field it was not given. A thing that could not be read is its own result ("unreadable"), never "ok". A status that is old, or has no
 # time, or a time more than a minute ahead of the check's clock (a clock that is wrong), is "stale", never "ok": a program that is stopped, crash-looping or hung leaves its last status behind, and that must not read as healthy.
 
@@ -13,6 +15,7 @@ def secs($t): (try ($t | fromdateiso8601) catch null);
 
 def approved: select((.data["approved.digest"] // "") != "");
 # the declaration of a record: ok false when it is present and cannot be used as a list of gates, each with a capability
+def console: (try (.data["approved.console"] | fromjson) catch null) | if type == "object" then . else null end;
 def declaration:
   (.data["approved.gate"] // "") as $g
   | if $g == "" then {ok: true, list: []}
@@ -59,14 +62,39 @@ def declaration:
               | ($r + "/" + $c) as $owner
               | {event: "krateo.gate.record", record: $r, capability: $c,
                  state: (if ($rel | index($r + "." + $c)) != null then "released" elif ($placed | index($owner)) != null then "placed" else "notPlaced" end)} )
+        end ),
+    # ---- the OpenStack consoles: one line per approved record that carries a console and per customer. The state is the one of the customer's last render: the
+    # object has no time of its own. A customer with OpenStack sign-in whose object is missing gives no line while other customers have one.
+    ( ($in.levels // {}) as $levels
+      | if $in.records.read != "ok" then empty
+        else $in.records.items[] | approved | .name as $r | (console) as $con | select($con != null)
+             | ($levels[$con.requiresAcr // ""].acr // null) as $want
+             | if $in.consoles.read == "unreadable" then {event: "krateo.gate.console", record: $r, state: "unreadable"}
+               elif ($in.consoles.items | length) == 0 then {event: "krateo.gate.console", record: $r, state: "notVisible"}
+               else $in.consoles.items[] as $v
+                 | (try ($v.console | fromjson) catch null) as $c0
+                 | (if ($c0 | type) == "object" then $c0 else null end) as $c
+                 | {event: "krateo.gate.console", record: $r, customer: ($v.namespace + "/" + $v.name),
+                    state: (if $c == null or $con.clientId != "horizon" then "notVisible"
+                            elif $want == null then "unknownLevel"
+                            elif ($c.found // "") == "none" then "clientMissing"
+                            elif ($c.found // "") == "many" then "clientAmbiguous"
+                            elif ($c.found // "") == "mismatch" then "clientMismatch"
+                            elif ($c.found // "") != "yes" then "unreadable"
+                            elif ($c.written // "") != $want then "levelDiffers"
+                            elif ($c.confirmed // "") != $want then "notConfirmed"
+                            else "ok" end)}
+               end
         end )
   ] as $ev
 # ---- the run line: one per run, what the Alerts count
-| ($in.writer.read == "unreadable" or $in.records.read == "unreadable" or ($in.slots | any(.read == "unreadable"))) as $unread
+| ($in.writer.read == "unreadable" or $in.records.read == "unreadable" or ($in.slots | any(.read == "unreadable")) or $in.consoles.read == "unreadable") as $unread
 | ($ev | map(select(.event == "krateo.gate.record" and .state == "notPlaced")) | length) as $np
 | ($ev | map(select(.event == "krateo.gate.record" and .state == "invalid")) | length) as $inv
+| ($ev | map(select(.event == "krateo.gate.console" and (.state | IN("clientMissing", "clientAmbiguous", "clientMismatch", "levelDiffers", "unknownLevel")))) | length) as $conBad
+| ($ev | map(select(.event == "krateo.gate.console" and (.state | IN("notConfirmed", "unreadable")))) | length) as $conWait
 | ($ev[] | . + {run: $run}),
   {event: "krateo.gate.run", run: $run, result: (if $unread then "unknown" else "success" end),
    writerResult: $wres, stale: $stale, abstainedTooLong: ($wres == "abstaining" and $abst > $abstainAfter),
-   slotsTrouble: ($missing > 0 or ($bad | length) > 0), notPlaced: $np, invalid: $inv,
+   slotsTrouble: ($missing > 0 or ($bad | length) > 0), notPlaced: $np, invalid: $inv, consoleNotOk: $conBad, consoleNotConfirmed: $conWait,
    unreadable: ($unread or $wres == "absent")}

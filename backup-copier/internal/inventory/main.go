@@ -37,6 +37,24 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 		PathStyle: strings.EqualFold(getenv("SRC_PATH_STYLE"), "true"),
 		AccessKey: req("SRC_ACCESS_KEY_ID"), SecretKey: req("SRC_SECRET_ACCESS_KEY"),
 	}
+	// The key reaches the pod through an optional Secret reference (the Secret of the release namespace), so a Secret that is not there
+	// leaves both variables empty instead of keeping the pod from starting. Say which Secret, in which namespace, and nothing else: the
+	// names come from the chart (SRC_CREDENTIAL_*), never a value.
+	if sec := getenv("SRC_CREDENTIAL_SECRET"); sec != "" {
+		ns, idKey, secKey := getenv("SRC_CREDENTIAL_NAMESPACE"), getenv("SRC_CREDENTIAL_ID_KEY"), getenv("SRC_CREDENTIAL_SECRET_KEY")
+		idEmpty, secEmpty := getenv("SRC_ACCESS_KEY_ID") == "", getenv("SRC_SECRET_ACCESS_KEY") == ""
+		switch {
+		case idEmpty && secEmpty:
+			fmt.Fprintf(stderr, "the read-only key is empty: the Secret %s is not in the namespace %s, or it has neither of the keys %s and %s\n", sec, ns, idKey, secKey)
+			return 2
+		case idEmpty:
+			fmt.Fprintf(stderr, "the read-only key is incomplete: the Secret %s in the namespace %s has no key %s\n", sec, ns, idKey)
+			return 2
+		case secEmpty:
+			fmt.Fprintf(stderr, "the read-only key is incomplete: the Secret %s in the namespace %s has no key %s\n", sec, ns, secKey)
+			return 2
+		}
+	}
 	if err := errors.Join(errs...); err != nil {
 		fmt.Fprintf(stderr, "invalid configuration:\n%v\n", err)
 		return 2

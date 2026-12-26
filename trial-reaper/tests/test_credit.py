@@ -251,7 +251,7 @@ class StateContract(unittest.TestCase):
         c.kubectl = lambda *a, stdin=None: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
         try:
             for plan in ("trial", "standard"):
-                row = {"namespace": "tenant-example", "plan": plan, "created": "2026-03-12T09:32:00Z", "owner": "example"}
+                row = {"namespace": "tenant-example", "plan": plan, "created": "2026-03-12T09:32:00Z", "owner": "example", "namespaceUID": "uid-example"}
                 for usd in (0.85 * ALLOW[plan], 2 * ALLOW[plan]):
                     ent = c.evaluate(row, None, self.NOW, ALLOW, spender(usd), overrides)
                     c.send_notices("krateo-system", "tenant-example", ent, self.NOW)
@@ -331,7 +331,7 @@ class StateContract(unittest.TestCase):
         cm = self.run_reconcile([self.row("tenant-example")], ["tenant-example"])
         self.assertEqual((cm["metadata"]["name"], cm["metadata"]["namespace"]), ("llm-credit-state", "krateo-system"))
         self.assertEqual(list(cm["data"]), ["tenant-example"])
-        self.assertEqual(set(json.loads(cm["data"]["tenant-example"])), set(self.doc_fields()) - {"reason", "suspendedUntil", "notice80At", "notice100At"})
+        self.assertEqual(set(json.loads(cm["data"]["tenant-example"])), set(self.doc_fields()) - {"reason", "suspendedUntil", "notice80At", "notice100At", "namespaceUID"})
 
     def test_a_removed_namespace_loses_its_key_on_the_next_pass(self):
         gone = json.dumps(c.evaluate(self.row("tenant-gone"), None, self.NOW, ALLOW, spender(1.0)))
@@ -515,6 +515,28 @@ class Notices(unittest.TestCase):
 
     def entry(self, data, ns="tenant-example"):
         return json.loads(data[ns])
+
+    def test_an_entry_of_another_namespace_of_the_same_name_is_not_carried_over(self):
+        old = {"plan": "trial", "planSince": None, "state": "suspended", "reason": "trial_exhausted", "since": "2026-03-01T00:00:00Z",
+               "windowStart": "2026-03-12T09:30:00Z", "windowEnd": None, "spentUsd": 9.0, "allowanceUsd": 5.0, "allowanceSource": "plan",
+               "owner": "example", "checkedAt": "2026-03-10T00:00:00Z", "namespaceUID": "uid-old", "notice100At": "2026-03-09T00:00:00Z"}
+        row = dict(self.row(), namespaceUID="uid-new")
+        _, data = self.run_pass([row], {"example": 0.0}, prior={"tenant-example": json.dumps(old)})
+        ent = self.entry(data)
+        self.assertEqual((ent["state"], ent["namespaceUID"]), ("active", "uid-new"))
+        self.assertNotIn("reason", ent)
+        self.assertNotIn("notice100At", ent)
+        self.assertNotEqual(ent["since"], old["since"])
+        # Planted control: the same entry for the SAME namespace is carried over (its suspension stays, its notice mark stays).
+        row = dict(self.row(), namespaceUID="uid-old")
+        _, data = self.run_pass([row], {"example": 9.0}, prior={"tenant-example": json.dumps(old)})
+        ent = self.entry(data)
+        self.assertEqual((ent["state"], ent["namespaceUID"]), ("suspended", "uid-old"))
+        self.assertEqual(ent["notice100At"], old["notice100At"])
+        # An entry from before the field existed is not told apart from the namespace's own: it is kept, and gets the UID.
+        legacy = {k: v for k, v in old.items() if k != "namespaceUID"}
+        _, data = self.run_pass([dict(self.row(), namespaceUID="uid-new")], {"example": 9.0}, prior={"tenant-example": json.dumps(legacy)})
+        self.assertEqual(self.entry(data)["namespaceUID"], "uid-new")
 
     def test_79_percent_sends_nothing_and_records_nothing(self):
         ev, data = self.run_pass([self.row()], {"example": 5.9}, prior={})

@@ -16,6 +16,8 @@ the client as rendered, key absent:
         backchannel.logout.revoke.offline.tokens: "false"
         backchannel.logout.session.required: "true"
         backchannel.logout.url: https://horizon.dev.cmp.example.test/auth/backchannel-logout/
+        oauth2.device.authorization.grant.enabled: "false"
+        oidc.ciba.grant.enabled: "false"
         pkce.code.challenge.method: S256
       clientId: child-acme.dev-os
       configurationRef:

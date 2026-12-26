@@ -26,6 +26,13 @@ levels:
     acr: gold
     group: krateo:loa:2
 
+# The groups whose members the gate lets through WITHOUT the confirmation (the level group), besides every user whose name starts with "system:"
+# (machines). Every group listed here passes every gate unconfirmed. Default: system:masters. An explicit empty list ([]) exempts no group: only the
+# "system:" users pass. This is a different list from the ones that decide who owns or administers something. No quote, backslash, space or * in a name.
+# Changing the list rewrites the rule of every gate in the next round.
+exemptGroups:
+  - system:masters
+
 # How often the program reads every record again. Nothing is cached.
 interval: 30s
 
@@ -41,7 +48,8 @@ resources:
 
 # The gate check: a read-only CronJob that compares what the program did with what the records ask and what the platform shows, and prints
 # JSON lines (files/evaluate.jq); the Alerts below read the lines. OFF by default; independent of `enabled` (without the program it reports the
-# status as absent). It reads only: the program's status and releases ConfigMaps, the slots one by one and the records.
+# status as absent). It reads only: the program's status and releases ConfigMaps, the slots one by one, the records, and the console-state ConfigMaps
+# the selfservice chart writes per customer (label krateo.io/purpose=console-state, four strings each). It has no right on any other kind.
 check:
   enabled: false
   everyMinutes: 5
@@ -53,6 +61,8 @@ check:
   # seconds after which the program's own status time is too old: the check reports `stale`, never ok (a stopped, crash-looping or hung program leaves its
   # last status behind). At least the larger of 3 times `interval` and `interval` + `roundDeadline` + `clientTimeout`.
   staleAfterSeconds: 300
+  # the namespace of the per-customer console-state ConfigMaps (the broker namespace of the platform)
+  consoleNamespace: krateo-system
   # kubectl, jq and a shell, pinned by digest (the image clean-up-check runs)
   image:
     repository: docker.io/alpine/k8s

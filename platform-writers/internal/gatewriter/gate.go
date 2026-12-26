@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -14,6 +15,9 @@ import (
 type Level struct {
 	ACR   string `json:"acr"`
 	Group string `json:"group"`
+	// Exempt are the groups whose members the gate lets through without the level group (besides every "system:" user). Nil means DefaultExempt; an
+	// empty, non-nil list means no group. It is not part of the levels map: the program sets it from its own setting (Levels.WithExempt).
+	Exempt []string `json:"-"`
 }
 
 // Levels maps the acr key of a declaration (for example "urn:krateo:loa:2") to its Level. It is the platform's gatedActions.levels map.
@@ -34,6 +38,50 @@ func ParseLevels(s string) (Levels, error) {
 		}
 	}
 	return l, nil
+}
+
+// DefaultExempt is the group the gate exempts when nothing else is set.
+var DefaultExempt = []string{"system:masters"}
+
+const maxExemptGroups = 50
+
+// ParseExempt reads the JSON array of the groups the gate exempts. Empty text (the setting is missing) is the default (system:masters); "[]" is an explicit empty list: no group is exempt. Every entry must be a non-empty name
+// of at most 253 characters without quote, backslash, space, control character or "*"; a "/" is fine (a group may be a path such as /admins). The
+// list is sorted and without repeats, so the same setting always builds the same rule.
+func ParseExempt(s string) ([]string, error) {
+	if strings.TrimSpace(s) == "" {
+		return append([]string(nil), DefaultExempt...), nil
+	}
+	var in []string
+	if err := json.Unmarshal([]byte(s), &in); err != nil {
+		return nil, fmt.Errorf("exempt groups: %w", err)
+	}
+	if len(in) > maxExemptGroups {
+		return nil, fmt.Errorf("exempt groups: at most %d entries", maxExemptGroups)
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, g := range in {
+		if g == "" || len(g) > 253 || strings.ContainsAny(g, "'\"\\* \t") || hasControl(g) {
+			return nil, fmt.Errorf("exempt groups: entry %q is not usable (no quote, backslash, space or *)", g)
+		}
+		if !seen[g] {
+			seen[g] = true
+			out = append(out, g)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// WithExempt returns a copy of the levels in which every level carries the exempt groups.
+func (l Levels) WithExempt(groups []string) Levels {
+	out := Levels{}
+	for k, v := range l {
+		v.Exempt = append([]string{}, groups...)
+		out[k] = v
+	}
+	return out
 }
 
 // Operation is one resource and the verbs gated on it.

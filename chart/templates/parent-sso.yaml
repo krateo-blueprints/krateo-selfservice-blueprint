@@ -76,6 +76,8 @@ spec:
   attributes:
     "pkce.code.challenge.method": "S256"
     "post.logout.redirect.uris": {{ $sso.postLogoutRedirectURI | quote }}
+    "oauth2.device.authorization.grant.enabled": "false"
+    "oidc.ciba.grant.enabled": "false"
   protocolMappers:
     - name: groups
       protocol: openid-connect
@@ -181,10 +183,8 @@ spec:
     "backchannel.logout.url": {{ $os.backchannelLogoutURL | quote }}
     "backchannel.logout.session.required": "true"
     "backchannel.logout.revoke.offline.tokens": "false"
-    {{- if $pair.strict }}
     "oauth2.device.authorization.grant.enabled": "false"
     "oidc.ciba.grant.enabled": "false"
-    {{- end }}
     {{- if not (kindIs "invalid" $pair.minimum) }}
     {{- /* The lowest level Keycloak accepts for this client: the level, or "" (which removes it) once the platform key is present and empty. With the key
            absent the attribute is not sent at all. The minimum is set before the flow binding and removed after it (see selfservice-krateo.osClientPair). */}}

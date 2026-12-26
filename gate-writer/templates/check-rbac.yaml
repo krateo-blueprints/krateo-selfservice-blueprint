@@ -3,6 +3,8 @@ What the gate check may do: read, and nothing else. No create, update, patch or 
   - the slots: get, by name (resourceNames), on policies only. No list, no bindings.
   - the program's own namespace: get its status and releases ConfigMaps, by name.
   - the records namespace: get and list ConfigMaps (the records; read only).
+  - the console namespace: get and list ConfigMaps (the per-customer console-state objects, four strings each; a list right cannot be limited by a label,
+    so it covers the ConfigMaps of that namespace, and the check keeps only the four strings of the labelled ones). No right on any other kind.
 */ -}}
 {{- if .Values.check.enabled }}
 apiVersion: v1
@@ -82,6 +84,29 @@ metadata:
   labels:
     {{- include "gate-writer.labels" . | nindent 4 }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate-check}
+subjects:
+  - {kind: ServiceAccount, name: gate-check, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gate-check-console
+  namespace: {{ .Values.check.consoleNamespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gate-check-console
+  namespace: {{ .Values.check.consoleNamespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate-check-console}
 subjects:
   - {kind: ServiceAccount, name: gate-check, namespace: {{ .Release.Namespace }}}
 {{- end }}

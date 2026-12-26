@@ -3,6 +3,8 @@ package verdict
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +17,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/internal/pull"
 )
 
 // Creds is the sandbox-reader login. It lives in process memory only; String never shows it.
@@ -121,6 +125,81 @@ func Words(reasons []string) string {
 		out = next
 	}
 	return out
+}
+
+// ErrRedirectRefused is wrapped when the server redirected to an address that is not https while TLS is on.
+var ErrRedirectRefused = errors.New("redirect refused")
+
+// ErrTooManyRedirects is wrapped when the server redirected more than the shared limit (5) times, every time to https.
+var ErrTooManyRedirects = errors.New("too many redirects")
+
+// ErrCertMissing is wrapped by LoadCA when the CA file is not there.
+var ErrCertMissing = errors.New("certificate missing")
+
+// LoadCA reads the PEM file of the CA that signed ClickHouse's certificate (key ca.crt of the mounted ConfigMap). Only that CA is
+// trusted: the certificate of the server must chain to it. The messages hold fixed text only, never a byte of the file.
+func LoadCA(path string) (*x509.CertPool, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, errors.Join(ErrCertMissing, errors.New("the CA certificate file is not there"))
+	}
+	if err != nil {
+		return nil, errors.New("the CA certificate file cannot be read")
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(b) {
+		return nil, errors.New("the CA certificate file holds no PEM certificate")
+	}
+	return pool, nil
+}
+
+// TLSClient is a copy of base whose transport trusts pool and nothing else.
+func TLSClient(base *http.Client, pool *x509.CertPool) *http.Client {
+	var tr *http.Transport
+	if t, ok := base.Transport.(*http.Transport); ok && t != nil {
+		tr = t.Clone()
+	} else {
+		tr = http.DefaultTransport.(*http.Transport).Clone()
+	}
+	if tr.TLSClientConfig == nil {
+		tr.TLSClientConfig = &tls.Config{}
+	}
+	tr.TLSClientConfig.RootCAs = pool
+	tr.TLSClientConfig.MinVersion = tls.VersionTLS12
+	cl := *base
+	cl.Transport = tr
+	// An https answer that redirects to http on the same host would be followed with the login (Go keeps credentials for the same host):
+	// with TLS on only an https redirect is followed, the same rule the chart puller uses.
+	cl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := pull.HTTPSOnlyRedirect(req, via); err != nil {
+			if req.URL.Scheme != "https" {
+				return errors.Join(ErrRedirectRefused, err)
+			}
+			return errors.Join(ErrTooManyRedirects, err) // https, so the other rule of the shared check: more than 5
+		}
+		return nil
+	}
+	return &cl
+}
+
+// TLSRefusal turns a certificate verification failure into one sentence of fixed text, or returns nil for any other error.
+func TLSRefusal(err error) error {
+	var unknown x509.UnknownAuthorityError
+	var host x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	switch {
+	case errors.Is(err, ErrRedirectRefused):
+		return errors.New("the server redirected to an address that is not https: the redirect was not followed and no login was sent to it")
+	case errors.Is(err, ErrTooManyRedirects):
+		return errors.New("the server redirected more than 5 times: the redirects were not followed further")
+	case errors.As(err, &unknown):
+		return errors.New("the server's certificate is not signed by the CA certificate (ca.crt) this Job trusts")
+	case errors.As(err, &host):
+		return errors.New("the server's certificate does not match the host name in the endpoint secret key server-url")
+	case errors.As(err, &invalid):
+		return errors.New("the server's certificate is expired, not yet valid or not allowed for this use")
+	}
+	return nil
 }
 
 // Fetch asks the handler once. Anything but HTTP 200 with exactly one JSON object whose run_id and blueprint echo the

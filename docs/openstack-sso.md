@@ -97,11 +97,11 @@ is saved. The ladder is the realm attribute `acr.loa.map`; to see it:
 declared, so check also Ready=True and status.observedGeneration equal to metadata.generation).
 
 **Needs step-up on for the platform.** A level with `parent-sso-step-up: "false"` is refused. Either set `parent-sso-step-up` to `"true"` or empty
-`openstack-console-requires-acr`. A level also needs `parent-sso-step-up-flow-alias`: the flow is `krateo-portal-stepup-levels` where the realm flow has
-levels and `krateo-portal-stepup` otherwise; the chart never binds to a flow of its own.
+`openstack-console-requires-acr`. A level also needs `parent-sso-step-up-flow-alias`, and it needs the sign-in flow with levels
+(`krateo-portal-stepup-levels`); the chart never binds to a flow of its own.
 
-**Release floor.** The first child-sso-federation release that takes the value is not named yet; until it is, a level is refused (whatever release is
-pinned). An empty key is accepted. A level is also refused with an OpenStack blueprint older than 0.3.83.
+**Release floor.** A level needs `childKrateo.ssoFederation.chart.version` 0.5.3 or later, the first child-sso-federation release that takes the value;
+with an earlier one it is refused. An empty key is accepted. A level is also refused with an OpenStack blueprint older than 0.3.83.
 
 **Order of switching (the rule; one step per pass, read from the live objects).** The minimum level is set before the flow binding and removed after it;
 each step waits until the provider confirms the one before.

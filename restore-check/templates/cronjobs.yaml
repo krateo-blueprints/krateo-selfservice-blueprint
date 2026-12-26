@@ -56,12 +56,20 @@ spec:
                 - {name: SRC_PREFIX, value: {{ ternary .serverName (printf "%s/%s" $rest .serverName) (eq $rest "") | quote }}}
                 - {name: SRC_PATH_STYLE, value: {{ eq .objectStore.s3AddressingStyle "path" | quote }}}
                 - {name: INVENTORY_OUT, value: /inventory/inventory.json}
+                {{- /* The key is read from a Secret of the RELEASE namespace (a Secret reference is namespaced; the copy's pod reads the one in the scratch
+                       namespace). optional: a Secret that is not there must not leave the pod in CreateContainerConfigError for the whole timeout: the
+                       container starts with the variables empty and `inventory` says in one sentence which Secret, in which namespace (SRC_CREDENTIAL_*
+                       are names, never a value). */}}
+                - {name: SRC_CREDENTIAL_SECRET, value: {{ $.Values.s3Reader.secretName | quote }}}
+                - {name: SRC_CREDENTIAL_NAMESPACE, value: {{ $.Release.Namespace | quote }}}
+                - {name: SRC_CREDENTIAL_ID_KEY, value: {{ $.Values.s3Reader.accessKeyIdKey | quote }}}
+                - {name: SRC_CREDENTIAL_SECRET_KEY, value: {{ $.Values.s3Reader.secretAccessKeyKey | quote }}}
                 - name: SRC_ACCESS_KEY_ID
                   valueFrom:
-                    secretKeyRef: {name: {{ $.Values.s3Reader.secretName | quote }}, key: {{ $.Values.s3Reader.accessKeyIdKey | quote }}}
+                    secretKeyRef: {name: {{ $.Values.s3Reader.secretName | quote }}, key: {{ $.Values.s3Reader.accessKeyIdKey | quote }}, optional: true}
                 - name: SRC_SECRET_ACCESS_KEY
                   valueFrom:
-                    secretKeyRef: {name: {{ $.Values.s3Reader.secretName | quote }}, key: {{ $.Values.s3Reader.secretAccessKeyKey | quote }}}
+                    secretKeyRef: {name: {{ $.Values.s3Reader.secretName | quote }}, key: {{ $.Values.s3Reader.secretAccessKeyKey | quote }}, optional: true}
               resources:
                 {{- toYaml $.Values.inventory.resources | nindent 16 }}
               securityContext:

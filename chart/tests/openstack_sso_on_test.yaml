@@ -73,6 +73,8 @@ tests:
       - equal: {path: 'spec.attributes["pkce.code.challenge.method"]', value: S256}
       - equal: {path: 'spec.attributes["backchannel.logout.url"]', value: "https://horizon.dev.cmp.example.test/auth/backchannel-logout/"}
       - equal: {path: 'spec.attributes["backchannel.logout.session.required"]', value: "true"}
+      - equal: {path: 'spec.attributes["oauth2.device.authorization.grant.enabled"]', value: "false"}
+      - equal: {path: 'spec.attributes["oidc.ciba.grant.enabled"]', value: "false"}
       - equal: {path: 'spec.protocolMappers[0].config["full.path"]', value: "false"}
   - it: the portal's own client and the group are unchanged, and there is one more object (the second client)
     template: templates/parent-sso.yaml
@@ -174,7 +176,7 @@ tests:
     asserts:
       - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
       - notExists: {path: spec.serviceAccountsEnabled}
-      - notExists: {path: 'spec.attributes["oauth2.device.authorization.grant.enabled"]'}
+      - equal: {path: 'spec.attributes["oauth2.device.authorization.grant.enabled"]', value: "false"}
       - equal: {path: 'metadata.labels["krateo.io/console-client"]', value: horizon}
   - it: no console level, the federation release values carry no consoleRequiresAcr
     template: templates/vcluster.yaml
