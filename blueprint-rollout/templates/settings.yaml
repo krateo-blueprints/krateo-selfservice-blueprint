@@ -7,6 +7,10 @@ ConfigMap there could be edited by them to add groups to approverGroups. Approve
   approverGroups   JSON array of the groups whose members may approve (the policies' approverGroups).
   gatedActionLevels  JSON array, sorted, of the keys of gatedActions.levels (the levels a capability's requiresAcr may name) and nothing
                    else: no acr name, group or any other part of the entry. The same expression as the record guard's levelKeys.
+  activeRules      JSON array of the numbers of the rules a switch turned on, ascending (templates/_helpers.tpl).
+  installRules     only with blueprintClose.enabled: the version of the install.* rules ("1" or higher), written from the same template as the
+                   annotation of the record guard. The step "Install for tenants" is shown only where it is present; a missing key means the
+                   old read-only stage.
   decide.reject    "true": a fact about this release, not a setting. The record guard rendered next to this ConfigMap enforces the
                    rejection rules (8, 9, 10, 47, 49), so the portal may offer "Reject". A constant: no value switches it, and the guard
                    has no switch either (record-policy.yaml is always rendered). A release whose guard did not enforce them leaves the key out.
@@ -16,6 +20,13 @@ ConfigMap there could be edited by them to add groups to approverGroups. Approve
 {{- end }}
 {{- if eq .Values.settingsNamespace .Values.recordNamespace }}
 {{- fail "settingsNamespace must not be recordNamespace: approvers can patch every ConfigMap in the record namespace" }}
+{{- end }}
+{{- if .Values.blueprintClose.enabled }}
+{{- if lookup "v1" "Namespace" "" "default" }}
+{{- if not (lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicyBinding" "" "krateo-blueprint-close") }}
+{{- fail "blueprintClose.enabled needs the blueprint-close chart installed in mode records first (its ValidatingAdmissionPolicyBinding krateo-blueprint-close is not in the cluster): without it nothing refuses a new application of a removed blueprint, and the portal must not offer the decision" }}
+{{- end }}
+{{- end }}
 {{- end }}
 apiVersion: v1
 kind: ConfigMap
@@ -29,3 +40,6 @@ data:
   gatedActionLevels: {{ .Values.gatedActions.levels | keys | sortAlpha | toJson | quote }}
   decide.reject: "true"
   activeRules: {{ include "blueprint-rollout.activeRules" . | quote }}
+{{- if .Values.blueprintClose.enabled }}
+  installRules: {{ include "blueprint-rollout.installRulesVersion" . | quote }}
+{{- end }}

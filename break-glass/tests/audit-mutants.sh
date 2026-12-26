@@ -66,4 +66,17 @@ mutant "a removed scope is guessed as change" $J '  if $sc == null then null' ' 
 mutant "a failed send does not stop the pass's sends (no bound)" $C '    else audit_failed "$chunk"; break; fi' '    else audit_failed "$chunk"; fi'
 mutant "the unsent count ignores the pending grants" $C 'AUDIT_UNSENT=$(jq -s '"'"'[.[][].records[]] | length'"'"' "$AUDIT_DIR/pending.json" "$AUDIT_DIR/orphans.json")' 'AUDIT_UNSENT=$(jq '"'"'[.[].records[]] | length'"'"' "$AUDIT_DIR/orphans.json")'
 mutant "grants are taken oldest first" $J 'sort_by(-(.created // 0))' 'sort_by(.created // 0)'
+mutant "an early end by the controller is written as an expiry" $J 'def action_step($g; $s): if ended_early($g; $s) then "revoked" else $s end;' 'def action_step($g; $s): $s;'
+mutant "a step with no name is not marked" $J '        (if $unnamed then kv("incomplete"; $names.markers.actedByName | str) else empty end),' ''
+mutant "an end that ran out of time is marked as unnamed" $J '$s == "revoked";' '$s == "revoked" or $s == "expired";'
+mutant "the program's end does not say so" $J '(if ended_early($g; $s) then kv("actedByProgram"; true | boolean) else empty end),' ''
+mutant "the program key is the text true" $J 'kv("actedByProgram"; true | boolean)' 'kv("actedByProgram"; "true" | str)'
+mutant "a person's revoke also says the program" $J '(if ended_early($g; $s) then kv("actedByProgram"' '(if $as == "revoked" then kv("actedByProgram"'
+mutant "the program's end is sent without reading the access back" $C '  audit_hold
+  alone=' '  alone='
+mutant "a binding left behind is not seen" $C '[.[] | select(.uid == $u or .uid == "")] | length' '0'
+mutant "a Secret left behind is not seen" $C '  case "$out" in *deleted*) log "grant $g: $out"; return 1;; esac
+}' '}'
+mutant "a held record is forgotten" $C 'elif ($h | index($u)) != null then' 'elif false then'
+mutant "a grant's name is read as a pattern" $C "  if jq -eRn --arg g \"\$g\" --arg u \"\$uid\" '[inputs | split(\" \") | select(.[0] == \$g) | .[1]] | length > 0 and index(\$u) == null' <<<\"\$live\" >/dev/null; then return 0; fi" '  if grep -q "^$g " <<<"$live" && ! grep -qxF "$g $uid" <<<"$live"; then return 0; fi'
 echo; echo "$KILLED killed, $SURV survived or broken"; [ "$SURV" = 0 ]

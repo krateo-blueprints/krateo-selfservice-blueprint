@@ -24,6 +24,7 @@ kubernetesProvider:
     - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
     - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: uid-acme-0001, labels: {krateo.io/tenant-user: alice}}}
     - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-other, uid: uid-other-0002}}
+    - {apiVersion: v1, kind: Namespace, metadata: {name: llm-permissions, uid: 00000000-0000-4000-8000-0000000000aa}}
     - {apiVersion: v1, kind: Secret, metadata: {name: acme-llm-client, namespace: tenant-acme}, data: {apiKey: c3RhYmxlLXRlc3Qta2V5}}
     - {apiVersion: v1, kind: Secret, metadata: {name: ghost-llm-client, namespace: tenant-ghost}, data: {apiKey: c3RhYmxlLXRlc3Qta2V5}}
 tests:

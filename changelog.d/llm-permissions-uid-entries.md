@@ -1,0 +1,2 @@
+### Added
+- **An entry of `llm-external-models-tenants` and `llm-external-speech-tenants` can be bound to one namespace by its uid.** `<owner>.<instance>/<namespace uid>` lists the customer only while the namespace of its release has that uid. An entry with a uid never lists a customer whose namespace uid cannot be read. A malformed entry refuses the render and names the key and the entry's position, never its text. Entries without a uid work as before.
