@@ -1,0 +1,18 @@
+# The chart has no label that opens the platform's API to tenant pods: a key of that kind is refused by the schema.
+suite: tenant isolation takes no API access label
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  tenantIsolation.tenantPolicy.apiAccessLabel: example.test/needs-api
+tests:
+  - it: apiAccessLabel is refused
+    asserts:
+      - failedTemplate:
+          errorPattern: 'additional properties .apiAccessLabel. not allowed'

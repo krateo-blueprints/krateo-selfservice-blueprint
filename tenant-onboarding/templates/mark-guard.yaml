@@ -1,0 +1,45 @@
+{{- /*
+The mark of a tenant namespace (tenantMark.label) can be set, changed or removed only by the configured writers, never by a tenant: a ValidatingAdmissionPolicy on Namespaces, on create (a new namespace may not carry the mark) and on
+update (the mark may not appear, change or disappear). This guard is a second line behind the tenants' roles. Renders nothing unless tenantMark.guard.enabled.
+The mark is for display only; network rules select by the platform's own namespaces (hack/check-mark-not-in-network-rules.sh).
+*/ -}}
+{{- if .Values.tenantMark.guard.enabled }}
+{{- $m := .Values.tenantMark }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-tenant-mark-guard
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: not-a-writer
+      expression: >-
+        !(request.userInfo.username in {{ toJson ($m.guard.writerUsers | default list) }})
+        && !request.userInfo.groups.exists(g, g in {{ toJson ($m.guard.writerGroups | default list) }})
+  variables:
+    - name: now
+      expression: >-
+        has(object.metadata.labels) && {{ $m.label | quote }} in object.metadata.labels
+        ? object.metadata.labels[{{ $m.label | quote }}] : ""
+    - name: before
+      expression: >-
+        request.operation == "UPDATE" && has(oldObject.metadata.labels) && {{ $m.label | quote }} in oldObject.metadata.labels
+        ? oldObject.metadata.labels[{{ $m.label | quote }}] : ""
+  validations:
+    - expression: variables.now == variables.before
+      message: "the label {{ $m.label }} marks a tenant namespace: it is written by the platform and cannot be set, changed or removed by this requester"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-tenant-mark-guard
+spec:
+  policyName: krateo-tenant-mark-guard
+  validationActions: ["Deny"]
+{{- end }}

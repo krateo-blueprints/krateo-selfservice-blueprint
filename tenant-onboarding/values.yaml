@@ -116,6 +116,21 @@ resourceQuota:
       cpu: 2250m
       memory: 3136Mi
 
+# The mark of a tenant namespace: the one label the policy writes on every namespace it creates (the ONE place its name is set; the
+# policy, the guard below and, later, the platform condition read it from here). Same name as before, so nothing changes at the default.
+tenantMark:
+  label: krateo.io/tenant
+  value: "true"
+  # Guard (OFF by default): refuses to set, change or remove the mark on any namespace, on create and on update, unless the requester is one of the writers.
+  # The mark is for display only; network rules select by the platform's own namespaces.
+  guard:
+    enabled: false
+    writerUsers:
+      - system:serviceaccount:kyverno:kyverno-background-controller
+    writerGroups:
+      - system:masters
+      - admins
+
 # Who gets nothing new. Two sources, either is enough (docs: the policy's header and tenant-onboarding.noAccessVariables):
 #   the trial ledger  an entry for the person in the ConfigMap below (written by the trial clean-up when a trial ends);
 #                     administrators are exempt, listed as the clean-up lists them. A missing ConfigMap allows.
@@ -132,6 +147,21 @@ noAccess:
 accountMarks:
   writers:
     - system:serviceaccount:kyverno:kyverno-background-controller
+
+# Per-tenant network rule of a customer platform, generated on the main cluster (templates/network-policy.yaml). OFF: nothing renders.
+tenantNetworkIsolation:
+  enabled: false
+  # The customer platform's own namespaces (the label value of vcluster.loft.sh/namespace): NOT tenants. Everything else is (fails closed).
+  # It is the selfservice-krateo list (tenantIsolation.tenantPolicy.platformNamespaces) plus the two incident-provider namespaces that chart adds at
+  # render; hack/check-platform-namespaces-drift.sh fails when they differ.
+  platformNamespaces:
+    - krateo-system
+    - kube-system
+    - kyverno
+    - cert-manager
+    - krateo-incident-checks
+    - krateo-incident-records
+  namePrefix: tenant-ns-
 
 # The account request a tenant namespace came from. ON: when the namespace is created, it names the request of the person's membership in the
 # annotation krateo.io/tenant-request-uid, once, only after the request has been read and agrees with the membership and the person. Nothing
