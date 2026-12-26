@@ -1014,6 +1014,77 @@
    ]
   },
   {
+   "it": "an existing instance that changes its instanceName to a reserved one is refused",
+   "set": {
+    "instanceName": "api"
+   },
+   "release": {
+    "name": "acme",
+    "namespace": "tenant-acme"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "acme-edge",
+       "namespace": "tenant-acme",
+       "annotations": {
+        "meta.helm.sh/release-name": "acme",
+        "meta.helm.sh/release-namespace": "tenant-acme"
+       }
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "acme.cmp.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
    "it": "a list that is not a list of host labels stops the render",
    "set": {
     "instanceName": "acme"
