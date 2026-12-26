@@ -88,7 +88,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
-          pattern: "^apiVersion: v1\nkind: Namespace\nmetadata:\n  name: krateo-system\n---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: krateo-incident-checks\n  annotations:\n    helm.sh/resource-policy: keep\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: installer-cause\n"
+          pattern: "^apiVersion: v1\nkind: Namespace\nmetadata:\n  name: \"krateo-system\"\n---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: krateo-incident-checks\n  annotations:\n    helm.sh/resource-policy: keep\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: installer-cause\n"
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: showback-reader|kind: Job|kind: CronJob'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: '(?i)admin-password|kind: Secret|initial-user'}
 
@@ -154,7 +154,7 @@ tests:
       childAdmin.username: alice
     asserts:
       - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 7}
-      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[4].values", pattern: '(?m)^tenantUser:\n  username: alice$'}
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[4].values", pattern: '(?m)^tenantUser:\n  username: "alice"$'}
       - equal: {path: "spec.experimental.deploy.vcluster.helm[5].release.name", value: sso-identity}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'admin-password'}
 

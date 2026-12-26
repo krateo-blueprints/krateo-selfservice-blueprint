@@ -1259,8 +1259,8 @@ field, prunes it. So:
                                            with no cluster, and older CRs, as they were).
 A CR without `datastore` follows what exists. A CR that names the OTHER store is refused, so that it
 never says one thing while the child runs another: the render fails and nothing in the child changes.
-A COLLECTION read, like the node and policy lookups in vcluster.yaml and for their reason (a named
-lookup would be granted write verbs). It fails the render when it is forbidden, and is empty only in a
+A COLLECTION read, like the node and policy lookups in vcluster.yaml and for their reason (the right
+stays read-only whatever chart-inspector can make of the render, see vcluster.yaml). It fails the render when it is forbidden, and is empty only in a
 render with no cluster.
 */}}
 {{- define "selfservice-krateo.etcd" -}}
@@ -1386,7 +1386,7 @@ Blueprints exposed by the blueprint-rollout chart (docs/blueprint-rollout.md), a
 so the disabled render is byte-identical to a chart without the feature.
 
 Reads, as COLLECTION lookups filtered by name in the template (chart-inspector derives this controller's
-RBAC from the calls a render makes, and a named lookup would be granted write verbs):
+RBAC from the calls a render makes; see vcluster.yaml for named reads):
   - Namespaces: this render's own namespace (.Release.Namespace) and its krateo.io/tenant-user label, the
     tenant's username. That value, never the namespace name, is what `<name>.tenants` lists. No label
     means "not selected": there is no fallback to the namespace name.
@@ -1464,15 +1464,15 @@ Needs a child installer that stamps helm.sh/resource-policy: keep on appended re
 {{-       $kind := "" -}}
 {{-       range splitList "-" ($chart | replace "_" "-") -}}{{- $kind = printf "%s%s" $kind (title .) -}}{{- end }}
   - name: {{ $name }}
-    kind: {{ $kind }}
+    kind: {{ $kind | quote }}
     version: {{ $ver | quote }}
     tier: catalog
     registerOnly: true
-    repo: {{ regexReplaceAll "/[^/]+$" $url "" }}
-    chart: {{ $chart }}
+    repo: {{ regexReplaceAll "/[^/]+$" $url "" | quote }}
+    chart: {{ $chart | quote }}
     apiRef:
       name: composition-images
-      namespace: {{ $ciNs }}
+      namespace: {{ $ciNs | quote }}
     statusDataTemplate:
       - forPath: runningImages
         expression: '${ .api.images }'
@@ -1663,7 +1663,7 @@ The field exists from alert-provider CRD chart 0.2.98; an older CRD would prune 
 state would see a permanent difference, so the Alerts carry it only where the CRD declares it. With no cluster (helm template, CI) the lookup
 answers nothing and the answer is empty: the render is what it was before the field existed.
 The CRD list is read as a COLLECTION and filtered by name here, like the other CRD read in this chart (_child-admin.tpl): chart-inspector
-grants a collection read get/list/watch, but a named lookup of the same GVR would grant every verb on CustomResourceDefinitions.
+grants a collection read get/list/watch in every case (see vcluster.yaml for named reads).
 It lists every CRD of the cluster (each with its whole schema): call it once per render and reuse the result.
 */}}
 {{- define "selfservice-krateo.alertDeclaresMaintenancePolicy" -}}
@@ -1690,7 +1690,7 @@ is refused, naming the key. Returns the line "keystoneImage: <ref>\n" for the re
 {{-   if not (regexMatch "^[A-Za-z0-9./_:-]+@sha256:[0-9a-f]{64}$" $v) -}}
 {{-     fail "childKrateo.ssoFederation.keystoneImage must carry a digest (name@sha256:<64 hex>): empty means the image the pinned child-sso-federation chart names, and a replacement must be pinned exactly" -}}
 {{-   end -}}
-{{ printf "keystoneImage: %s\n" $v }}
+{{ printf "keystoneImage: %s\n" ($v | quote) }}
 {{- end -}}
 {{- end -}}
 
@@ -1809,5 +1809,46 @@ is refused: nothing in this chart writes one, and guessing would drop an entry.
 {{-   fail "componentValuesUnset in the child installer values is not a block list: this chart cannot extend it safely" -}}
 {{- else -}}
 {{-   printf "%s\ncomponentValuesUnset:\n  - %s\n" ($v | trimSuffix "\n") $path -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+User names, the same limits as values.schema.json (which only acts when an order is written). Takes the name.
+checkNameLength: at most 255 characters, no control character, no line break.
+checkAccountName: a name that becomes an account, limited to what Keycloak accepts in a user name by default
+(UsernameProhibitedCharactersValidator): no white space, no control character and none of <>&"'$%!#?§,;:*~/\|^=[]{}()`.
+Letters of any alphabet, digits, "." "_" "-" "+" and "@" (e-mail addresses) pass. An empty name is checked elsewhere.
+*/}}
+{{- define "selfservice-krateo.checkNameLength" -}}
+{{- if not (regexMatch "^[^\\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}]{0,255}$" (toString .)) -}}
+{{-   fail "childAdmin.username: at most 255 characters, without control characters and line breaks" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "selfservice-krateo.checkAccountName" -}}
+{{- if not (regexMatch "^[^<>&\"'$%!#?§,;:*~/\\\\|^=\\[\\]{}()`\\x00-\\x20\\x7f-\\x{a0}\\x{1680}\\x{180e}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}]{0,255}$" (toString .)) -}}
+{{-   fail "a user name that becomes an account (childKrateo.ssoFederation.username, the namespace annotation krateo.io/tenant-username or childAdmin.username) takes at most 255 characters, without white space, control characters and <>&\"'$%!#?§,;:*~/\\|^=[]{}()`" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Group and project of the federation, the same limits as values.schema.json: Keycloak keeps a group name of up to 255 characters, Keystone takes a
+project name of 1 to 64 characters that is not all blank (keystone/resource/schema.py). Neither takes a control character or a line break here.
+*/}}
+{{- define "selfservice-krateo.checkGroupName" -}}
+{{- if not (regexMatch "^([^\\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}]*[^ \\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}][^\\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}]*)?$" (toString .)) -}}
+{{-   fail "childKrateo.ssoFederation.adminGroup: not blank, without control characters and line breaks" -}}
+{{- end -}}
+{{- if gt (len (splitList "" (toString .))) 255 -}}
+{{-   fail "childKrateo.ssoFederation.adminGroup: at most 255 characters" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "selfservice-krateo.checkProjectName" -}}
+{{- if not (regexMatch "^([^\\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}]*[^ \\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}][^\\x00-\\x1f\\x7f-\\x{9f}\\x{2028}\\x{2029}]*)?$" (toString .)) -}}
+{{-   fail "childKrateo.ssoFederation.openstackProject: not blank, without control characters and line breaks" -}}
+{{- end -}}
+{{- if gt (len (splitList "" (toString .))) 64 -}}
+{{-   fail "childKrateo.ssoFederation.openstackProject: at most 64 characters" -}}
 {{- end -}}
 {{- end -}}

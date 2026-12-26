@@ -57,10 +57,10 @@ tests:
           pattern: '\n  coreAgents: true\n  specialistAgents: false\n  agentGateway: true\n'
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: '\n      AUTOPILOT_API_BASE_URL: https://agent.acme.cmp.example.test'
+          pattern: '\n      AUTOPILOT_API_BASE_URL: "https://agent.acme.cmp.example.test"'
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: '\n  agentgateway-policies:\n    llm:\n      enabled: false\n    guardrails:\n      enabled: false\n    gateway:\n      parameters:\n        service:\n          type: ClusterIP\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: \[\"admins\",\"krateo:alert-provider\"\]\n    cors:\n      allowOrigins:\n      - https://acme.cmp.example.test'
+          pattern: '\n  agentgateway-policies:\n    llm:\n      enabled: false\n    guardrails:\n      enabled: false\n    gateway:\n      parameters:\n        service:\n          type: ClusterIP\n    mcpServerSubjects:\n      clickhouse-mcp-server:\n        groups: \[\"admins\",\"krateo:alert-provider\"\]\n    cors:\n      allowOrigins:\n      - "https://acme.cmp.example.test"'
 
   # The installer fills modelRoute.enabled=false when llm.enabled is false, but fill-if-absent (installer
   # templates/_helpers.tpl inst.fillPath), so the explicit value below must survive in what the chart renders.
@@ -74,7 +74,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: '\n  model-configs:\n    agentgateway:\n      modelRoute:\n        enabled: true\n        url: https://llm.example.test/v1\n'
+          pattern: '\n  model-configs:\n    agentgateway:\n      modelRoute:\n        enabled: true\n        url: "https://llm.example.test/v1"\n'
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: '\n  agentgateway-policies:\n    llm:\n      enabled: false\n'

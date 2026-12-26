@@ -23,7 +23,10 @@ for d in yaml.safe_load_all(open("chart/ci/profile-objects.yaml")):
 render() { # name, values file, extra profile args: the keystoneImage lines the chart renders
   local name="$1" values="$2"; shift 2
   profile_chart "$tmp/$name" --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com "$@"
-  helm template ci "$tmp/$name" -f "$values" | sed -n 's/^ *keystoneImage: *//p' | sort -u
+  # The value is compared parsed, so that quoting does not matter. An empty one is shown as its whole line, so that it still counts.
+  helm template ci "$tmp/$name" -f "$values" | { grep '^ *keystoneImage:' || true; } | python3 -I -c 'import sys,yaml
+for line in sys.stdin:
+    print(yaml.safe_load(line)["keystoneImage"] or "empty: " + line.strip())' | sort -u
 }
 own="$(render own hack/render-diff/full-child.yaml)" # an assignment, so a render that fails stops the script instead of reading as "empty"
 [ -z "$own" ] || { echo "::error::the default render passes keystoneImage (own mode)"; exit 1; }

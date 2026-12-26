@@ -64,7 +64,7 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  coreAgents: true\n  specialistAgents: true\n  agentGateway: true\n'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'AUTOPILOT_API_BASE_URL: https://agent.acme.cmp.example.test'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'AUTOPILOT_API_BASE_URL: "https://agent.acme.cmp.example.test"'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'name: voice-ui\n    kind: KrateoVoiceUi'}
   - it: the budget alert is rendered
     template: templates/llm-budget-alert.yaml

@@ -136,7 +136,7 @@ tests:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: Job\nmetadata:\n  name: keycloak-handover-handover-[0-9a-f]{8}\n'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: MODE, value: "handover"'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'claimName: keycloak-handover-dump'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'storage: 1Gi'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'storage: "1Gi"'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'helm.sh/resource-policy=keep'}
   - it: source installer without SSO federation is ignored (there is no Keycloak in such a child)
     documentSelector: {path: kind, value: Vcluster}

@@ -40,7 +40,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: '(?m)^      overrides:\n        pages:\n'
+          pattern: '(?m)^      overrides:\n        "pages":\n'
 
   # OFF is written explicitly: an existing customer's componentValues is a merge patch, an omitted key keeps "true".
   - it: audit off writes otel enabled, auditLogs and tracing explicitly false under the one core-provider block

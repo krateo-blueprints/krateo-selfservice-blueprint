@@ -149,7 +149,7 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: showback-reader
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -169,14 +169,14 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: showback-reader
-    namespace: {{ $ns }}
+    namespace: {{ $ns | quote }}
 ---
 apiVersion: v1
 kind: Secret
 type: kubernetes.io/service-account-token
 metadata:
   name: {{ $st.tokenName }}
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
   annotations:
     kubernetes.io/service-account.name: showback-reader
     vcluster.loft.sh/force-sync: "true"

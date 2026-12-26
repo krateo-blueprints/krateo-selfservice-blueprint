@@ -1,0 +1,114 @@
+suite: user names and other values inside the generated values text
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "v1/Secret": {gvr: {version: "v1", resource: "secrets"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: yaml-keys, namespace: probe}
+    # The tenant owner, as tenant-onboarding annotates the composition's namespace.
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: a name that reads like a boolean arrives as text, in the portal user and in the step-up user
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.username: "true"
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'tenantUser:\n  username: "true"\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'mfa:\n  enabled: true\n  username: "true"\n'}
+  - it: a name that reads like a number arrives as text
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.username: "0123"
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'tenantUser:\n  username: "0123"\n'}
+  - it: an e-mail address with letters outside ASCII is accepted and passed as it is
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.username: "Jörg.Müller+test@example.org"
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'tenantUser:\n  username: "Jörg.Müller\+test@example.org"\n'}
+  - it: a user name with a line break is refused
+    template: templates/vcluster.yaml
+    set:
+      childKrateo.ssoFederation.username: "name\nzz: 1"
+    asserts:
+      - failedTemplate: {errorPattern: "username"}
+  - it: an administrator name with a line break is refused
+    template: templates/vcluster.yaml
+    set:
+      childAdmin.username: "name\nzz: 1"
+    asserts:
+      - failedTemplate: {errorPattern: "username"}
+  - it: a group name with a line break is refused
+    template: templates/vcluster.yaml
+    set:
+      childKrateo.ssoFederation.adminGroup: "g\nzz: 1"
+    asserts:
+      - failedTemplate: {errorPattern: "adminGroup"}
+  - it: a project name with a line break is refused
+    template: templates/vcluster.yaml
+    set:
+      childKrateo.ssoFederation.openstackProject: "p\nzz: 1"
+    asserts:
+      - failedTemplate: {errorPattern: "openstackProject"}
+  - it: a project name longer than Keystone takes is refused
+    template: templates/vcluster.yaml
+    set:
+      childKrateo.ssoFederation.openstackProject: "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+    asserts:
+      - failedTemplate: {errorPattern: "openstackProject"}
+  - it: a group and a project name with spaces and letters outside ASCII are accepted
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.openstackProject: "Progetto Città 1"
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  project: "Progetto Città 1"\n'}
