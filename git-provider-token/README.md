@@ -16,6 +16,8 @@ selfservice-krateo then copies the token into each tenant child as the Secret `g
 
 Why not a ClusterGenerator: ESO reads a generator's private key Secret from the namespace of the ExternalSecret that references it, and a ClusterGenerator has no namespace restriction. Serving tenants that way would mean copying the long-lived key into every tenant namespace.
 
+Git clients that can require this annotation (git-provider: `credentials.requireServerHost`, off by default) then refuse a Secret without it, or one that names another host. Turn the requirement on from the start on a new platform. On a platform that already runs, turn it on only once the number of its Secrets without the annotation is 0; git-provider's `CredentialServerNamed` condition reports them.
+
 ## The owner's steps
 
 1. Create a GitHub App. Repository permissions: **Administration: Read and write** (Metadata: Read is implicit). Install it on the one organization used for tenant repositories and note the **App ID** and the **installation ID** (the number in the installation URL).
