@@ -80,3 +80,42 @@ Not covered by the proof and checked on the first real tenant: the umbrella's ma
 3. Keystone and Horizon reach Keycloak by its public name (both egress rows), including on a cluster that short-circuits the balancer.
 4. The second client appears in the parent realm with the right redirect URI and logout URL and nothing else changes in it.
 5. Own-Keycloak tenants are unchanged on a platform that also lists a tenant for this feature.
+
+## The console asks for a second factor (platform key `openstack-console-requires-acr`)
+
+Unset by default. One platform value, a level of the step-up ladder, drives three things for every tenant that has this sign-in: the OpenStack client's
+`minimum.acr.value` in the platform's Keycloak, a `KeycloakClientFlowBinding` that binds the same step-up flow the portal's client has, and the federation
+release's `openstack.consoleRequiresAcr`, where Keystone's two browser sign-in locations ask for the level and Horizon accepts only a token. The client
+declares every grant it does not use as off (implicit flow, direct-access, service account, device, CIBA). It carries the label
+`krateo.io/console-client: "horizon"`, and no scope or mapper beyond the groups mapper. The check is at the sign-in of the console, not in the portal.
+The check applies to sign-ins through the console's own sign-in address. Tokens issued by other means, for example to service accounts, are not covered by
+this setting. Switching it on restarts Keystone and Horizon and ends the open Horizon sessions once.
+
+**The level must exist in the realm's ladder.** The chart cannot read the realm, so an unknown name is not refused here; Keycloak refuses it when the client
+is saved. The ladder is the realm attribute `acr.loa.map`; to see it:
+`kubectl -n <namespace> get keycloakrealms.keycloak.ogen.krateo.io <realm> -o jsonpath='{.spec.attributes.acr\.loa\.map}'` (JSON text; it shows what is
+declared, so check also Ready=True and status.observedGeneration equal to metadata.generation).
+
+**Needs step-up on for the platform.** A level with `parent-sso-step-up: "false"` is refused. Either set `parent-sso-step-up` to `"true"` or empty
+`openstack-console-requires-acr`. A level also needs `parent-sso-step-up-flow-alias`, and it needs the sign-in flow with levels
+(`krateo-portal-stepup-levels`); the chart never binds to a flow of its own.
+
+**Release floor.** A level needs `childKrateo.ssoFederation.chart.version` 0.5.3 or later, the first child-sso-federation release that takes the value;
+with an earlier one it is refused. An empty key is accepted. A level is also refused with an OpenStack blueprint older than 0.3.83.
+
+**Order of switching (the rule; one step per pass, read from the live objects).** The minimum level is set before the flow binding and removed after it;
+each step waits until the provider confirms the one before.
+- Switch on: pass 1 sets the minimum level. Pass 2 adds the binding, once the live client holds the level, is Ready and its `status.observedGeneration` is at
+  least its `metadata.generation`. Once the binding exists it stays rendered. A binding that is still being deleted counts as not there yet.
+- Switch off: pass 1 stops rendering the binding and leaves the minimum as it is. Pass 2 empties the minimum once the binding object no longer exists. The
+  console's own Apache check is switched off last.
+- Changing the level while the binding exists changes only the minimum level; the binding stays.
+- With no cluster to read, or a new client, both come together.
+- The chart never sets the orphan deletion policy on the binding.
+
+**Switch it off by setting the key empty (`""`); do not remove the key.** Present and empty: the empty minimum stays written and no binding is rendered.
+Absent, and nothing of the console check was ever there: nothing is written and nothing changes. Absent while a client still holds a minimum level or a
+binding: the render stops with a sentence, because removing the key would leave the console half switched off.
+
+**Existing customers.** The child's federation release gets `reconcileConsole: true` whenever the platform key exists, also empty: an empty value puts the
+old text back.

@@ -1,0 +1,20 @@
+binding as rendered:
+  1: |
+    apiVersion: keycloak.ogen.krateo.io/v1
+    kind: KeycloakClientFlowBinding
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: child-acme.dev-os-stepup
+      namespace: tenant-acme
+    spec:
+      clientId: child-acme.dev-os
+      configurationRef:
+        name: keycloak-admin
+        namespace: krateo-system
+      flowAlias: krateo-portal-stepup-levels
+      realm: krateo
+      type: browser

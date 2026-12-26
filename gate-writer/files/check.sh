@@ -7,6 +7,8 @@
 #   SLOTS            how many slots there are (names krateo-bp-gate-slot-01 ...)
 #   ABSTAIN_AFTER    seconds of abstaining that are a fault (default 600)
 #   STALE_AFTER      seconds since the status' own time after which it is stale, never ok (default 300)
+#   CONSOLE_NS       where the per-customer console-state ConfigMaps are (default krateo-system)
+#   LEVELS_JSON      the platform's levels map as JSON
 #   RUN_ID           an id of this run, in every line (default: the host name and the time)
 #   KUBECTL_TIMEOUT  seconds each kubectl call may take (default 60), applied from outside
 #   NOW_EPOCH        replaces the clock (tests)
@@ -14,7 +16,7 @@
 # could not be read (the lines then carry result unreadable for that part; the exit status stays 0 so the Alerts read the lines).
 KUBECTL="${KUBECTL:-kubectl}"; WORK_DIR="${WORK_DIR:-/tmp/work}"; EVALUATE_JQ="${EVALUATE_JQ:-/scripts/evaluate.jq}"
 GW_NS="${GW_NS:-}"; REC_NS="${REC_NS:-krateo-blueprint-records}"; REC_PREFIX="${REC_PREFIX:-blueprint-record-}"
-SLOTS="${SLOTS:-20}"; ABSTAIN_AFTER="${ABSTAIN_AFTER:-600}"; STALE_AFTER="${STALE_AFTER:-300}"; KUBECTL_TIMEOUT="${KUBECTL_TIMEOUT:-60}"
+CONSOLE_NS="${CONSOLE_NS:-krateo-system}"; SLOTS="${SLOTS:-20}"; LEVELS_JSON="${LEVELS_JSON:-}"; [ -n "${LEVELS_JSON}" ] || LEVELS_JSON="{}"; ABSTAIN_AFTER="${ABSTAIN_AFTER:-600}"; STALE_AFTER="${STALE_AFTER:-300}"; KUBECTL_TIMEOUT="${KUBECTL_TIMEOUT:-60}"
 mkdir -p "${WORK_DIR}" || exit 1
 WRITTEN=""
 run_line() { WRITTEN=yes; jq -nc --arg r "$1" --arg d "$2" --arg run "${RUN_ID:-${HOSTNAME:-run}}" '{event:"krateo.gate.run",run:$run,result:$r} + (if $d != "" then {detail:$d} else {} end)'; }
@@ -51,10 +53,18 @@ if k -n "${REC_NS}" get configmaps -o json >"${WORK_DIR}/rec.json" 2>"${WORK_DIR
     || rec='{"read":"unreadable","items":[]}'
 fi
 
+# the console state of each customer: the small ConfigMap the selfservice chart writes per customer (label krateo.io/purpose=console-state). ONLY the four
+# strings, the name of the customer's namespace and the cluster name are kept; any other key of the object is dropped. No right on other kinds.
+con='{"read":"unreadable","items":[]}'
+if k -n "${CONSOLE_NS}" get configmaps -l krateo.io/purpose=console-state -o json >"${WORK_DIR}/con.json" 2>"${WORK_DIR}/con.err"; then
+  con="$(jq -c '{read:"ok", items: [.items[] | {namespace: (.metadata.labels["selfservice.krateo.io/customer-namespace"] // "?"), name: (.metadata.labels["selfservice.krateo.io/cluster"] // "?"),
+      console: ((.data // {}) | {clientId, found, written, confirmed} | tojson)}]}' "${WORK_DIR}/con.json")" || con='{"read":"unreadable","items":[]}'
+fi
+
 now="${NOW_EPOCH:-$(date +%s)}"; run="${RUN_ID:-${HOSTNAME:-run}-$now}"
-jq -nc --argjson now "${now}" --arg run "${run}" --argjson ab "${ABSTAIN_AFTER}" --argjson st "${STALE_AFTER}" --argjson w "${w}" --argjson rel "${rel}" --argjson rec "${rec}" \
+jq -nc --argjson now "${now}" --arg run "${run}" --argjson ab "${ABSTAIN_AFTER}" --argjson st "${STALE_AFTER}" --argjson w "${w}" --argjson rel "${rel}" --argjson rec "${rec}" --argjson con "${con}" --argjson levels "${LEVELS_JSON}" \
   --slurpfile slots "${WORK_DIR}/slots.jsonl" \
-  '{now:$now, run:$run, params:{abstainAfterSeconds:$ab, staleAfterSeconds:$st}, writer:$w, releases:$rel, slots:$slots, records:$rec}' >"${WORK_DIR}/input.json" || { run_line unknown input; exit 1; }
+  '{now:$now, run:$run, params:{abstainAfterSeconds:$ab, staleAfterSeconds:$st}, writer:$w, releases:$rel, slots:$slots, records:$rec, levels:$levels, consoles:$con}' >"${WORK_DIR}/input.json" || { run_line unknown input; exit 1; }
 # the lines of the run, ending with the run line (evaluate.jq writes it: result, and the facts the Alerts count, one line per run)
 jq -c -f "${EVALUATE_JQ}" "${WORK_DIR}/input.json" >"${WORK_DIR}/lines.jsonl" || { run_line unknown evaluate; exit 1; }
 cat "${WORK_DIR}/lines.jsonl"; WRITTEN=yes

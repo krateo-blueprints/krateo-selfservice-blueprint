@@ -1,0 +1,2 @@
+### Added
+- **A blueprint record can carry the console of the blueprint, one that asks for a sign-in level: `chart.console` and `approved.console`, with four rules (63 to 66).** The console is a compact JSON object with the client of the console and the sign-in level it asks for (a key of the platform's `gatedActions.levels`). It follows the approval as the gate does: it changes only with an approval, and an approval carries exactly what was submitted. Records without a console are not affected.

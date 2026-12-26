@@ -1,0 +1,120 @@
+suite: OpenStack console, the level the console asks for
+chart:
+  version: 9.8.7
+templates:
+  - templates/parent-sso.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.openstackSso.enabled: true
+profile:
+  childKrateo.platformStatus.enabled: false
+  childKrateo.ssoFederation.chart.version: 0.5.1
+kubernetesProvider:
+  scheme:
+    "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+    "identity.krateo.io/v1alpha1/GroupMembership": {gvr: {group: identity.krateo.io, version: v1alpha1, resource: groupmemberships}, namespaced: true}
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    # The owner's membership exists already (an existing owner): it is kept as it is (selfservice-krateo.ownerMembership).
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata: {name: groupmemberships.identity.krateo.io}
+      spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {type: object, properties: {spec: {type: object, properties: {username: {type: string}, group: {type: string}, expectedUserId: {type: string}}}}}}}]}
+    - apiVersion: identity.krateo.io/v1alpha1
+      kind: GroupMembership
+      metadata: {name: "child-acme.dev-member", namespace: tenant-acme, labels: {identity.krateo.io/user: acme}}
+      spec: {username: acme, group: "child:acme.dev:member"}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        openstack-sso-tenants: " acme.dev , other.one"
+        openstack-console-requires-acr: gold
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup-levels
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: the OpenStack client asks Keycloak for the level, and is bound to the step-up flow
+    template: templates/parent-sso.yaml
+    documentSelector: {path: metadata.name, value: child-acme.dev-os}
+    asserts:
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: gold}
+  - it: the flow binding for the OpenStack client is the one the portal's client has, with this client's id
+    template: templates/parent-sso.yaml
+    documentSelector: {path: metadata.name, value: child-acme.dev-os-stepup}
+    asserts:
+      - equal: {path: kind, value: KeycloakClientFlowBinding}
+      - equal: {path: spec.clientId, value: child-acme.dev-os}
+      - equal: {path: spec.type, value: browser}
+      - equal: {path: spec.flowAlias, value: krateo-portal-stepup-levels}
+  - it: the portal's client and its binding are not touched (one more object, the binding)
+    template: templates/parent-sso.yaml
+    asserts:
+      - hasDocuments: {count: 6}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev}
+  - it: with the level, every grant the OpenStack client does not use is declared off
+    template: templates/parent-sso.yaml
+    documentSelector: {path: metadata.name, value: child-acme.dev-os}
+    asserts:
+      - equal: {path: spec.publicClient, value: true}
+      - equal: {path: spec.implicitFlowEnabled, value: false}
+      - equal: {path: spec.directAccessGrantsEnabled, value: false}
+      - equal: {path: spec.serviceAccountsEnabled, value: false}
+      - equal: {path: 'spec.attributes["oauth2.device.authorization.grant.enabled"]', value: "false"}
+      - equal: {path: 'spec.attributes["oidc.ciba.grant.enabled"]', value: "false"}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: gold}
+  - it: the OpenStack client as rendered, level set
+    template: templates/parent-sso.yaml
+    documentSelector: {path: metadata.name, value: child-acme.dev-os}
+    asserts:
+      - matchSnapshot: {}
+  - it: the OpenStack client's flow binding as rendered, level set
+    template: templates/parent-sso.yaml
+    documentSelector: {path: metadata.name, value: child-acme.dev-os-stepup}
+    asserts:
+      - matchSnapshot: {}
+  - it: the OpenStack client carries the console label, with the value of the blueprint contract
+    template: templates/parent-sso.yaml
+    documentSelector: {path: metadata.name, value: child-acme.dev-os}
+    asserts:
+      - equal: {path: 'metadata.labels["krateo.io/console-client"]', value: horizon}
+  - it: the OpenStack client keeps the default scopes and adds no mapper but the groups mapper (no pairwise subject mapper)
+    template: templates/parent-sso.yaml
+    documentSelector: {path: metadata.name, value: child-acme.dev-os}
+    asserts:
+      - notExists: {path: spec.defaultClientScopes}
+      - notExists: {path: spec.optionalClientScopes}
+      - lengthEqual: {path: spec.protocolMappers, count: 1}
+      - equal: {path: 'spec.protocolMappers[0].protocolMapper', value: oidc-group-membership-mapper}
+  - it: exactly one object carries the console label, and its clientId is the one the chart computes
+    template: templates/parent-sso.yaml
+    asserts:
+      - equal: {path: 'metadata.labels["krateo.io/console-client"]', value: horizon}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.labels["krateo.io/console-client"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev}
+      - equal: {path: spec.clientId, value: child-acme.dev-os}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}

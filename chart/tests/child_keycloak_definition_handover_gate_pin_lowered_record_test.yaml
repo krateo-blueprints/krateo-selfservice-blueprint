@@ -1,0 +1,71 @@
+# childKrateo.keycloak.definitionHandover: the gate of the federation chart version, one fixture per suite.
+suite: child keycloak definition handover gate, pin lowered with the record open
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "v1/Pod": {gvr: {version: "v1", resource: "pods"}, namespaced: true}
+    "composition.krateo.io/v0-37-9/Vcluster": {gvr: {group: composition.krateo.io, version: v0-37-9, resource: vclusters}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Pod
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: composition.krateo.io/v0-37-9
+      kind: Vcluster
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup-levels
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: dev-federation-handover, namespace: tenant-alpha}
+      data: {state: open, reason: "the handover Job reported result=relabelled", definition: "keycloak", seenAt: "2026-12-25T01:02:03Z"}
+
+tests:
+  - it: "the pin is lowered below 0.6.0 while the record says open: the render stops, the record is not dropped"
+    release: {name: dev, namespace: tenant-alpha, upgrade: true}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.5.2"
+      childKrateo.ssoFederation.chart.version: "0.5.2"
+    asserts:
+      - failedTemplate: {errorPattern: "never goes back"}

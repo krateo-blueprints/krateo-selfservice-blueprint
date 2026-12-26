@@ -805,6 +805,12 @@ childKrateo:
     # With source profile: run the handover Job in revert mode, which stamps the CloudNativePG CRDs back to the profile's release so
     # operators.cnpg can install again. Refused by the Job once the Keycloak server runs a migrated database.
     revertHandover: false
+    # Moves the Keycloak application from child-sso-federation's definitions to the platform installer's (docs/child-keycloak-definition-handover.md).
+    # Off by default. Needs source installer. installerRelease is the Helm release name of the installer's objects in the child; it has no
+    # default and the render refuses enabled without it.
+    definitionHandover:
+      enabled: false
+      installerRelease: ""
     installerSource:
       federationMinVersion: ""
       # The Cluster the handover pins and dumps; both must be what child-sso-federation 0.1.x creates.

@@ -1,0 +1,47 @@
+the client as rendered, OFF pass 1:
+  1: |
+    apiVersion: keycloak.ogen.krateo.io/v1
+    kind: KeycloakClient
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+        krateo.io/console-client: horizon
+      name: child-acme.dev-os
+      namespace: tenant-acme
+    spec:
+      attributes:
+        backchannel.logout.revoke.offline.tokens: "false"
+        backchannel.logout.session.required: "true"
+        backchannel.logout.url: https://horizon.dev.cmp.example.test/auth/backchannel-logout/
+        minimum.acr.value: gold
+        oauth2.device.authorization.grant.enabled: "false"
+        oidc.ciba.grant.enabled: "false"
+        pkce.code.challenge.method: S256
+      clientId: child-acme.dev-os
+      configurationRef:
+        name: keycloak-admin
+        namespace: krateo-system
+      directAccessGrantsEnabled: false
+      enabled: true
+      implicitFlowEnabled: false
+      name: child-acme.dev-os
+      protocol: openid-connect
+      protocolMappers:
+        - config:
+            access.token.claim: "true"
+            claim.name: groups
+            full.path: "false"
+            id.token.claim: "true"
+            userinfo.token.claim: "true"
+          name: groups
+          protocol: openid-connect
+          protocolMapper: oidc-group-membership-mapper
+      publicClient: true
+      realm: krateo
+      redirectUris:
+        - https://keystone.dev.cmp.example.test/v3/auth/OS-FEDERATION/identity_providers/platform/protocols/openid/redirect_uri
+      serviceAccountsEnabled: false
+      standardFlowEnabled: true

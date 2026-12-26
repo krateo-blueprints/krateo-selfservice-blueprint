@@ -30,11 +30,11 @@ tests:
           path: rules
           value:
             - {apiGroups: [admissionregistration.k8s.io], resources: [validatingadmissionpolicies], resourceNames: [krateo-bp-gate-slot-01, krateo-bp-gate-slot-02, krateo-bp-gate-slot-03], verbs: [get]}
-  - it: no right on Secrets, on any writing verb or on a wildcard, anywhere
+  - it: no right on Secrets, on the Vcluster or SelfserviceKrateo kinds, on any writing verb or on a wildcard, anywhere
     set: {check: {enabled: true}}
     template: templates/check-rbac.yaml
     asserts:
-      - notMatchRegexRaw: {pattern: '(?m)^\s*-\s*"?(create|update|patch|delete|deletecollection|watch|\*)"?\s*$|secrets'}
+      - notMatchRegexRaw: {pattern: '(?m)^\s*-\s*"?(create|update|patch|delete|deletecollection|watch|\*)"?\s*$|secrets|vclusters|customresourcedefinitions|selfservicekrateos'}
   - it: the namespaced rights read the records, and the two ConfigMaps of the program by name
     set: {check: {enabled: true}}
     template: templates/check-rbac.yaml
@@ -47,6 +47,24 @@ tests:
         documentIndex: 5
       - equal: {path: 'rules[0].verbs', value: [get, list]}
         documentIndex: 3
+  - it: the console-state ConfigMaps are read in their own namespace, get and list, and nowhere else
+    set: {check: {enabled: true}}
+    template: templates/check-rbac.yaml
+    asserts:
+      - equal: {path: kind, value: Role}
+        documentIndex: 7
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 7
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [configmaps], verbs: [get, list]}]}
+        documentIndex: 7
+      - equal: {path: kind, value: RoleBinding}
+        documentIndex: 8
+  - it: the console namespace is a value
+    set: {check: {enabled: true, consoleNamespace: platform-ns}}
+    template: templates/check-rbac.yaml
+    asserts:
+      - equal: {path: metadata.namespace, value: platform-ns}
+        documentIndex: 7
   - it: the CronJob runs read only, as the check account, with the fixed service name, every five minutes
     set: {check: {enabled: true}}
     template: templates/check-cronjob.yaml
@@ -62,12 +80,12 @@ tests:
     template: templates/check-configmap.yaml
     asserts:
       - matchRegex: {path: 'data["check.sh"]', pattern: 'krateo.gate.run'}
-      - matchRegex: {path: 'data["evaluate.jq"]', pattern: 'krateo.gate.record'}
-  - it: seven Alerts, in the namespace the alert provider reads; each counts the run lines of the check
+      - matchRegex: {path: 'data["evaluate.jq"]', pattern: 'krateo.gate.console'}
+  - it: nine Alerts, in the namespace the alert provider reads; each counts the run lines of the check
     set: {check: {enabled: true, alerts: {enabled: true}}}
     template: templates/check-alerts.yaml
     asserts:
-      - hasDocuments: {count: 7}
+      - hasDocuments: {count: 9}
       - equal: {path: metadata.namespace, value: krateo-system}
         documentIndex: 0
       - equal: {path: metadata.name, value: gate-writer-abstaining}
@@ -81,9 +99,9 @@ tests:
       - matchRegex: {path: spec.where, pattern: "JSONExtractBool\\(Body, 'stale'\\) = 1"}
         documentIndex: 1
       - equal: {path: metadata.name, value: gate-check-silent}
-        documentIndex: 6
+        documentIndex: 8
       - equal: {path: spec.thresholdType, value: below}
-        documentIndex: 6
+        documentIndex: 8
   - it: the Alerts that fire at once look back two runs and have threshold 0; the ones that wait look back waitRuns runs plus a minute and count waitRuns minus 1
     set: {check: {enabled: true, alerts: {enabled: true}}}
     template: templates/check-alerts.yaml
@@ -104,12 +122,22 @@ tests:
         documentIndex: 4
       - equal: {path: spec.threshold, value: 2}
         documentIndex: 4
-      - equal: {path: metadata.name, value: gate-check-unreadable}
+      - equal: {path: metadata.name, value: gate-console-not-ok}
         documentIndex: 5
-      - equal: {path: spec.interval, value: 16m}
+      - equal: {path: spec.threshold, value: 0}
         documentIndex: 5
+      - equal: {path: spec.displayName, value: "A console's sign-in level differs from the approved one"}
+        documentIndex: 5
+      - equal: {path: metadata.name, value: gate-console-not-confirmed}
+        documentIndex: 6
       - equal: {path: spec.threshold, value: 2}
-        documentIndex: 5
+        documentIndex: 6
+      - equal: {path: metadata.name, value: gate-check-unreadable}
+        documentIndex: 7
+      - equal: {path: spec.interval, value: 16m}
+        documentIndex: 7
+      - equal: {path: spec.threshold, value: 2}
+        documentIndex: 7
       - matchRegex: {path: spec.description, pattern: 'at least 3 runs within the last 16 minutes'}
         documentIndex: 4
   - it: the look-back follows the interval and the number of runs
@@ -123,7 +151,7 @@ tests:
       - equal: {path: spec.threshold, value: 3}
         documentIndex: 4
       - matchRegex: {path: spec.where, pattern: 'INTERVAL 2400 SECOND'}
-        documentIndex: 6
+        documentIndex: 8
   - it: no Alert carries a Handlebars bracket
     set: {check: {enabled: true, alerts: {enabled: true}}}
     template: templates/check-alerts.yaml

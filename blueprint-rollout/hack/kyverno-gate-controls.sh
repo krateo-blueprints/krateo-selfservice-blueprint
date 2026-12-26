@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Controls for the gate rules (30 to 38) of the record guard (tests/kyverno/cases.json, the cases named g1-* and g2-*): each mutant of the RENDERED
+# Controls for the gate rules (30 to 38) and the console rules (63 to 66) of the record guard (tests/kyverno/cases.json, the cases named g1-* and g2-*): each mutant of the RENDERED
 # record guard is one deliberate defect and the g1 cases must fail on it. Needs the kyverno CLI on PATH. Mutations are literal replacements
 # (hack/mutate.py); one that matches nothing is a failure.
 #
@@ -109,6 +109,10 @@ mutant "no suffix group is reserved"                '.exists(x, g.endsWith(x))' 
 mutant "no exact group is reserved"                 'names.filter(g, g in ' 'names.filter(g, false && g in '
 mutant "every krateo.io group is reserved"          'names.filter(g, g in ' 'names.filter(g, g.endsWith(".krateo.io") || g in '
 mutant "an approved version may change its digest"  '!variables.isCreate && variables.new["approved.version"] != "" && variables.new["chart.version"]' 'false && variables.new["chart.version"]'
+mutant "a console's shape is not checked"           '["chart.console", "approved.console"].all(k, variables.new[k] == "" ||' '["chart.console", "approved.console"].all(k, true ||'
+mutant "a console's level may be unknown"           '&& !(json.unmarshal(variables.new[k]).requiresAcr in variables.levelKeys))' '&& false)'
+mutant "approved.console may change without an approval" 'variables.old["approved.console"] != variables.new["approved.console"]' 'false'
+mutant "an approval need not carry the console"     'variables.new["approved.console"] == variables.new["chart.console"]' 'true'
 declared="$(grep -cE '^mutant "' "$0")"
 echo "shard $shard_i/$shard_n: $ran of $n mutants run, $bad survived"
 [ "$n" = "$declared" ] || { echo "FAIL: $n mutants were reached but the file declares $declared"; exit 1; }

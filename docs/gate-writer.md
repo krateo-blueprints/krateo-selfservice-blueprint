@@ -103,7 +103,7 @@ An uninstall removes the Deployment, the ServiceAccount and the Role, and leaves
 
 ## The check and its Alerts
 
-Off by default (`check.enabled`, and `check.alerts.enabled` for the Alerts, which need the Alert kind). A read-only CronJob (every 5 minutes) reads the program's status and releases ConfigMaps, the slots one by one and the records, and prints JSON lines that the Alerts read; it writes nothing. Its rights are in `templates/check-rbac.yaml` and are tested: `get` of the policies by slot name, `get` and `list` of ConfigMaps in the records namespace, `get` of the two ConfigMaps of the program by name; no Secret, no list of policies, no writing verb.
+Off by default (`check.enabled`, and `check.alerts.enabled` for the Alerts, which need the Alert kind). A read-only CronJob (every 5 minutes) reads the program's status and releases ConfigMaps, the slots one by one and the records, and prints JSON lines that the Alerts read; it writes nothing. Its rights are in `templates/check-rbac.yaml` and are tested: `get` of the policies by slot name, `get` and `list` of ConfigMaps in the records namespace, `get` of the two ConfigMaps of the program by name, `get` and `list` of ConfigMaps in the console namespace (`check.consoleNamespace`, the platform's broker namespace); no Secret, no list of policies, no writing verb, and no right on any other kind.
 
 Every line carries `run`, the id of the run (the Job's pod name). The check prints exactly one `krateo.gate.run` line per run, with the facts of the run in it, and the Alerts count those lines: a count is a count of runs, whatever the number of lines in a run.
 
@@ -111,7 +111,8 @@ Every line carries `run`, the id of the run (the Job's pod name). The check prin
 |---|---|
 | `krateo.gate.writer` | `result`: `ok`, `abstaining`, `stale`, `absent` or `unreadable`; `ageSeconds` (now minus the status's `at`); `abstainingSeconds`; `missing` (slots that do not exist: the larger of the program's count and the check's own); `findings`; `badFindings` (a slot or binding changed by hand, a foreign slot, no free slot) |
 | `krateo.gate.record` | for every gate an approved record asks for: `placed`, `released` (the administrator's release is in force) or `notPlaced`; `state: invalid` for a record whose `approved.gate` cannot be used (not a JSON list of gates that each carry a `capability`, or the program reports `InvalidGate`); `result: unreadable` when a slot or the records could not be read |
-| `krateo.gate.run` | `result` `success`, or `unknown` when a part could not be read; and the facts the Alerts count: `stale`, `abstainedTooLong`, `slotsTrouble`, `notPlaced` (how many), `invalid` (how many), `unreadable` |
+| `krateo.gate.console` | for every approved record that carries a console and every customer with a console-state object: `state` `ok`, `clientMissing`, `clientAmbiguous`, `clientMismatch`, `levelDiffers` (the written level is not the approved one, whatever it is: the levels have no order), `notConfirmed`, `unknownLevel`, `unreadable`, or `notVisible` (no object at all); `customer` |
+| `krateo.gate.run` | `result` `success`, or `unknown` when a part could not be read; and the facts the Alerts count: `stale`, `abstainedTooLong`, `slotsTrouble`, `notPlaced` (how many), `invalid` (how many), `consoleNotOk` and `consoleNotConfirmed` (how many), `unreadable` |
 
 A status is `stale`, never `ok`, when its `at` is older than `check.staleAfterSeconds` (300 by default), is missing, is not a time, or is more than a minute ahead of the check's clock (a wrong clock would otherwise read as fresh for as long as it runs ahead): a program that is stopped, crash-looping or hung leaves its last status behind. The limit is refused when it is below the larger of 3 times `interval` and `interval` plus `roundDeadline` plus `clientTimeout` (105 s with the defaults), because a healthy round that is slow can take that long.
 
@@ -121,9 +122,18 @@ A status is `stale`, never `ok`, when its `at` is older than `check.staleAfterSe
 | `gate-writer-stale` | at once | the status is stale |
 | `gate-slots-trouble` | at once | a slot is missing (seen by the check or by the program), or a slot or binding was changed by hand, a foreign slot, no free slot |
 | `gate-invalid-declaration` | at once | an approved record's declaration cannot be used |
+| `gate-console-not-ok` | at once | a console's sign-in level differs from the approved one: the client is missing, ambiguous, another client, or at another level, or the platform does not know the level |
+| `gate-console-not-confirmed` | waits | the level is written but the identity provider has not confirmed it, or the state could not be read, in at least `waitRuns` runs within the look-back |
 | `gate-not-placed` | waits | an approved gate is in no slot, in at least `check.alerts.waitRuns` runs (3) within the look-back of that many runs plus a minute |
 | `gate-check-unreadable` | waits | a part could not be read, or the status is absent, in at least `waitRuns` runs within the same look-back |
 | `gate-check-silent` | | no success run line in the last `waitRuns` runs |
+
+### The consoles: what the report shows and what it does not
+
+The selfservice chart writes, for each customer with OpenStack sign-in through the platform's Keycloak, one ConfigMap in the broker namespace (label `krateo.io/purpose=console-state`) holding four strings: `clientId`, `found`, `written` and `confirmed`. The check reads those objects and nothing else about a customer. Two limits:
+
+- **Age.** The object is as old as the customer's last render and carries no time of its own: it is the state as of the customer's last reconcile of the composition, not the state right now. `ok` means that at the customer's last reconcile the client carried the approved level and the identity provider had confirmed it.
+- **A missing object gives no line.** A customer with OpenStack sign-in whose object is missing produces no `krateo.gate.console` line for that customer, and no Alert, as long as other customers have one; only when no customer has an object does the report say `notVisible`, and `notVisible` never fires. The check has no right to list the customers themselves, so it cannot know who should have an object.
 
 An Alert that fires at once looks back two runs; the waiting ones need `waitRuns` run lines with the fault inside their look-back, so a fault the program corrects within a pass does not fire them.
 

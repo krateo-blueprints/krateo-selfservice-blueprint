@@ -20,6 +20,7 @@ keys:
   agents-enabled: {type: boolean}
   agents-tenants: {type: string}
   openstack-sso-tenants: {type: string}
+  openstack-console-requires-acr: {type: string}
   llm-external-models-tenants: {type: string}
   llm-external-speech-tenants: {type: string}
   llm-permissions-namespace: {type: string}
