@@ -386,9 +386,11 @@ Unless `approverRbac.enabled` is `false`, the chart renders, for each group in `
 
 | namespace | resource | verbs |
 |---|---|---|
-| `recordNamespace` | `configmaps`, any name | `get`, `patch` (no `create`: see below) |
+| `recordNamespace` | `configmaps`, any name | `get`, `patch` (no `create`: see below); also `list` with `approverRbac.listRecords` |
 | `config.namespace` | `configmaps` named `config.name` (and `settingsName` when `settingsNamespace` is the same namespace) | `get` |
 | `settingsNamespace`, when it is not `config.namespace` | `configmaps` named `settingsName` | `get` |
+
+**Listing the records.** With `approverRbac.listRecords: true` (default `false`) the approver groups may also `list` in `recordNamespace`, so that the portal can show what waits for approval. A list returns every ConfigMap of that namespace whole: all the keys of each record, among them who registered, validated, approved or rejected a version and the reason of a rejection. There is no `watch`, and the Role for `valuesNamespace` does not change. A page selects the `<recordPrefix>*` names.
 
 **The typed sandbox test values** live in a namespace of their own, `valuesNamespace` (default `krateo-blueprint-sandbox-values`), rendered with the approvers' `get` and `patch` there only with `valuesGuard.enabled`; the record namespace holds records only, and a policy refuses to create or change a `blueprint-sandbox-values-*` object in it. **No create right here.** The approvers' `create` on ConfigMaps in `valuesNamespace` is rendered by the `blueprint-sandbox` chart next to the guard that limits it (`docs/blueprint-sandbox.md`, "Test values typed in the portal"), and only while that guard is installed in the cluster. This chart renders none, so installing the charts in either order opens nothing.
 
@@ -527,6 +529,7 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | `settingsName` | `blueprint-rollout-settings` | name of the read-only ConfigMap the portal reads: key `approverGroups`, a JSON array rendered from `approverGroups`, so the policies and the portal share one source |
 | `settingsNamespace` | `krateo-system` | the namespace the settings ConfigMap renders in. Never `recordNamespace`: approvers can patch every ConfigMap there, so the chart refuses to render the settings in it |
 | `approverRbac.enabled` | `true` | render the approver Roles and RoleBindings (see "Approver RBAC"); set `false` when the platform grants them itself |
+| `approverRbac.listRecords` | `false` | also let the approver groups `list` the ConfigMaps of `recordNamespace` (see "Approver RBAC") |
 | `valuesGuard.enabled` | `false` | render rule 18b (a pass counts only for the typed test values it was tested with) and the rollout keys only the platform writes; set it together with `blueprint-sandbox`'s `valuesGuard.enabled` (`hack/check-values-guard-switch.sh` runs in CI) |
 | `approverGroups` | `["admins"]` | groups allowed to change a stage or tenants, and to approve a blueprint version |
 | `delegatedGroup` | `krateo:principal:delegated` | a caller carrying it is never an approver (stage, tenants, approval) |
