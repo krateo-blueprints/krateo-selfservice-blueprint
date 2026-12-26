@@ -457,6 +457,8 @@ kinds, that the page's Role is by name and tenant-proof; the unit tests prove th
 
 ## Install
 
+Removing the package ends all active grants. Records already sent to the audit log stay there.
+
 ```sh
 helm install break-glass oci://... --set pamHop.serviceAccount.name=<gateway release fullname>-pam-hop
 ```
