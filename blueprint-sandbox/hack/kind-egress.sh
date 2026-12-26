@@ -55,6 +55,9 @@ sbx() { h upgrade --install blueprint-sandbox "${CHART:-$S/chart}" -n kyverno --
 excepts() { k -n $SBX get networkpolicy $NP -o jsonpath='{range .spec.egress[0].to[0].ipBlock.except[*]}{@}{"\n"}{end}' 2>/dev/null; }
 excepts_is() { [ "$(excepts | tr '\n' ' ' | sed 's/ $//')" = "$1" ]; }          # excepts_is "<space separated list>"
 has_addr() { excepts | grep -qx "$1"; }
+# settled_for IP: the annotation lists IP and the deny list has IP/32. settled_all: the same for every address in $S/expect.txt.
+settled_for() { ann | tr ',' '\n' | grep -qx "$1" && has_addr "$1/32"; }
+settled_all() { local ip; while read -r ip; do settled_for "$ip" || return 1; done < "$S/expect.txt"; }
 no_addr() { ! has_addr "$1"; }
 # setip NAME NS IP...: set status.loadBalancer.ingress through the status subresource (kind has no cloud controller to do it)
 setip() {
@@ -247,7 +250,7 @@ else
   CHART="$DEF" sbx && pass "helm upgrade to the defect chart ($DEFECT_REF)"
   k create ns tenant-up >/dev/null 2>&1; k -n tenant-up create svc loadbalancer web-up --tcp=443:443 >/dev/null
   setip web-up tenant-up 203.0.113.61
-  waitFor 60 bash -c "[ -n \"\$(kubectl --kubeconfig $KC --context $CTX -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.annotations.krateo\.io/lb-addresses}')\" ]" && pass "the policy filled krateo.io/lb-addresses (defect chart)" || { fail "annotation not filled"; dump; }
+  waitFor 60 settled_for 203.0.113.61 && pass "the policy filled krateo.io/lb-addresses (defect chart) and the deny list has 203.0.113.61/32" || { fail "annotation or deny list not filled with 203.0.113.61"; dump; }
   CHART="$DEF" sbx
   expect "$(ann)" "" "control: an identical upgrade with the DEFECT chart ($DEFECT_REF) resets the annotation to empty (this is the defect)"
 fi
@@ -258,18 +261,36 @@ if [ -z "${UPGRADE_FROM:-}" ]; then echo "      (UPGRADE_FROM not set: the upgra
   cm_rv() { k -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.resourceVersion}'; }
   CHART="$OLD" sbx && pass "helm upgrade to the previous chart"
   # Now the upgrade under test: previous chart -> this branch, sampling the NetworkPolicy the whole time.
+  # Test hooks (planted controls, off unless set): PLANT_NP_DELAY=<seconds> takes the background controller's right to write the NetworkPolicy away for that
+  # long (the annotation is still written), so the NetworkPolicy is late behind the annotation; PLANT_LOSS=1 removes one address from the NetworkPolicy by
+  # hand while the sampler runs, a real loss. The first must be absorbed by the wait below, the second must stay red.
+  if [ -n "${PLANT_NP_DELAY:-}" ]; then
+    NPV="$(k -n $SBX get role krateo-sandbox-runner-egress -o jsonpath='{.rules[0].verbs}')"
+    k -n $SBX patch role krateo-sandbox-runner-egress --type json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get","list","watch"]}]' >/dev/null
+    ( sleep "$PLANT_NP_DELAY"; k -n $SBX patch role krateo-sandbox-runner-egress --type json -p "[{\"op\":\"replace\",\"path\":\"/rules/0/verbs\",\"value\":$NPV}]" >/dev/null ) &
+    echo "      (planted: the NetworkPolicy cannot be written for $PLANT_NP_DELAY s)"
+  fi
   setip web-up tenant-up 203.0.113.62
-  waitFor 60 bash -c "[ -n \"\$(kubectl --kubeconfig $KC --context $CTX -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.annotations.krateo\.io/lb-addresses}')\" ]" && pass "the annotation is filled again before the upgrade to this branch"
+  echo "      annotation right after setip: '$(ann)' ; deny list has .62: $(has_addr 203.0.113.62/32 && echo yes || echo no)"
   lb_ips > "$S/expect.txt"; : > "$S/missing.txt"; rm -f "$S/stop"
-  ( while [ ! -e "$S/stop" ]; do
-      ex="$(excepts)"
-      while read -r ip; do printf '%s\n' "$ex" | grep -qx "$ip/32" || echo "$ip" >> "$S/missing.txt"; done < "$S/expect.txt"
+  # Wait for the ANNOTATION and the NETWORKPOLICY to hold every address the Services have now, the new one included. A wait for a non-empty annotation
+  # is no wait: the annotation may still hold the previous address, and the NetworkPolicy is written one hop after it, so the sampler would count the
+  # policy's own latency as a missing address. What the upgrade must not lose is an address the list already had.
+  waitFor 60 settled_all && pass "the annotation and the deny list hold every address ($(tr '\n' ' ' < "$S/expect.txt")) before the upgrade to this branch" || { fail "the annotation and the deny list never held every address ($(tr '\n' ' ' < "$S/expect.txt")): annotation '$(ann)', deny list '$(excepts | tr '\n' ' ')'"; dump; }
+  # One line per miss: the sample number, the time, the address and what the deny list held at that moment.
+  ( n=0; while [ ! -e "$S/stop" ]; do
+      n=$((n+1)); ex="$(excepts)"
+      while read -r ip; do printf '%s\n' "$ex" | grep -qx "$ip/32" || echo "sample $n at $(date +%T.%N): $ip/32 missing; the deny list held: $(printf '%s' "$ex" | tr '\n' ' ')" >> "$S/missing.txt"; done < "$S/expect.txt"
       echo x >> "$S/ticks.txt"; sleep 0.3
     done ) &
   SAMPLER=$!
+  if [ -n "${PLANT_LOSS:-}" ]; then
+    ( sleep 3; i=$(excepts | grep -nx '203.0.113.77/32' | cut -d: -f1); k -n $SBX patch networkpolicy $NP --type json -p "[{\"op\":\"remove\",\"path\":\"/spec/egress/0/to/0/ipBlock/except/$((i-1))\"}]" >/dev/null; echo "      (planted: 203.0.113.77/32 removed from the NetworkPolicy by hand)" ) &
+  fi
   sbx && pass "helm upgrade: previous chart -> this branch"
-  echo "      annotation right after the upgrade (Helm's three-way merge removes the key the old manifest had, once): '$(ann)'"
+  echo "      annotation right after the upgrade (empty only if the previous chart rendered the key: Helm then removes it, once): '$(ann)'"
   sleep 20; touch "$S/stop"; wait "$SAMPLER" 2>/dev/null
+  [ -s "$S/missing.txt" ] && { echo "      misses (address, sample number, time):"; sed 's/^/        /' "$S/missing.txt"; }
   expect "$(wc -l < "$S/missing.txt" | tr -d ' ')" 0 "no LoadBalancer address was missing from the deny list in any of $(wc -l < "$S/ticks.txt" | tr -d ' ') samples across the upgrade ($(tr '\n' ' ' < "$S/expect.txt"))"
   # The next Service event writes the annotation back; the NetworkPolicy never depended on it.
   setip web-up tenant-up 203.0.113.63
