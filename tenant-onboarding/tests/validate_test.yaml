@@ -99,7 +99,7 @@ tests:
   - it: vclusters in tenantRole.compositionResources is refused
     set: {tenantRole: {compositionResources: [selfservicekrateoes, vclusters]}}
     asserts:
-      - failedTemplate: {errorPattern: 'compositionResources lists "vclusters", a kind a tenant Role may not write'}
+      - failedTemplate: {errorPattern: 'compositionResources lists a kind a tenant Role may not write'}
   - it: a role.rules entry that writes vclusters is refused
     set:
       role:
@@ -108,11 +108,11 @@ tests:
             resources: [vclusters]
             verbs: [get, create]
     asserts:
-      - failedTemplate: {errorPattern: 'role.rules grants a write verb on "vclusters"'}
+      - failedTemplate: {errorPattern: 'role.rules grants a write verb on a kind a tenant Role may not write'}
   - it: openstacks in tenantRole.compositionResources is refused
     set: {tenantRole: {compositionResources: [selfservicekrateoes, openstacks]}}
     asserts:
-      - failedTemplate: {errorPattern: 'compositionResources lists "openstacks", a kind a tenant Role may not write'}
+      - failedTemplate: {errorPattern: 'compositionResources lists a kind a tenant Role may not write'}
   - it: a role.rules entry that writes openstacks is refused
     set:
       role:
@@ -121,11 +121,11 @@ tests:
             resources: [openstacks]
             verbs: [get, create]
     asserts:
-      - failedTemplate: {errorPattern: 'role.rules grants a write verb on "openstacks"'}
+      - failedTemplate: {errorPattern: 'role.rules grants a write verb on a kind a tenant Role may not write'}
   - it: novas in tenantRole.compositionResources is refused
     set: {tenantRole: {compositionResources: [selfservicekrateoes, novas]}}
     asserts:
-      - failedTemplate: {errorPattern: 'compositionResources lists "novas", a kind a tenant Role may not write'}
+      - failedTemplate: {errorPattern: 'compositionResources lists a kind a tenant Role may not write'}
   - it: a role.rules entry that writes novas is refused
     set:
       role:
@@ -134,7 +134,7 @@ tests:
             resources: [novas]
             verbs: [get, create]
     asserts:
-      - failedTemplate: {errorPattern: 'role.rules grants a write verb on "novas"'}
+      - failedTemplate: {errorPattern: 'role.rules grants a write verb on a kind a tenant Role may not write'}
   - it: a subresource of a refused kind, under apiGroups "*", is refused in role.rules
     set:
       role:
@@ -143,7 +143,7 @@ tests:
             resources: [vclusters/status]
             verbs: [patch]
     asserts:
-      - failedTemplate: {errorPattern: 'role.rules grants a write verb on "vclusters"'}
+      - failedTemplate: {errorPattern: 'role.rules grants a write verb on a kind a tenant Role may not write'}
   - it: reading a refused kind in role.rules passes
     set:
       role:
@@ -156,7 +156,7 @@ tests:
   - it: the refused list is a setting, another list refuses its own kinds
     set: {tenantRole: {compositionResources: [webapps], refusedCompositionResources: [webapps]}}
     asserts:
-      - failedTemplate: {errorPattern: 'compositionResources lists "webapps"'}
+      - failedTemplate: {errorPattern: 'compositionResources lists a kind a tenant Role may not write'}
   - it: an empty refused list, written out, refuses nothing
     set: {tenantRole: {compositionResources: [vclusters], refusedCompositionResources: []}}
     asserts:
@@ -165,6 +165,10 @@ tests:
     set: {tenantRole: {refusedCompositionResources: null}}
     asserts:
       - failedTemplate: {errorPattern: "tenantRole.refusedCompositionResources is required"}
+  - it: the refusal of a refused kind uses the organization wording
+    set: {tenancy: {word: organization}, tenantRole: {compositionResources: [vclusters]}}
+    asserts:
+      - failedTemplate: {errorPattern: "a kind an organization Role may not write"}
   - it: a resourceQuota.overrides entry cannot name a kind (an override sizes quota only)
     set: {resourceQuota: {overrides: {tenant-example: {vclusters: "1"}}}}
     asserts:

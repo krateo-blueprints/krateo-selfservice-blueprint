@@ -72,7 +72,7 @@
 {{- end }}
 {{- range $r := $kinds }}
 {{- if has $r $refused }}
-{{- fail (printf "tenantRole.compositionResources lists %q, a kind a tenant Role may not write (tenantRole.refusedCompositionResources)" $r) }}
+{{- fail (include "tenant-onboarding.say" (list $ "tenantRole.compositionResources lists a kind a tenant Role may not write: remove every kind that tenantRole.refusedCompositionResources names" "tenantRole.compositionResources lists a kind an organization Role may not write: remove every kind that tenantRole.refusedCompositionResources names")) }}
 {{- end }}
 {{- end }}
 {{- range $rule := .Values.role.rules }}
@@ -82,7 +82,7 @@
 {{- range $r := $rule.resources }}
 {{- $kind := first (splitList "/" $r) }}
 {{- if has $kind $refused }}
-{{- fail (printf "role.rules grants a write verb on %q, a kind a tenant Role may not write (tenantRole.refusedCompositionResources)" $kind) }}
+{{- fail (include "tenant-onboarding.say" (list $ "role.rules grants a write verb on a kind a tenant Role may not write: no rule may write a kind that tenantRole.refusedCompositionResources names" "role.rules grants a write verb on a kind an organization Role may not write: no rule may write a kind that tenantRole.refusedCompositionResources names")) }}
 {{- end }}
 {{- end }}
 {{- end }}
