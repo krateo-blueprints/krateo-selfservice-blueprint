@@ -135,8 +135,8 @@ expect "ready and rendered" "yes|gold|gold" ok 0,0
 old="$(generation)"
 K -n "$ns" patch keycloakclients "$client" --type=merge -p '{"spec":{"attributes":{"minimum.acr.value":"silver"}}}' >/dev/null
 [ "$(generation)" -gt "$old" ] || die "the change made no new generation"
-# THE LIMIT, asserted as it is: the object has no time of its own and says what the last render saw
-expect "changed on the live object, not rendered again (the state of the last render)" "yes|gold|gold" ok 0,0
+# the object says what the last render saw
+expect "changed on the live object, not rendered again (as of the last render)" "yes|gold|gold" ok 0,0
 render_state
 expect "rendered with a status of the older generation" "yes|silver|not confirmed" levelDiffers 1,0
 # 5 the object with a value missing, then missing as a whole
