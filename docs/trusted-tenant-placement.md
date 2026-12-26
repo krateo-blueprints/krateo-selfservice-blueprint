@@ -138,11 +138,8 @@ Kubernetes 1.36. Below that, trusted placement isn't available: the tenant-place
 cannot install, and a tenant designated anyway gets a render that fails loudly instead of a
 silent grant.
 
-Every lookup in the gate is a **collection** read filtered by name in the template.
-chart-inspector derives the selfservice controller's RBAC from the calls a render makes: a
-collection read is granted get/list/watch, while a named lookup is granted the full verb set,
-because under dry-run it cannot tell a named read from a create. A named lookup of the policies
-would hand the controller write access to the very objects that hold the boundary. The CI render (`helm template`, lookup
+All lookups in the gate are **collection** reads, filtered in the template. A collection read is
+always read-only. Keep it that way. The CI render (`helm template`, lookup
 disabled) also finds nothing and stays `baseline`: closed in the one environment that cannot
 see the cluster.
 
@@ -304,16 +301,11 @@ Fix (not yet applied): gate the ValidatingAdmissionPolicy with a matchCondition 
 designation set is non-empty (`params != null && has(params.data) && size(params.data) > 0`), so
 an empty or absent ConfigMap means the policy never evaluates. Re-run step 9 after.
 
-## RBAC invariant: the gate's lookups must stay collection reads (core-provider #228)
+## RBAC invariant: the gate's lookups must stay collection reads
 
-chart-inspector's tracer grants a collection lookup get/list/watch but a named lookup the superset
-`["*"]` (it cannot tell a named read from a create existence-check under server-side dry-run).
-rbacgen unions verbs per GVR across the whole chart (rbacgen.go:108-110), so a single by-name
-lookup of a GVR anywhere grants `*` on that GVR for the entire chart, which for this chart would
-hand the composition controller delete on the ValidatingAdmissionPolicy that is the boundary. The
-gate uses collection lookups filtered in the template, never by name. The in-template comment says
-so; a stronger defence is a render-time assertion that no lookup of the admission-policy GVKs is by
-name (greppable, fails the PR not the cluster).
+All lookups in the gate are collection reads, filtered in the template, never by name. A collection
+read is always read-only. Keep it that way. A stronger defence is a render-time assertion that no
+lookup of the admission-policy GVKs is by name (greppable, fails the PR not the cluster).
 
 
 ## Step 5 verified on the mirror (2026-10-28): OpenStack + ironic confined to the pool

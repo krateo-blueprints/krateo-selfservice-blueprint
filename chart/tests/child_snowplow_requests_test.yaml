@@ -18,7 +18,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^        cpu: 250m$"
+          pattern: "(?m)^        cpu: \"250m\"$"
 
   - it: takes the CPU request from the chart value
     profile:
@@ -27,7 +27,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^  snowplow:\n    resources:\n      requests:\n        cpu: 300m\n        memory: 1Gi"
+          pattern: "(?m)^  snowplow:\n    resources:\n      requests:\n        cpu: \"300m\"\n        memory: 1Gi"
 
   - it: sets requests and limits together
     documentSelector:
@@ -36,4 +36,4 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^  snowplow:\n    resources:\n      requests:\n        cpu: 250m\n        memory: 1Gi\n      limits:\n        cpu: \"4\"\n        memory: 8Gi$"
+          pattern: "(?m)^  snowplow:\n    resources:\n      requests:\n        cpu: \"250m\"\n        memory: 1Gi\n      limits:\n        cpu: \"4\"\n        memory: 8Gi$"

@@ -19,7 +19,7 @@ nothing is rendered here):
 Fail closed (a wrong "nothing exists" would generate a NEW password and the sync would replace the one the admin signs in with):
   - an upgrade whose own namespace cannot be read: the lookups are not answering;
   - the live init manifests mention admin-password, but no password could be read from them.
-All three lookups are COLLECTION reads filtered by name here (chart-inspector grants a named lookup write verbs; see vcluster.yaml).
+All three lookups are COLLECTION reads filtered by name here (their right is read-only in every case; see vcluster.yaml).
 */}}
 {{- define "selfservice-krateo.childAdminPassword" -}}
 {{- $ns := .Release.Namespace -}}

@@ -71,7 +71,7 @@ tests:
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-client-credential'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: "llm-client-credential"'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'llm-gateway-key'}
 
   - it: keeps the raw key in the host Secret, the only place it is rendered
@@ -88,6 +88,6 @@ tests:
       childKrateo.agents.keySecretName: llm-gateway-key
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-client-credential'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: "llm-client-credential"'}
       - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName./acme-llm-client', value: krateo-system/llm-client-credential}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'llm-gateway-key'}

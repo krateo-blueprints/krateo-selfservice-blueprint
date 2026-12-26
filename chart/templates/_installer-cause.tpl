@@ -30,13 +30,13 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: installer-cause
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: installer-cause
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 rules:
   - apiGroups: ["core.krateo.io"]
     resources: ["compositiondefinitions"]
@@ -53,7 +53,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: installer-cause
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -61,14 +61,14 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: installer-cause
-    namespace: {{ $ns }}
+    namespace: {{ $ns | quote }}
 ---
 {{- /* No data here on purpose: applying the manifest again (a config change) must not reset what the reporter wrote. */}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: installer-cause
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
   labels:
     app.kubernetes.io/name: installer-cause
     krateo.io/tier: platform
@@ -79,7 +79,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: installer-cause
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
   labels:
     app.kubernetes.io/name: installer-cause
     krateo.io/tier: platform

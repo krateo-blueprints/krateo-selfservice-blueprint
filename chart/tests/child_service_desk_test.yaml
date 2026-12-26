@@ -52,7 +52,7 @@ tests:
           pattern: "  githubProviderKogConfig: true\\n  serviceDesk: true\\n(#.*\\n)*valuesOwnedFeatures:\\n(  - .*\\n)*  - serviceDesk\\nvertexAI:"
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: '\n  zendesk-kog:\n    zendesk:\n      baseUrl: "https://example.zendesk.com"\n  zendesk-organisations:\n    zendesk:\n      baseUrl: "https://example.zendesk.com"\n    organisations:\n    - name: acme\n      namespace: zendesk-acme\n      createNamespace: true\n      tokenSecretRef:\n        name: zendesk-request-token\n        key: token\n      requesterGroups: \["admins"\]\n      tokenRotation: true\n      oauthClientId: "krateo-acme-public"\n  service-desk-page:\n    readerGroups: \["admins"\]\n'
+          pattern: '\n  zendesk-kog:\n    zendesk:\n      baseUrl: "https://example.zendesk.com"\n  zendesk-organisations:\n    zendesk:\n      baseUrl: "https://example.zendesk.com"\n    organisations:\n    - name: "acme"\n      namespace: "zendesk-acme"\n      createNamespace: true\n      tokenSecretRef:\n        name: "zendesk-request-token"\n        key: "token"\n      requesterGroups: \["admins"\]\n      tokenRotation: true\n      oauthClientId: "krateo-acme-public"\n  service-desk-page:\n    readerGroups: \["admins"\]\n'
 
   - it: names the token Secret but creates none, and carries no queue by default
     set:

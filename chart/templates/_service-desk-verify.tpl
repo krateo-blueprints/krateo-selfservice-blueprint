@@ -24,7 +24,7 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: zendesk-verify
-  namespace: {{ $childNs }}
+  namespace: {{ $childNs | quote }}
 ---
 {{/* A ClusterRole, not a Role: the organisation's namespace is created by zendesk-organisations after these init
      manifests apply, and a Role cannot be applied into a namespace that does not exist yet. The rules are the
@@ -33,7 +33,7 @@ metadata:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: zendesk-verify-{{ $childNs }}
+  name: {{ printf "zendesk-verify-%s" $childNs | quote }}
 rules:
   - apiGroups: ["zendesk.ogen.krateo.io"]
     resources: ["zendeskrequests", "zendeskrequestconversationconfigurations", "zendeskrequestreplyconfigurations"{{ if $hist }}, "zendeskrequesthistoryconfigurations"{{ end }}]
@@ -53,21 +53,21 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: zendesk-verify-{{ $childNs }}
+  name: {{ printf "zendesk-verify-%s" $childNs | quote }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: zendesk-verify-{{ $childNs }}
+  name: {{ printf "zendesk-verify-%s" $childNs | quote }}
 subjects:
   - kind: ServiceAccount
     name: zendesk-verify
-    namespace: {{ $childNs }}
+    namespace: {{ $childNs | quote }}
 ---
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: zendesk-verify-{{ $id }}
-  namespace: {{ $childNs }}
+  name: {{ printf "zendesk-verify-%s" $id | quote }}
+  namespace: {{ $childNs | quote }}
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 2400
