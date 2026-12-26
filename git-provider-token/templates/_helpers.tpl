@@ -8,6 +8,23 @@
 {{- $_ = required "github.appID is required: the GitHub App's ID" $gh.appID -}}
 {{- $_ = required "github.installID is required: the App's installation ID on the organization" $gh.installID -}}
 {{- $_ = required "tokenSecretName is required: the Secret the minted token is kept in" $v.tokenSecretName -}}
+{{- $seen := dict -}}
+{{- range $v.additionalTokens | default list -}}
+{{- $_ = required "additionalTokens: every entry needs secretName, the Secret its token is kept in" .secretName -}}
+{{- if not .permissions -}}
+{{- fail "additionalTokens: every entry needs permissions, written out in full (accepted: administration, metadata, contents, workflows, pull_requests); there is no default" -}}
+{{- end -}}
+{{- if eq .secretName $v.tokenSecretName -}}
+{{- fail "additionalTokens: a secretName must not equal tokenSecretName: the first token is not widened and tenants never read these Secrets" -}}
+{{- end -}}
+{{- if eq .secretName (printf "%s-app-key" $v.tokenSecretName) -}}
+{{- fail "additionalTokens: a secretName must not equal the name of the private key Secret" -}}
+{{- end -}}
+{{- if hasKey $seen .secretName -}}
+{{- fail "additionalTokens: a secretName is used twice" -}}
+{{- end -}}
+{{- $_ = set $seen .secretName true -}}
+{{- end -}}
 {{- if $v.tenantStore.enabled -}}
 {{- $_ = required "tokenStoreName is required: the ClusterSecretStore tenants read the token through (not needed with tenantStore.enabled=false, which renders no store)" $v.tokenStoreName -}}
 {{- end -}}

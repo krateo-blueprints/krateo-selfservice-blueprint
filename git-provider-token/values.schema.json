@@ -27,6 +27,33 @@
         "installID": {"type": "string", "description": "The numeric ID of the App's installation on the one organization, as a string.", "pattern": "^[0-9]+$"}
       }
     },
+    "additionalTokens": {
+      "type": "array",
+      "description": "More installation tokens, each with its own rights, off by default (empty). Each entry is its own GithubAccessToken generator and its own ExternalSecret, in this namespace, annotated with the same serverHost, refreshed as tokenRefreshInterval. None is served to tenants and none widens the first token. secretName and permissions are required; username is optional (without it the Secret holds only the key token). The repository is not named: it does not exist yet when the token is made.",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["secretName", "permissions"],
+        "properties": {
+          "secretName": {"type": "string", "description": "Name of this token's Secret, in this release's namespace. Must not equal tokenSecretName or the name of the key Secret, and must not be used twice.", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
+          "username": {"type": "string", "description": "Optional: the user name written next to the token, key username (for example x-access-token).", "pattern": "^[A-Za-z0-9]([-A-Za-z0-9_]*[A-Za-z0-9])?$", "maxLength": 39},
+          "permissions": {
+            "type": "object",
+            "description": "The permissions this token is narrowed to, each written out. No default. At least one.",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "administration": {"type": "string", "enum": ["read", "write"]},
+              "metadata": {"type": "string", "enum": ["read"]},
+              "contents": {"type": "string", "enum": ["read", "write"]},
+              "workflows": {"type": "string", "enum": ["write"]},
+              "pull_requests": {"type": "string", "enum": ["read", "write"]}
+            }
+          }
+        }
+      }
+    },
     "serverHost": {"type": "string", "description": "The Git server(s) this token is for: exact host names, several separated by commas with no spaces, a port only when it is not the default, no wildcard. Written on the token Secret as the annotation git.krateo.io/server-host. Default github.com. Must equal the platform key git-provider-server-host of the ConfigMap selfservice-platform (an absent key means github.com).", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]{1,5})?(,[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]{1,5})?)*$", "maxLength": 253},
     "tokenSecretName": {"type": "string", "description": "Name of the Secret, in this release's namespace, that holds the minted token under key `token`. Required; no default.", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
     "tokenStoreName": {"type": "string", "description": "Name of the ClusterSecretStore this chart creates, through which tenant namespaces read that one Secret. Required; no default.", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253},

@@ -26,6 +26,14 @@
 # several separated by commas with no spaces, a port only when it is not the default, no wildcard. Default github.com. It must equal the platform key
 # git-provider-server-host of the ConfigMap selfservice-platform (an absent key means github.com): the render refuses when the two differ.
 serverHost: github.com
+# additionalTokens: more installation tokens, each with its own rights, EMPTY by default. Each entry {secretName, permissions, username?} is its own
+# GithubAccessToken generator and its own ExternalSecret, annotated with the same serverHost, refreshed as tokenRefreshInterval, never served to
+# tenants, and it never widens the first token. permissions is written out in full (no default; accepted: administration, metadata, contents,
+# workflows, pull_requests). secretName may not equal tokenSecretName or the key Secret's name, and may not repeat. Example:
+#   additionalTokens:
+#     - {secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}
+#     - {secretName: github-blueprints, permissions: {administration: write, pull_requests: write, metadata: read}}
+additionalTokens: []
 permissions: {}
 tokenRefreshInterval: 50m
 privateKeyRefreshInterval: 1h
