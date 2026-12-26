@@ -1,0 +1,29 @@
+suite: blueprint-close values schema
+templates:
+  - templates/policy.yaml
+release:
+  name: blueprint-close
+tests:
+  - it: accepts the defaults (and renders nothing)
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: rejects an unknown mode
+    set:
+      enabled: true
+      coreProviderUser: system:serviceaccount:krateo-system:x
+      mode: elsewhere
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown value
+    set:
+      surprise: 1
+    asserts:
+      - failedTemplate: {}
+
+  - it: accepts the injected global
+    set:
+      global: {anything: 1}
+    asserts:
+      - hasDocuments: {count: 0}

@@ -262,6 +262,8 @@ revoke q2
 
 step "3. A restart in the middle: steps while the controller is down"
 file_grant s1 3m; approve s1; file_grant s2 75s; approve s2
+# "approved" is recorded as soon as approvedBy is set, before the controller activates: wait for Active, which is when expiresAt is written.
+until_true 60 is_phase s1 Active >/dev/null && until_true 60 is_phase s2 Active >/dev/null || fail "s1 is $(phase s1), s2 is $(phase s2): not both Active"
 until_true 60 has_recorded s1 approved,requested >/dev/null && until_true 60 has_recorded s2 approved,requested >/dev/null && pass "s1 and s2 active and recorded before the stop"
 s2exp=$(epoch "$(field s2 .status.expiresAt)")
 k -n "$REL_NS" logs deploy/break-glass-controller --tail=-1 > "$SCRATCH/controller-1.log" 2>&1

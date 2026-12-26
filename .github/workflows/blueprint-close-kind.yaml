@@ -1,0 +1,38 @@
+name: blueprint-close-kind
+
+# Live test of blueprint-close (hack/kind-close-test.sh) on a throw-away kind cluster with the real Kyverno the record guard targets (3.9.2 = v1.19.2)
+# and the published core-provider, with tiny blueprints made by the script. The cluster lives and dies inside the script.
+on:
+  pull_request:
+    paths:
+      - "blueprint-close/**"
+      - "blueprint-rollout/templates/record-policy.yaml"
+      - "blueprint-rollout/templates/settings.yaml"
+      - "blueprint-rollout/templates/_helpers.tpl"
+      - "hack/kind-close-test.sh"
+      - "hack/blueprint-close-check.sh"
+      - ".github/workflows/blueprint-close-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: blueprint-close on kind with Kyverno v1.19.2 and core-provider
+        run: bash hack/kind-close-test.sh
