@@ -1,5 +1,6 @@
 suite: no value changes the set of keys in a generated text
 templates:
+  - templates/vcluster.yaml
   - templates/yaml-keys-probe.yaml
 release:
   name: dev
