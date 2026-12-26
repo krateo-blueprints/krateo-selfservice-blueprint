@@ -305,6 +305,9 @@ tests:
           path: spec.variables[?(@.name == "chartGateReady")].expression
           pattern: 'g == "\[\]" \|\| \(g\.startsWith\('
       - matchRegex:
+          path: spec.variables[?(@.name == "chartGateReady")].expression
+          pattern: 'size\(g\) <= 30000 && '
+      - matchRegex:
           path: spec.variables[?(@.name == "approvedGateReady")].expression
           pattern: 'acr.{1,80}capability.{1,80}covers.+label.+operations'
       - matchRegex:
@@ -313,6 +316,9 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "approvedGateReady")].expression
           pattern: 'g == "\[\]" \|\| \(g\.startsWith\('
+      - matchRegex:
+          path: spec.variables[?(@.name == "approvedGateReady")].expression
+          pattern: 'size\(g\) <= 30000 && '
       - matchRegex:
           path: spec.variables[?(@.name == "verChanged")].expression
           pattern: 'variables\.gateChanged'
