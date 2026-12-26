@@ -22,13 +22,13 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: kagent-settle
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: kagent-settle
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 rules:
   - apiGroups: ["kagent.dev"]
     resources: ["agents", "remotemcpservers", "mcpservers", "modelconfigs"]
@@ -42,7 +42,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: kagent-settle
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -50,13 +50,13 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: kagent-settle
-    namespace: {{ $ns }}
+    namespace: {{ $ns | quote }}
 ---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: kagent-settle
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
 spec:
   schedule: "*/3 * * * *"
   concurrencyPolicy: Forbid

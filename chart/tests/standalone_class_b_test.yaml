@@ -78,7 +78,7 @@ tests:
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-client-credential'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: "llm-client-credential"'}
 
   - it: takes the broker URL and pull Secret from the CR, and ignores a CR-named key Secret
     template: templates/vcluster.yaml
@@ -90,8 +90,8 @@ tests:
       childKrateo.agents.registryPull.secretKey: tk
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'url: https://llm\.cr\.example/v1'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-client-credential'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'url: "https://llm\.cr\.example/v1"'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: "llm-client-credential"'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'cr-key-secret'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'cr-key'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'CCCCCCCCCCCC'}

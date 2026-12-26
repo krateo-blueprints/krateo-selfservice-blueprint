@@ -101,7 +101,7 @@ renders the Vcluster as before:
                   namespace: krateo-system
                 timeout: 10m
                 values: |
-                  watchNamespaces: krateo-system
+                  watchNamespaces: "krateo-system"
               - chart:
                   name: installer
                   repo: oci://ghcr.io/krateo-platformops/charts
@@ -140,12 +140,12 @@ renders the Vcluster as before:
                     # child's composition stays Ready.
                     - name: otel-collector-daemonset
                     - name: openstack
-                      kind: Openstack
+                      kind: "Openstack"
                       version: "0.3.82"
                       tier: catalog
                       registerOnly: true
-                      repo: oci://ghcr.io/krateo-blueprints/charts
-                      chart: openstack
+                      repo: "oci://ghcr.io/krateo-blueprints/charts"
+                      chart: "openstack"
                       statusDataTemplate:
                       - expression: '${ if ((.status.managed // []) | any(.resource == "configmaps" and
                           (.name == "openstack-install-pending" or .name == "openstack-external-networks-pending")))
@@ -183,12 +183,12 @@ renders the Vcluster as before:
                           "" then "openstack-support" else . end }
                         forPath: ticketing.queue
                     - name: krateo-auth-basic
-                      kind: KrateoAuthBasic
+                      kind: "KrateoAuthBasic"
                       version: "0.1.4"
                       tier: catalog
                       registerOnly: true
-                      repo: oci://ghcr.io/krateo-blueprints/charts
-                      chart: krateo-auth-basic
+                      repo: "oci://ghcr.io/krateo-blueprints/charts"
+                      chart: "krateo-auth-basic"
                   features:
                     portal: true
                     coreAgents: false
@@ -212,25 +212,25 @@ renders the Vcluster as before:
                   vertexAI:
                     enabled: false
                   exposure:
-                    type: Gateway
+                    type: "Gateway"
                   core-provider:
                     resources:
                       requests:
-                        cpu: 250m
+                        cpu: "250m"
                     chartInspector:
                       resources:
                         requests:
-                          cpu: 250m
+                          cpu: "250m"
                     cdc:
                       pool:
                         overrides:
-                          pages:
+                          "pages":
                             workers: 16
                             resources:
                               requests:
-                                memory: 832Mi
+                                memory: "832Mi"
                               limits:
-                                memory: 1344Mi
+                                memory: "1344Mi"
                     otel:
                       enabled: true
                       auditLogs: true
@@ -281,7 +281,7 @@ renders the Vcluster as before:
                     snowplow:
                       resources:
                         requests:
-                          cpu: 250m
+                          cpu: "250m"
                           memory: 1Gi
                         limits:
                           cpu: "4"
@@ -310,10 +310,10 @@ renders the Vcluster as before:
                       service:
                         port: 80
                       config:
-                        AUTHN_API_BASE_URL: https://authn.dev.cmp.example.test
-                        SNOWPLOW_API_BASE_URL: https://snowplow.dev.cmp.example.test
-                        EVENTS_API_BASE_URL: https://sse.dev.cmp.example.test
-                        EVENTS_PUSH_API_BASE_URL: https://sse.dev.cmp.example.test
+                        AUTHN_API_BASE_URL: "https://authn.dev.cmp.example.test"
+                        SNOWPLOW_API_BASE_URL: "https://snowplow.dev.cmp.example.test"
+                        EVENTS_API_BASE_URL: "https://sse.dev.cmp.example.test"
+                        EVENTS_PUSH_API_BASE_URL: "https://sse.dev.cmp.example.test"
                     gatedActions:
                       actions:
                       - acr: gold
@@ -516,17 +516,17 @@ renders the Vcluster as before:
                   namespace: krateo-system
                 timeout: 30m
                 values: |
-                  baseHost: dev.cmp.example.test
-                  namespace: krateo-system
-                  issuer: https://keycloak.dev.cmp.example.test/realms/krateo
+                  baseHost: "dev.cmp.example.test"
+                  namespace: "krateo-system"
+                  issuer: "https://keycloak.dev.cmp.example.test/realms/krateo"
                   hosts:
-                    keycloak: keycloak.dev.cmp.example.test
-                    keystone: keystone.dev.cmp.example.test
-                    horizon: horizon.dev.cmp.example.test
-                    portal: dev.cmp.example.test
-                    ssoBridge: sso-bridge.dev.cmp.example.test
+                    keycloak: "keycloak.dev.cmp.example.test"
+                    keystone: "keystone.dev.cmp.example.test"
+                    horizon: "horizon.dev.cmp.example.test"
+                    portal: "dev.cmp.example.test"
+                    ssoBridge: "sso-bridge.dev.cmp.example.test"
                   tenantUser:
-                    username: a
+                    username: "a"
                   mfa:
                     enabled: true
                     username: "a"
@@ -548,7 +548,7 @@ renders the Vcluster as before:
                 timeout: 30m
                 values: |
                   realm: krateo
-                  username: a
+                  username: "a"
                   enabled: true
                   emailVerified: true
                   passwordSecret:
@@ -564,7 +564,7 @@ renders the Vcluster as before:
               apiVersion: v1
               kind: Namespace
               metadata:
-                name: krateo-system
+                name: "krateo-system"
               ---
               apiVersion: v1
               kind: Namespace
@@ -577,13 +577,13 @@ renders the Vcluster as before:
               kind: ServiceAccount
               metadata:
                 name: installer-cause
-                namespace: krateo-system
+                namespace: "krateo-system"
               ---
               apiVersion: rbac.authorization.k8s.io/v1
               kind: Role
               metadata:
                 name: installer-cause
-                namespace: krateo-system
+                namespace: "krateo-system"
               rules:
                 - apiGroups: ["core.krateo.io"]
                   resources: ["compositiondefinitions"]
@@ -600,7 +600,7 @@ renders the Vcluster as before:
               kind: RoleBinding
               metadata:
                 name: installer-cause
-                namespace: krateo-system
+                namespace: "krateo-system"
               roleRef:
                 apiGroup: rbac.authorization.k8s.io
                 kind: Role
@@ -608,13 +608,13 @@ renders the Vcluster as before:
               subjects:
                 - kind: ServiceAccount
                   name: installer-cause
-                  namespace: krateo-system
+                  namespace: "krateo-system"
               ---
               apiVersion: v1
               kind: ConfigMap
               metadata:
                 name: installer-cause
-                namespace: krateo-system
+                namespace: "krateo-system"
                 labels:
                   app.kubernetes.io/name: installer-cause
                   krateo.io/tier: platform
@@ -625,7 +625,7 @@ renders the Vcluster as before:
               kind: Deployment
               metadata:
                 name: installer-cause
-                namespace: krateo-system
+                namespace: "krateo-system"
                 labels:
                   app.kubernetes.io/name: installer-cause
                   krateo.io/tier: platform
@@ -753,7 +753,7 @@ renders the Vcluster as before:
         kind: AuthenticationConfiguration
         jwt:
           - issuer:
-              url: https://keycloak.dev.cmp.example.test/realms/krateo
+              url: "https://keycloak.dev.cmp.example.test/realms/krateo"
               audiences:
                 - kubernetes
             claimMappings:

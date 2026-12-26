@@ -18,13 +18,13 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
-          pattern: "(?m)^kind: Deployment\nmetadata:\n  name: installer-cause\n  namespace: krateo-system\n  labels:\n    app.kubernetes.io/name: installer-cause\n    krateo.io/tier: platform\nspec:\n  replicas: 1\n"
+          pattern: "(?m)^kind: Deployment\nmetadata:\n  name: installer-cause\n  namespace: \"krateo-system\"\n  labels:\n    app.kubernetes.io/name: installer-cause\n    krateo.io/tier: platform\nspec:\n  replicas: 1\n"
       - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: "requests: \\{ cpu: 5m, memory: 24Mi \\}"
       - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
-          pattern: "(?s)name: installer-cause\n  namespace: krateo-system\n  labels:.*?runAsNonRoot: true.*?readOnlyRootFilesystem: true.*?capabilities: \\{ drop: \\[\"ALL\"\\] \\}"
+          pattern: "(?s)name: installer-cause\n  namespace: \"krateo-system\"\n  labels:.*?runAsNonRoot: true.*?readOnlyRootFilesystem: true.*?capabilities: \\{ drop: \\[\"ALL\"\\] \\}"
   - it: may only read the two kinds it reports on and write the one ConfigMap, nothing else
     documentSelector:
       path: kind
@@ -32,7 +32,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
-          pattern: "(?m)^kind: Role\nmetadata:\n  name: installer-cause\n  namespace: krateo-system\nrules:\n  - apiGroups: \\[\"core.krateo.io\"\\]\n    resources: \\[\"compositiondefinitions\"\\]\n    verbs: \\[\"get\", \"list\"\\]\n  - apiGroups: \\[\"composition.krateo.io\"\\]\n    resources: \\[\"installers\"\\]\n    verbs: \\[\"get\", \"list\"\\]\n  - apiGroups: \\[\"\"\\]\n    resources: \\[\"configmaps\"\\]\n    resourceNames: \\[\"installer-cause\"\\]\n    verbs: \\[\"get\", \"patch\", \"update\"\\]\n---"
+          pattern: "(?m)^kind: Role\nmetadata:\n  name: installer-cause\n  namespace: \"krateo-system\"\nrules:\n  - apiGroups: \\[\"core.krateo.io\"\\]\n    resources: \\[\"compositiondefinitions\"\\]\n    verbs: \\[\"get\", \"list\"\\]\n  - apiGroups: \\[\"composition.krateo.io\"\\]\n    resources: \\[\"installers\"\\]\n    verbs: \\[\"get\", \"list\"\\]\n  - apiGroups: \\[\"\"\\]\n    resources: \\[\"configmaps\"\\]\n    resourceNames: \\[\"installer-cause\"\\]\n    verbs: \\[\"get\", \"patch\", \"update\"\\]\n---"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: "(?s)name: installer-cause\nrules:.*?(secrets|clusterroles|\"create\"|\"delete\"|\"\\*\")"
@@ -43,7 +43,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
-          pattern: "(?m)^kind: ConfigMap\nmetadata:\n  name: installer-cause\n  namespace: krateo-system\n  labels:\n    app.kubernetes.io/name: installer-cause\n    krateo.io/tier: platform\n  annotations:\n    vcluster.loft.sh/force-sync: \"true\"\n---"
+          pattern: "(?m)^kind: ConfigMap\nmetadata:\n  name: installer-cause\n  namespace: \"krateo-system\"\n  labels:\n    app.kubernetes.io/name: installer-cause\n    krateo.io/tier: platform\n  annotations:\n    vcluster.loft.sh/force-sync: \"true\"\n---"
   - it: writes only on a change, with a heartbeat, and reads no Secret
     documentSelector:
       path: kind

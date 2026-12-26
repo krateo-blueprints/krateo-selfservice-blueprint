@@ -70,11 +70,11 @@ tests:
     asserts:
       - matchRegex:
           path: 'spec.experimental.deploy.vcluster.helm[0].values'
-          pattern: '\n  - name: voice-ui\n    kind: KrateoVoiceUi\n    version: "0.1.2"\n    tier: platform\n    repo: oci://ghcr.io/krateo-agentiko/charts\n    chart: krateo-voice-ui\nfeatures:'
+          pattern: '\n  - name: voice-ui\n    kind: KrateoVoiceUi\n    version: "0.1.2"\n    tier: platform\n    repo: "oci://ghcr.io/krateo-agentiko/charts"\n    chart: krateo-voice-ui\nfeatures:'
       # The same registryAuth entry the agent fleet is pulled with: one credential, keyed on the same repo.
       - matchRegex:
           path: 'spec.experimental.deploy.vcluster.helm[0].values'
-          pattern: '\nregistryAuth:\n  registries:\n  - repo: oci://ghcr.io/krateo-agentiko/charts\n    username: krateo\n    passwordRef:\n      name: agentiko-registry-credential\n      namespace: krateo-system\n      key: token'
+          pattern: '\nregistryAuth:\n  registries:\n  - repo: "oci://ghcr.io/krateo-agentiko/charts"\n    username: "krateo"\n    passwordRef:\n      name: "agentiko-registry-credential"\n      namespace: "krateo-system"\n      key: token'
 
   - it: on - the values are exactly the derived ones
     template: templates/vcluster.yaml
