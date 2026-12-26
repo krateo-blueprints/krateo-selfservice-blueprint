@@ -61,14 +61,14 @@ additionalTokens:
 Optional:
 - `tenantStore.enabled` (default `true`; `false` renders no store, Role or RoleBinding, for a parent-only token that is never served to tenants).
 - `permissions` (accepted: `administration: write`, `metadata: read`, `repository_custom_properties: write`; and only with `tenantStore.enabled: false`: `organization_custom_properties: admin`, `contents: write`, `pull_requests: write`, `workflows: write`).
-- `tokenUsername` (default empty): a user name written next to the first token, key `username` (for example `x-access-token`).
-- `repositories` (default empty): the repositories the first token is limited to, by name. Empty means every repository the App is installed on.
   - **`tenantStore.enabled: true`:** the defaults `administration: write` and `metadata: read` apply, and what you set is laid over them.
   - **`tenantStore.enabled: false`: there is no default at all.** Every permission the token holds must be named, and the render is refused,
     naming `permissions`, when none is. For the parent-only token that defines the organization's custom properties:
     `permissions: {metadata: read, organization_custom_properties: admin}`. **Do not write `administration: null` to drop the
     default.** As a Composition the values pass through a custom resource whose schema types the field as a string, the API server
     drops the null, and a default would come back; that is why there is no default to drop.
+- `tokenUsername` (default empty): a user name written next to the first token, key `username` (for example `x-access-token`).
+- `repositories` (default empty): the repositories the first token is limited to, by name. Empty means every repository the App is installed on.
 - `additionalTokens` (default empty), see "More tokens, each with its own rights" above.
 - `serverHost` (default `github.com`): the Git server(s) the token is for, see "The server the token is for" above.
 - `tokenRefreshInterval` (default `50m`, keep it under an hour), `privateKeyRefreshInterval` (default `1h`).
