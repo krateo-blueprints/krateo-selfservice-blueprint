@@ -46,7 +46,7 @@ Keys (all strings):
                                          host on both sides); the mode billing follows
   chart.gate chart.groups                the critical actions the chart declares and the API groups of the CRDs it ships (rules 30 to 38), written by
                                          the registrar with the other chart.* keys; absent means none. chart.gate is a compact JSON array, sorted by
-                                         capability, of {"capability","acr","label","operations":[{"group","resource","verbs":[...]}],"covers":[{"groups":[...],"resources":[...],"verbs":[...]}]}: acr is the
+                                         capability, of {"acr","capability","covers":[{"groups":[...],"resources":[...],"verbs":[...]}],"label","operations":[{"group","resource","verbs":[...]}]} (keys alphabetical at every level, as jq -cS writes them): acr is the
                                          capability's requiresAcr (a key of gatedActions.levels), label at most 160 characters without ";" or a control
                                          character, one operation per group/resource, verbs from create, update, patch, delete, deletecollection, connect.
                                          chart.groups is a compact JSON array of "group/plural" of the CRDs the chart ships, sorted, none twice, none in composition.krateo.io. A change to either is a
@@ -173,7 +173,7 @@ characters (so json.unmarshal cannot fail on an accepted string); the counts, th
 hold any character but a quote, a backslash, ";", a control character, DEL, U+2028 and U+2029: it sits behind the byte-exact denial prefix. */ -}}
 {{- $gateOp := `\{"group":"[a-z0-9.*-]*","resource":"[a-z0-9*/-]+","verbs":\["[a-z*]+"(,"[a-z*]+")*\]\}` }}
 {{- $gateCover := `\{"groups":\["[a-z0-9.*-]*"(,"[a-z0-9.*-]*")*\],"resources":\["[a-z0-9*/.-]+"(,"[a-z0-9*/.-]+")*\],"verbs":\["[a-z*]+"(,"[a-z*]+")*\]\}` }}
-{{- $gateEntry := printf `\{"capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","acr":"[A-Za-z0-9:._-]+","label":"[^";\\\x00-\x1f\x7f\x{2028}\x{2029}]+","operations":\[%s(,%s)*\],"covers":\[%s(,%s)*\]\}` $gateOp $gateOp $gateCover $gateCover }}
+{{- $gateEntry := printf `\{"acr":"[A-Za-z0-9:._-]+","capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","covers":\[%s(,%s)*\],"label":"[^";\\\x00-\x1f\x7f\x{2028}\x{2029}]+","operations":\[%s(,%s)*\]\}` $gateCover $gateCover $gateOp $gateOp }}
 {{- $gateRe := printf `^\[%s(,%s)*\]$` $gateEntry $gateEntry }}
 {{- $groupsRe := `^\["[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+"(,"[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+")*\]$` }}
 {{- $resourceRe := `^[a-z0-9]{1,63}$` }}
