@@ -103,6 +103,9 @@ def record($g; $s; $w):
         (($g.spec.requester // "") | if . != "" then kv("affectedUser"; str) else empty end),
         (if $by != "" then kv("actedBy"; $by | str), kv("actedBySource"; $names.actedBySource | str) else empty end),
         (if $unnamed then kv("incomplete"; $names.markers.actedByName | str) else empty end),
+        # the program itself ended it: neither name nor marker, and this key, a boolean. Sent only once the rights are read back as gone
+        # (files/controller.sh, audit_hold).
+        (if ended_early($g; $s) then kv("actedByProgram"; true | boolean) else empty end),
         kv("verb"; (if $s == "requested" then "create" else "patch" end) | str),
         kv("outcome"; "success" | str),
         kv("recordPhase"; "result" | str),

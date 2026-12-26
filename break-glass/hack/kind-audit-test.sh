@@ -331,6 +331,19 @@ r=$(rec "$(key "$(uid h1)" expired)"); [ "$(ra timeSource <<<"$r")" = stored ] &
 sleep 3
 measure "unsent after the collector came back: $(k -n "$REL_NS" logs deploy/break-glass-controller --tail=5 2>/dev/null | sed -n 's/.*errors, \([0-9]*\) audit records unsent.*/\1/p' | tail -1)"
 
+step "4b. The program ends a grant itself (its role is deleted): recorded as a revoke by the program, after the access is read back as gone"
+file_grant p1 5m; approve p1
+until_true 60 is_phase p1 Active >/dev/null && until_true 60 has_recorded p1 approved,requested >/dev/null && pass "p1 active and recorded" || fail "p1: $(phase p1), recorded '$(recorded p1)'"
+ROOT delete clusterrole krateo-break-glass-view >/dev/null
+t=$(until_true 60 has_recorded p1 approved,expired,requested) && pass "p1: the end recorded ${t}s after the role was deleted" || fail "p1: recorded '$(recorded p1)'"
+not_bound p1 && pass "p1: no binding left" || fail "p1 is still bound"
+expect_once p1 requested,approved,revoked
+r=$(rec "$(key "$(uid p1)" revoked)")
+[ "$(ra actedByProgram <<<"$r")/$(ra actedBy <<<"$r")/$(ra incomplete <<<"$r")" = true/ABSENT/ABSENT ] && pass "p1: the program key, no name, no marker" || fail "p1 revoked: $(jq -c .a <<<"$r")"
+fetch; [ "$(jq -c --arg k "$(KEY actedByProgram)" '.resourceLogs[]?.scopeLogs[]?.logRecords[]?.attributes[] | select(.key == $k) | .value' "$RESULTS/collector.jsonl" | sort -u)" = '{"boolValue":true}' ] && pass "p1: at the collector the key is a boolean true" || fail "the program key at the collector is not a boolean true"
+n=$(k -n "$REL_NS" logs deploy/break-glass-controller --tail=-1 2>/dev/null | grep -c "not confirmed as removed")
+[ "$n" = 0 ] && pass "the access was confirmed as removed at the first try" || fail "$n line(s) say the access was not confirmed as removed"
+
 step "5. The whole file"
 records > "$RESULTS/records.jsonl"
 total=$(jq -s length "$RESULTS/records.jsonl"); dup=$(jq -s '[group_by(.id)[] | select(length > 1)] | length' "$RESULTS/records.jsonl")

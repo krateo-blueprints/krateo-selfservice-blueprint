@@ -51,8 +51,11 @@ kubectl() {
     "get $G -o jsonpath="*) jq -r '.items[] | "\(.metadata.name) \(.metadata.uid)"' "$T/list.json";;
     "get $G "*" -o json") jq -e --arg n "$3" '.items[] | select(.metadata.name == $n)' "$T/list.json" || { echo "Error from server (NotFound): grants \"$3\" not found" >&2; return 1; };;
     "patch $G "*) fake_patch "$@";;
-    *"get $CRB -l "*" -o json"|*"get $RB -A -l "*" -o json") echo '{"items":[]}';;
-    *"delete secrets"*) ;;
+    *"get $CRB -l "*" -o json") # BIND_LEFT="<grant> <uid>": a binding of that grant that is still there
+       if [ -n "${BIND_LEFT:-}" ]; then jq -nc --arg g "${BIND_LEFT% *}" --arg u "${BIND_LEFT#* }" --arg l "$LBL" --arg lu "$LBLUID" '{items:[{metadata:{name:"pam-left",labels:{($l):$g,($lu):$u}},roleRef:{kind:"ClusterRole",name:"x"}}]}'
+       else echo '{"items":[]}'; fi;;
+    *"get $RB -A -l "*" -o json") echo '{"items":[]}';;
+    *"delete secrets"*) [ -z "${SECRET_LEFT:-}" ] || echo 'secret "pam-left" deleted';;
     *) echo "kubectl $*" >> "$T/unexpected";;
   esac
 }
@@ -313,7 +316,7 @@ r=$(rec u22 revoked)
 ok "a revoke with no name: the action is grant.revoke, no acted_by, the marker acted_by_name" eq "$(a action <<<"$r")/$(a actedBy <<<"$r")/$(a incomplete <<<"$r")" grant.revoke/ABSENT/acted_by_name
 r=$(rec u22 requested)
 ok "a request is named by its requester: no marker" eq "$(a actedBy <<<"$r")/$(a incomplete <<<"$r")" alice/ABSENT
-echo "== who ended it: time ran out (grant.expire, no name, no marker); the controller itself, early (grant.revoke, no name, no marker); a person (grant.revoke, the name)"
+echo "== who ended it: time ran out (grant.expire, no name, no marker); the controller itself, early (grant.revoke, no name, no marker, the program key); a person (grant.revoke, the name)"
 reset; mkdir -p "$T/audit"
 { grant g24 u24 600 "$(jq -nc --arg a "$(ago 590)" --arg e "$(ago -10)" '{phase:"Expired",approvedBy:"bob",approvedAt:$a,expiresAt:$e,audit:{times:{expired:"'"$(ago 5)"'"}}}')"
   grant g25 u25 600 "$(jq -nc --arg a "$(ago 590)" --arg e "$(ago -10)" '{phase:"Expired",approvedBy:"bob",approvedAt:$a,expiresAt:$e,reason:"ScopeRoleMissing: the role of the scope is gone",audit:{times:{expired:"'"$(ago 5)"'"}}}')"
@@ -324,8 +327,27 @@ ok "time ran out: grant.expire, no acted_by, no marker" eq "$(a action <<<"$r")/
 r=$(rec u25 revoked)
 ok "the controller ended it early: grant.revoke, no acted_by, no marker" eq "$(a action <<<"$r")/$(a actedBy <<<"$r")/$(a actedBySource <<<"$r")/$(a incomplete <<<"$r")" grant.revoke/ABSENT/ABSENT/ABSENT
 ok "the controller ended it early: no grant.expire record for it" eq "$(count_id u25 expired)" 0
+ok "the controller ended it early: the record says the program did it, a boolean true" eq "$(jq -c --arg k "$(K actedByProgram)" '[.attributes[] | select(.key == $k) | .value]' <<<"$r")" '[{"boolValue":true}]'
+ok "time ran out and a person's revoke: no program key" eq "$(a actedByProgram <<<"$(rec u24 expired)")/$(a actedByProgram <<<"$(rec u26 revoked)")" ABSENT/ABSENT
 r=$(rec u26 revoked)
 ok "a person revoked it: grant.revoke, the name, no marker" eq "$(a action <<<"$r")/$(a actedBy <<<"$r")/$(a incomplete <<<"$r")" grant.revoke/carol/ABSENT
+echo "== the program's end is recorded only once the access is read back as gone"
+early() { grant g27 u27 600 "$(jq -nc --arg a "$(ago 590)" --arg e "$(ago -10)" '{phase:"Expired",approvedBy:"bob",approvedAt:$a,expiresAt:$e,reason:"ScopeRoleMissing: the role of the scope is gone",audit:{times:{expired:"'"$(ago 5)"'"}}}')" | setlist; }
+for left in "BIND_LEFT=g27 u27" "SECRET_LEFT=1"; do
+  reset; early; export "${left?}"; run_audit
+  ok "$left: the other steps are sent, the end is not" eq "$(count_id u27 requested)/$(count_id u27 approved)/$(count_id u27 revoked)" 1/1/0
+  ok "$left: it counts as unsent and is not marked" eq "$AUDIT_UNSENT $(recorded g27)" '1 ["approved","requested"]'
+  ok "$left: the log says why" has "ERROR audit: grant g27: its access is not confirmed as removed" "$OUT"
+  unset BIND_LEFT SECRET_LEFT; rm -f "$T"/sent/*.json; run_audit
+  ok "$left, then gone: the end is sent and marked" eq "$(count_id u27 revoked) $AUDIT_UNSENT $(recorded g27)" '1 0 ["approved","expired","requested"]'
+done
+reset; early; export BIND_LEFT="g27 another-uid"; run_audit; unset BIND_LEFT
+ok "a binding of another grant of the same name does not hold it" eq "$(count_id u27 revoked)" 1
+reset; early; export SECRET_LEFT=1; run_audit; echo '{"items":[]}' > "$T/list.json"; rm -f "$T"/sent/*.json; run_audit
+ok "the grant is deleted while its end waits: still held, still counted" eq "$(count_id u27 revoked) $AUDIT_UNSENT" "0 1"
+unset SECRET_LEFT; rm -f "$T"/sent/*.json; run_audit
+ok "then gone: sent from the controller's copy" eq "$(count_id u27 revoked) $AUDIT_UNSENT" "1 0"
+
 echo "== the controller's own name missing (a broken install): user.name absent, the gap marked"
 reset; grant g19 u19 5 '{"phase":"Requested"}' | setlist; SAVED_ACTOR=$AUDIT_ACTOR; AUDIT_ACTOR=""; run_audit
 ok "no actor: nothing is sent" eq "$(nsent)" 0

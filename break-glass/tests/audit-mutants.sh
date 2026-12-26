@@ -69,4 +69,13 @@ mutant "grants are taken oldest first" $J 'sort_by(-(.created // 0))' 'sort_by(.
 mutant "an early end by the controller is written as an expiry" $J 'def action_step($g; $s): if ended_early($g; $s) then "revoked" else $s end;' 'def action_step($g; $s): $s;'
 mutant "a step with no name is not marked" $J '        (if $unnamed then kv("incomplete"; $names.markers.actedByName | str) else empty end),' ''
 mutant "an end that ran out of time is marked as unnamed" $J '$s == "revoked";' '$s == "revoked" or $s == "expired";'
+mutant "the program's end does not say so" $J '(if ended_early($g; $s) then kv("actedByProgram"; true | boolean) else empty end),' ''
+mutant "the program key is the text true" $J 'kv("actedByProgram"; true | boolean)' 'kv("actedByProgram"; "true" | str)'
+mutant "a person's revoke also says the program" $J '(if ended_early($g; $s) then kv("actedByProgram"' '(if $as == "revoked" then kv("actedByProgram"'
+mutant "the program's end is sent without reading the access back" $C '  audit_hold
+  alone=' '  alone='
+mutant "a binding left behind is not seen" $C '[.[] | select(.uid == $u or .uid == "")] | length' '0'
+mutant "a Secret left behind is not seen" $C '  case "$out" in *deleted*) log "grant $g: $out"; return 1;; esac
+}' '}'
+mutant "a held record is forgotten" $C 'elif ($h | index($u)) != null then' 'elif false then'
 echo; echo "$KILLED killed, $SURV survived or broken"; [ "$SURV" = 0 ]

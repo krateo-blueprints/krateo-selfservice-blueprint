@@ -1,5 +1,5 @@
 {
-  "_comment": "THE one place for every name an audit record of the break-glass controller carries: the instrumentation scope, the service name, the writer class it is checked as, the action of each step, the body text of each step and every attribute key. The audit schema (github.com/krateo-platformops/audit) owns these names; the actions grant.* and the keys krateo.audit.acted_by.*, krateo.audit.time_source and krateo.audit.grant.* are agreed for audit v0.32.0. Change a name here and nowhere else: files/audit-records.jq reads every key from this file, and tests/audit.sh and hack/kind-audit-test.sh read it too. A key set to null is left off every record (keys.scopeName, for example).",
+  "_comment": "THE one place for every name an audit record of the break-glass controller carries: the instrumentation scope, the service name, the writer class it is checked as, the action of each step, the body text of each step and every attribute key. The audit schema (github.com/krateo-platformops/audit) owns these names; the actions grant.* and the keys krateo.audit.acted_by.*, krateo.audit.time_source and krateo.audit.grant.* are agreed for audit v0.32.0; acted_by.program is from v0.35.0. Change a name here and nowhere else: files/audit-records.jq reads every key from this file, and tests/audit.sh and hack/kind-audit-test.sh read it too. A key set to null is left off every record (keys.scopeName, for example).",
   "scope": "github.com/krateo-blueprints/krateo-selfservice-blueprint/break-glass/audit",
   "serviceName": "break-glass-controller",
   "writer": "controller",
@@ -41,6 +41,7 @@
     "affectedUser": "krateo.audit.affected_user.name",
     "actedBy": "krateo.audit.acted_by.name",
     "actedBySource": "krateo.audit.acted_by.source",
+    "actedByProgram": "krateo.audit.acted_by.program",
     "scope": "krateo.audit.grant.scope",
     "targetNamespace": "krateo.audit.grant.target_namespace",
     "notBefore": "krateo.audit.grant.not_before",

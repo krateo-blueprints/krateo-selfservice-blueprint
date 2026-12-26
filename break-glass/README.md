@@ -207,7 +207,12 @@ class `controller`).
 | approved | `grant.approve` | `status.approvedBy` is set | `status.approvedBy` |
 | denied | `grant.deny` | phase `Denied` | `status.deniedBy` |
 | revoked | `grant.revoke` | phase `Revoked` | `status.revokedBy` |
-| expired | `grant.expire` | phase `Expired` (at `expiresAt`, or at once for a scope reason) | none: nobody acted |
+| ended early | `grant.revoke` | phase `Expired` with a `status.reason`: the controller ended it for a scope reason | none: `krateo.audit.acted_by.program` = true |
+| expired | `grant.expire` | phase `Expired` at `expiresAt` | none: the time ran out |
+
+Every `grant.revoke` carries exactly one of: the name of the person, the marker `acted_by_name` (the name is not known), or
+`krateo.audit.acted_by.program`, a boolean `true`. A record with the program key is sent only once the controller has read back that the
+access is gone (no binding of the grant left, the Secret absent); until then it is counted as unsent and tried again every pass.
 
 The actor of every record (`user.name`, actor class `controller`) is the controller's own ServiceAccount: the only identity the controller
 has verified itself. The person the grant is for is `krateo.audit.affected_user.name`. Who took a step is `krateo.audit.acted_by.name`,
@@ -232,7 +237,7 @@ and uid) and carries:
 **Every name is in one file**, `files/audit-names.json`: the instrumentation scope, the service name, the actions, the body texts and
 every attribute key (a key set to null is left off every record). A change of name is a change of that file only.
 `tests/audit-schema.sh` feeds every record the audit suite sends to the audit library's own check (`auditschema check -writer controller`,
-audit v0.35.0-rc.1): all must pass, all five steps (request, approval, denial, revoke, end) must have been checked, and planted broken
+audit v0.35.0-rc.3): all must pass, all five steps (request, approval, denial, revoke, end) must have been checked, and planted broken
 records must fail. One finding is let through: a denial or a revoke whose person is not known says so with the marker `acted_by_name`, and
 the library reports that marked gap as `incomplete`.
 
