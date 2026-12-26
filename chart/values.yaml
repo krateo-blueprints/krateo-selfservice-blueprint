@@ -335,7 +335,9 @@ tenantIsolation:
   apiServerPorts: []
   # How the host API rule names the API server: address (apiServerCIDRs on apiServerPorts; empty list: no rule) or port
   # (apiServerPorts alone, no address: must be set, must not list 443, and apiServerCIDRs must be empty). A lost address list
-  # never switches this. Change it together with tenantIsolationDefaults in _helpers.tpl.
+  # never switches this. cilium: a CiliumNetworkPolicy selects the API server by entity (kube-apiserver) on apiServerPorts, the API
+  # server's OWN port (the EndpointSlice of the kubernetes Service; 443 alone is blocked), apiServerCIDRs empty, and the cluster must serve
+  # cilium.io/v2 CiliumNetworkPolicy. Change it together with tenantIsolationDefaults in _helpers.tpl.
   apiServerEgress: address
   # Cluster DNS address(es), allowed on port 53 only: the kube-dns Service IP and, with
   # NodeLocal DNSCache, its link-local address (169.254.20.10). Required on GKE, where
@@ -369,5 +371,46 @@ tenantIsolation:
     podLabels:
       app.kubernetes.io/name: agentgateway
     port: 9978
+  # Tenancy (the platform key child-tenancy-tenants is the ONE switch: it turns on the tenants' identity and these rules together; there is no
+  # separate setting here). The tenants of a customer platform share this host namespace with the platform. With the key on AND full isolation
+  # (podCIDRs set): tenant pods (pods the syncer made in a namespace of the customer platform that is not in the platform's own namespaces) are taken
+  # out of the every-pod rule and get an allow list: DNS of their platform, telemetry to the collector, ingress from the gateways, the internet
+  # minus privateCIDRs. Their own namespace comes from one NetworkPolicy per tenant namespace that the main cluster generates (tenant-onboarding).
+  # sync.toHost.networkPolicies of the customer platform must stay OFF: the render refuses it with the key on, because rules only add and one
+  # written inside the customer platform would add rules the chart does not control. Change this block together with tenantIsolationDefaults in _helpers.tpl.
+  tenantPolicy:
+    # The label that marks a tenant's namespace. For display and the status only: the rules select by the platform's own namespaces, never by it.
+    tenantNamespaceLabel:
+      key: krateo.io/tenant
+      value: "true"
+    # The customer platform's own namespaces (the value of vcluster.loft.sh/namespace). Everything else is a TENANT: closed except its own
+    # namespace, DNS and the allow list. Fails closed: a namespace forgotten here is cut off. Added at render, never listed here: the namespaces of
+    # incident-provider (helper selfservice-krateo.incidentNamespaces, one place with the namespace the platform creates for the checks) and the
+    # service desk's namespace. The same list is in tenant-onboarding (tenantNetworkIsolation.platformNamespaces); a unit test compares them.
+    platformNamespaces:
+      - krateo-system
+      - kube-system
+      - kyverno
+      - cert-manager
+    telemetryCollector:
+      namespace: krateo-system
+      podLabels:
+        app.kubernetes.io/name: opentelemetry-collector
+        component: standalone-collector
+      ports: [4317, 4318]
+    privateCIDRs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 169.254.0.0/16
+      - 100.64.0.0/10
+    # Ranges inside privateCIDRs that tenants may still reach, each {cidr, ports}. Empty: none. The place for an exception a given customer needs
+    # (for example one address in 169.254.0.0/16); nothing is opened until it is listed, and only on the listed TCP ports.
+    allowedCIDRs: []
+    # Optional: the model gateway, only where assistants are on.
+    modelGateway:
+      enabled: false
+      names: [krateo-agent-gateway]
+      port: 443
 
 

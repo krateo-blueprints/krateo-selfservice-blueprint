@@ -1,0 +1,65 @@
+{{/*
+The labels the platform sets on a composition can't be set by others (docs/hostile-tenant-review.md).
+
+The labels are krateo.io/release-name and krateo.io/composition-definition-{group,version,resource,name,namespace}. They are written by the
+composition controller and core-provider; the portal, the frontend and snowplow only read them.
+
+The rule, on every kind of the group composition.krateo.io in a tenant host namespace, CREATE and UPDATE, for a requester that is not the platform
+(platformWriters: its administrator groups, core-provider's own account, or an account of the composition controllers: <plural>-<version> or
+cdc-pool-<pool>, in the namespace they run in, matched on the full username): on create none of the six labels may be present; on update
+each one must be as it was. Other labels and every other field are untouched.
+*/}}
+{{- $groups := toJson .Values.platformWriters.groups -}}
+{{- range .Values.platformWriters.groups -}}
+{{-   if not (or (hasPrefix "system:" .) (hasPrefix "krateo:" .)) -}}{{- fail "platformWriters.groups: every name must begin with system: or krateo:. authn refuses those two prefixes from an identity source, any other name is a weak anchor" -}}{{- end -}}
+{{- end -}}
+{{- range .Values.platformWriters.accounts -}}
+{{-   if not (regexMatch "^system:serviceaccount:[a-z0-9-]+:[a-z0-9.-]+$" .) -}}{{- fail "platformWriters.accounts: every entry must be system:serviceaccount:<namespace>:<name>" -}}{{- end -}}
+{{- end -}}
+{{- $accounts := toJson .Values.platformWriters.accounts -}}
+{{- /* the controllers: system:serviceaccount:<ns>:<plural>-<version> (a dedicated one, version like v1-8-70) or cdc-pool-<pool>; full username, anchored */ -}}
+{{- $ctl := printf "^system:serviceaccount:(%s):(cdc-pool-[a-z0-9]([-a-z0-9]*[a-z0-9])?|[a-z0-9]([-a-z0-9]*[a-z0-9])?-v[0-9][-a-z0-9]*)$" (join "|" .Values.platformWriters.serviceAccountNamespaces) -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-tenant-platform-composition-labels
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["composition.krateo.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["*"]
+  matchConditions:
+    - name: not-the-platform
+      expression: >-
+        !(has(request.userInfo.groups) && request.userInfo.groups.exists(g, g in {{ $groups }})) &&
+        !(request.userInfo.username in {{ $accounts }}) &&
+        !request.userInfo.username.matches({{ $ctl | quote }})
+  variables:
+    - name: keys
+      expression: >-
+        ['krateo.io/release-name', 'krateo.io/composition-definition-group', 'krateo.io/composition-definition-version',
+         'krateo.io/composition-definition-resource', 'krateo.io/composition-definition-name', 'krateo.io/composition-definition-namespace']
+    - name: now
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: before
+      expression: "oldObject != null && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+  validations:
+    - expression: >-
+        variables.keys.all(k, (k in variables.now) == (k in variables.before) &&
+        (!(k in variables.now) || variables.now[k] == variables.before[k]))
+      message: "this label is set by the platform"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-tenant-platform-composition-labels
+spec:
+  policyName: krateo-tenant-platform-composition-labels
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        {{ .Values.tenantNamespaceLabel.key | quote }}: {{ .Values.tenantNamespaceLabel.value | quote }}

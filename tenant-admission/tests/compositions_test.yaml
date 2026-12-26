@@ -1,0 +1,49 @@
+# The rendered policy. The CEL is proved on a real apiserver by hack/composition-labels-proof.sh.
+suite: tenant composition labels
+templates:
+  - templates/compositions.yaml
+tests:
+  - it: renders one policy and one binding, fail-closed, on the composition group, create and update
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 0
+      - equal: {path: 'spec.matchConstraints.resourceRules[0].apiGroups', value: [composition.krateo.io]}
+        documentIndex: 0
+      - equal: {path: 'spec.matchConstraints.resourceRules[0].operations', value: [CREATE, UPDATE]}
+        documentIndex: 0
+      - equal: {path: 'spec.validations[0].message', value: "this label is set by the platform"}
+        documentIndex: 0
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 1
+  - it: names exactly the six labels
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'spec.variables[0].expression', pattern: "(?s)release-name.*definition-group.*definition-version.*definition-resource.*definition-name.*definition-namespace"}
+  - it: the platform is system:masters, core-provider's own account and the controllers' accounts of one namespace, matched on the full username
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: '\["system:masters"\]'}
+      - notMatchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'admins'}
+      - notMatchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'krateo-system:core-provider'}
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'system:serviceaccount:krateo-system:installer-core-provider'}
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: '\^system:serviceaccount:\(krateo-system\):\(cdc-pool-'}
+      - notMatchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'startsWith'}
+  - it: 'a group name that does not begin with system: or krateo: is refused'
+    set:
+      platformWriters.groups: [admins]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'does not match pattern'
+  - it: an account that is not a full username is refused
+    set:
+      platformWriters.accounts: [core-provider]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'does not match pattern'
+  - it: the namespace of the controllers is settable
+    documentIndex: 0
+    set:
+      platformWriters.serviceAccountNamespaces: [krateo-system, other-platform]
+    asserts:
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'krateo-system\|other-platform'}
