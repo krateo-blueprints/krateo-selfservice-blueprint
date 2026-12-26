@@ -229,6 +229,11 @@ unit tests prove the rendered shapes.
 
 ## Installing
 
+Removing the chart keeps the `Announcement` definition and every announcement (`helm.sh/resource-policy: keep`);
+installing it again under the same release name takes them over. To remove them, delete the CustomResourceDefinition.
+To install it with Helm under another release name, first hand the definition over to that release:
+`kubectl annotate crd announcements.selfservice.krateo.io meta.helm.sh/release-name=<release> meta.helm.sh/release-namespace=<namespace> --overwrite`
+
 Install once on the parent, in `platformNamespace`. The CRD is a template, so a chart upgrade updates the schema. The RESTActions'
 read needs snowplow's own account to list Announcements cluster-wide, as `child-platform-status` already relies on for its
 `userAccessFilter` reads (snowplow 1.12.x or later).

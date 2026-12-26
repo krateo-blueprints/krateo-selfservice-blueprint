@@ -79,6 +79,7 @@ tenantRole:
     - vclusters
     - openstacks
     - novas
+    - krateoauthbasics
 
 # A default request for containers that declare none (the quota rejects such pods otherwise).
 limitRange:

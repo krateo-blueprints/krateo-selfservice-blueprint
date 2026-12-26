@@ -9,6 +9,7 @@
 # is used.
 keys:
   ingress-domain: {type: dns-name}
+  reserved-host-names: {type: string}
   cluster-issuer: {type: object-name}
   gateway-class: {type: object-name}
   llm-gateway-url: {type: url}
