@@ -444,6 +444,8 @@ jobs:
           bash hack/unittest-chart.sh
           # An existing platform renders the same spec whatever the storage class key says (hack/check-storage-class-stable.py).
           python3 -I hack/check-storage-class-stable.py
+          # On a platform the CR's pull namespace, Secret name and key and its broker namespace change nothing: the other and the clean suite must render the same documents.
+          bash hack/check-same-snapshots.sh
           # The vcluster config (what vClusterConfigHash covers) must not depend on runtime state; has its own planted controls.
           bash hack/vcluster-config-determinism.sh
           # The age of a stored time is the same in every time zone of the renderer (hack/check-child-access-timezone.sh).

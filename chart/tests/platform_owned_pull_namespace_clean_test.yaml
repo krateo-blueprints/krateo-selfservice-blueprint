@@ -1,0 +1,64 @@
+# On a platform the namespace and name of the registry-pull Secret, and the broker namespace, are the platform's. The two suites
+# platform_owned_pull_namespace_other_test and platform_owned_pull_namespace_clean_test render the SAME faked cluster, one with a CR
+# that names another namespace, another Secret name and another key for the pull token and one without; what they render must be identical
+# (hack/check-same-snapshots.sh writes and compares their snapshots). "other-pull" in kube-system holds another token, which must not appear.
+suite: platform owned pull namespace, clean CR
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        llm-gateway-url: https://llm.platform.test/v1
+        agents-enabled: "true"
+        registry-pull-secret: platform-pull
+        registry-pull-secret-key: token
+    # the platform's pull Secret: base64("platform-sentinel-token")
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: platform-pull, namespace: krateo-system}
+      data: {token: cGxhdGZvcm0tc2VudGluZWwtdG9rZW4=}
+    # what that CR names: base64("other-sentinel-token")
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: other-pull, namespace: kube-system}
+      data: {token: b3RoZXItc2VudGluZWwtdG9rZW4=, other-key: b3RoZXItc2VudGluZWwtdG9rZW4=}
+tests:
+  - it: the Vcluster is the platform's, whatever the CR names
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'other-pull|kube-system|other-broker-ns|other-key'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'other-pull|kube-system|other-broker-ns|other-key'}
+
+  - it: the host pull Secret holds the platform's token and no other
+    documentSelector: {path: metadata.name, value: acme-registry-pull}
+    asserts:
+      - equal: {path: data.token, value: cGxhdGZvcm0tc2VudGluZWwtdG9rZW4=}
