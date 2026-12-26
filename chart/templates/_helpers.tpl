@@ -1657,3 +1657,45 @@ is refused: nothing in this chart writes one, and guessing would drop an entry.
 {{-   printf "%s\ncomponentValuesUnset:\n  - %s\n" ($v | trimSuffix "\n") $path -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Instance names that are host names of the platform itself are refused to a new instance: an instance takes <instanceName>.<domain> and
+*.<instanceName>.<domain>. The list is the platform key reserved-host-names (comma separated host labels); absent or empty, the default below
+stands: the hosts of the platform's own components, www, mail and api. A value replaces the default. The name is compared with each entry as a
+whole, in lower case. An instance whose own Gateway (the one this release created: its name and Helm's release marks) already serves its host
+name is not refused. The Gateway is read only for a reserved name, and only in the release namespace.
+*/}}
+{{- define "selfservice-krateo.hostNameGuard" -}}
+{{- $root := . -}}
+{{- $p := dict -}}
+{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" $root) "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $list := include "selfservice-krateo.platformKey" (list $root $p "reserved-host-names") | default "authn,snowplow,sse,krateo-sse-proxy,frontend,portal,grafana,keycloak,keycloak-service,identity-lifecycle-intake,krateo-agent-gateway,llm,www,mail,api" -}}
+{{- $reserved := false -}}
+{{- range splitList "," $list -}}
+{{-   $r := trim . -}}
+{{-   if $r -}}
+{{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $r) -}}
+{{-       fail "selfservice-platform key reserved-host-names must be a comma separated list of host labels: lower-case letters, digits and -" -}}
+{{-     end -}}
+{{-     if eq $r (lower $root.Values.instanceName) -}}{{- $reserved = true -}}{{- end -}}
+{{-   end -}}
+{{- end -}}
+{{- if $reserved -}}
+{{-   $holds := false -}}
+{{-   $ns := $root.Release.Namespace -}}
+{{-   $base := include "selfservice-krateo.portalHost" $root | lower -}}
+{{-   range (lookup "gateway.networking.k8s.io/v1" "Gateway" $ns "").items | default list -}}
+{{-     $marks := .metadata.annotations | default dict -}}
+{{-     if and (eq .metadata.name (include "selfservice-krateo.edgeGateway" $root)) (eq (index $marks "meta.helm.sh/release-name" | default "") $root.Release.Name) (eq (index $marks "meta.helm.sh/release-namespace" | default "") $ns) -}}
+{{-       range ((.spec | default dict).listeners | default list) -}}
+{{-         if eq (lower (.hostname | default "")) $base -}}{{- $holds = true -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   if not $holds -}}
+{{-     fail "an instance whose host name is already in use on the platform is refused: the platform reserves this instanceName, choose another one" -}}
+{{-   end -}}
+{{- end -}}
+{{- end -}}

@@ -1,0 +1,1069 @@
+# JSON is YAML. The fake cluster stores an object under the plural it guesses from the kind, which for Gateway is "gatewaies".
+{
+ "suite": "a new instance is refused a host name that is already in use",
+ "templates": [
+  "templates/ingress.yaml"
+ ],
+ "set": {
+  "childAdmin.username": "a",
+  "childKrateo.ingress.domain": "cmp.example.test",
+  "childKrateo.ingress.clusterIssuer": "issuer"
+ },
+ "kubernetesProvider": {
+  "scheme": {
+   "v1/ConfigMap": {
+    "gvr": {
+     "version": "v1",
+     "resource": "configmaps"
+    },
+    "namespaced": true
+   },
+   "v1/Namespace": {
+    "gvr": {
+     "version": "v1",
+     "resource": "namespaces"
+    },
+    "namespaced": false
+   },
+   "gateway.networking.k8s.io/v1/Gateway": {
+    "gvr": {
+     "group": "gateway.networking.k8s.io",
+     "version": "v1",
+     "resource": "gatewaies"
+    },
+    "namespaced": true
+   }
+  },
+  "objects": [
+   {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+     "name": "tenant-acme",
+     "creationTimestamp": "2026-11-01T00:00:00Z"
+    }
+   },
+   {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+     "name": "tenant-api",
+     "creationTimestamp": "2026-11-01T00:00:00Z"
+    }
+   },
+   {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+     "name": "tenant-api2",
+     "creationTimestamp": "2026-11-01T00:00:00Z"
+    }
+   },
+   {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+     "name": "tenant-authn",
+     "creationTimestamp": "2026-11-01T00:00:00Z"
+    }
+   },
+   {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+     "name": "tenant-intranet",
+     "creationTimestamp": "2026-11-01T00:00:00Z"
+    }
+   },
+   {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+     "name": "tenant-keycloak",
+     "creationTimestamp": "2026-11-01T00:00:00Z"
+    }
+   },
+   {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+     "name": "tenant-llm",
+     "creationTimestamp": "2026-11-01T00:00:00Z"
+    }
+   },
+   {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+     "name": "tenant-mail",
+     "creationTimestamp": "2026-11-01T00:00:00Z"
+    }
+   },
+   {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+     "name": "tenant-portal",
+     "creationTimestamp": "2026-11-01T00:00:00Z"
+    }
+   },
+   {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+     "name": "tenant-snowplow",
+     "creationTimestamp": "2026-11-01T00:00:00Z"
+    }
+   },
+   {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+     "name": "tenant-www",
+     "creationTimestamp": "2026-11-01T00:00:00Z"
+    }
+   }
+  ]
+ },
+ "tests": [
+  {
+   "it": "an ordinary name renders",
+   "set": {
+    "instanceName": "acme"
+   },
+   "release": {
+    "name": "acme",
+    "namespace": "tenant-acme"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "containsDocument": {
+      "apiVersion": "cert-manager.io/v1",
+      "kind": "Certificate",
+      "name": "acme-ingress",
+      "any": true
+     }
+    }
+   ]
+  },
+  {
+   "it": "a name that only begins like a reserved one renders",
+   "set": {
+    "instanceName": "api2"
+   },
+   "release": {
+    "name": "api2",
+    "namespace": "tenant-api2"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "containsDocument": {
+      "apiVersion": "cert-manager.io/v1",
+      "kind": "Certificate",
+      "name": "api2-ingress",
+      "any": true
+     }
+    }
+   ]
+  },
+  {
+   "it": "authn is refused by default",
+   "set": {
+    "instanceName": "authn"
+   },
+   "release": {
+    "name": "authn",
+    "namespace": "tenant-authn"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
+   "it": "snowplow is refused by default",
+   "set": {
+    "instanceName": "snowplow"
+   },
+   "release": {
+    "name": "snowplow",
+    "namespace": "tenant-snowplow"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
+   "it": "keycloak is refused by default",
+   "set": {
+    "instanceName": "keycloak"
+   },
+   "release": {
+    "name": "keycloak",
+    "namespace": "tenant-keycloak"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
+   "it": "portal is refused by default",
+   "set": {
+    "instanceName": "portal"
+   },
+   "release": {
+    "name": "portal",
+    "namespace": "tenant-portal"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
+   "it": "llm is refused by default",
+   "set": {
+    "instanceName": "llm"
+   },
+   "release": {
+    "name": "llm",
+    "namespace": "tenant-llm"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
+   "it": "www is refused by default",
+   "set": {
+    "instanceName": "www"
+   },
+   "release": {
+    "name": "www",
+    "namespace": "tenant-www"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
+   "it": "mail is refused by default",
+   "set": {
+    "instanceName": "mail"
+   },
+   "release": {
+    "name": "mail",
+    "namespace": "tenant-mail"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
+   "it": "api is refused by default",
+   "set": {
+    "instanceName": "api"
+   },
+   "release": {
+    "name": "api",
+    "namespace": "tenant-api"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
+   "it": "the key replaces the default list",
+   "set": {
+    "instanceName": "intranet"
+   },
+   "release": {
+    "name": "intranet",
+    "namespace": "tenant-intranet"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer",
+       "reserved-host-names": "intranet, shop"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
+   "it": "a name of the default list is free when the key does not name it",
+   "set": {
+    "instanceName": "api"
+   },
+   "release": {
+    "name": "api",
+    "namespace": "tenant-api"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer",
+       "reserved-host-names": "intranet"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "containsDocument": {
+      "apiVersion": "cert-manager.io/v1",
+      "kind": "Certificate",
+      "name": "api-ingress",
+      "any": true
+     }
+    }
+   ]
+  },
+  {
+   "it": "an empty key leaves the default list",
+   "set": {
+    "instanceName": "api"
+   },
+   "release": {
+    "name": "api",
+    "namespace": "tenant-api"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer",
+       "reserved-host-names": ""
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
+   "it": "an instance that already serves its host name is not refused",
+   "set": {
+    "instanceName": "api"
+   },
+   "release": {
+    "name": "api",
+    "namespace": "tenant-api"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "api-edge",
+       "namespace": "tenant-api",
+       "annotations": {
+        "meta.helm.sh/release-name": "api",
+        "meta.helm.sh/release-namespace": "tenant-api"
+       }
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "api.cmp.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "containsDocument": {
+      "apiVersion": "cert-manager.io/v1",
+      "kind": "Certificate",
+      "name": "api-ingress",
+      "any": true
+     }
+    }
+   ]
+  },
+  {
+   "it": "a Gateway of the same name without Helm's release marks exempts nothing",
+   "set": {
+    "instanceName": "api"
+   },
+   "release": {
+    "name": "api",
+    "namespace": "tenant-api"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "api-edge",
+       "namespace": "tenant-api"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "api.cmp.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
+   "it": "a Gateway of the same name that another release owns exempts nothing",
+   "set": {
+    "instanceName": "api"
+   },
+   "release": {
+    "name": "api",
+    "namespace": "tenant-api"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "api-edge",
+       "namespace": "tenant-api",
+       "annotations": {
+        "meta.helm.sh/release-name": "other",
+        "meta.helm.sh/release-namespace": "tenant-api"
+       }
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "api.cmp.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "already in use on the platform is refused"
+     }
+    }
+   ]
+  },
+  {
+   "it": "a list that is not a list of host labels stops the render",
+   "set": {
+    "instanceName": "acme"
+   },
+   "release": {
+    "name": "acme",
+    "namespace": "tenant-acme"
+   },
+   "kubernetesProvider": {
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "selfservice-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "ingress-domain": "cmp.example.test",
+       "os-interface": "internal",
+       "underlay-mtu": "1460",
+       "cluster-issuer": "issuer",
+       "reserved-host-names": "www mail"
+      }
+     },
+     {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "Gateway",
+      "metadata": {
+       "name": "placeholder",
+       "namespace": "elsewhere"
+      },
+      "spec": {
+       "listeners": [
+        {
+         "name": "l0",
+         "hostname": "x.example.test"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "comma separated list of host labels"
+     }
+    }
+   ]
+  }
+ ]
+}
