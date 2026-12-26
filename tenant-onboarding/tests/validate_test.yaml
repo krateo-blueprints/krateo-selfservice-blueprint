@@ -91,6 +91,89 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "wildcard tenantRole.compositionResources replaces"}
 
+  # tenantRole.refusedCompositionResources: kinds a tenant Role may not write
+  - it: the allowed default kind passes beside the refused list (planted control)
+    set: {tenantRole: {compositionResources: [selfservicekrateoes, webapps]}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: vclusters in tenantRole.compositionResources is refused
+    set: {tenantRole: {compositionResources: [selfservicekrateoes, vclusters]}}
+    asserts:
+      - failedTemplate: {errorPattern: 'compositionResources lists a kind a tenant Role may not write'}
+  - it: a role.rules entry that writes vclusters is refused
+    set:
+      role:
+        rules:
+          - apiGroups: [composition.krateo.io]
+            resources: [vclusters]
+            verbs: [get, create]
+    asserts:
+      - failedTemplate: {errorPattern: 'role.rules grants a write verb on a kind a tenant Role may not write'}
+  - it: openstacks in tenantRole.compositionResources is refused
+    set: {tenantRole: {compositionResources: [selfservicekrateoes, openstacks]}}
+    asserts:
+      - failedTemplate: {errorPattern: 'compositionResources lists a kind a tenant Role may not write'}
+  - it: a role.rules entry that writes openstacks is refused
+    set:
+      role:
+        rules:
+          - apiGroups: [composition.krateo.io]
+            resources: [openstacks]
+            verbs: [get, create]
+    asserts:
+      - failedTemplate: {errorPattern: 'role.rules grants a write verb on a kind a tenant Role may not write'}
+  - it: novas in tenantRole.compositionResources is refused
+    set: {tenantRole: {compositionResources: [selfservicekrateoes, novas]}}
+    asserts:
+      - failedTemplate: {errorPattern: 'compositionResources lists a kind a tenant Role may not write'}
+  - it: a role.rules entry that writes novas is refused
+    set:
+      role:
+        rules:
+          - apiGroups: [composition.krateo.io]
+            resources: [novas]
+            verbs: [get, create]
+    asserts:
+      - failedTemplate: {errorPattern: 'role.rules grants a write verb on a kind a tenant Role may not write'}
+  - it: a subresource of a refused kind, under apiGroups "*", is refused in role.rules
+    set:
+      role:
+        rules:
+          - apiGroups: ["*"]
+            resources: [vclusters/status]
+            verbs: [patch]
+    asserts:
+      - failedTemplate: {errorPattern: 'role.rules grants a write verb on a kind a tenant Role may not write'}
+  - it: reading a refused kind in role.rules passes
+    set:
+      role:
+        rules:
+          - apiGroups: [composition.krateo.io]
+            resources: [vclusters, openstacks, novas]
+            verbs: [get, list, watch]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the refused list is a setting, another list refuses its own kinds
+    set: {tenantRole: {compositionResources: [webapps], refusedCompositionResources: [webapps]}}
+    asserts:
+      - failedTemplate: {errorPattern: 'compositionResources lists a kind a tenant Role may not write'}
+  - it: an empty refused list, written out, refuses nothing
+    set: {tenantRole: {compositionResources: [vclusters], refusedCompositionResources: []}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: a removed refused list fails the render, naming it
+    set: {tenantRole: {refusedCompositionResources: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "tenantRole.refusedCompositionResources is required"}
+  - it: the refusal of a refused kind uses the organization wording
+    set: {tenancy: {word: organization}, tenantRole: {compositionResources: [vclusters]}}
+    asserts:
+      - failedTemplate: {errorPattern: "a kind an organization Role may not write"}
+  - it: a resourceQuota.overrides entry cannot name a kind (an override sizes quota only)
+    set: {resourceQuota: {overrides: {tenant-example: {vclusters: "1"}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "vclusters"}
+
   # resourceQuota.overrides (docs/tenant-onboarding.md, "Per-tenant quota")
   - it: a valid override passes (planted control for the refusals below)
     set: {resourceQuota: {overrides: {tenant-example: {requests.memory: 32Gi, requests.cpu: "20", persistentvolumeclaims: "16", pods: "160"}}}}
