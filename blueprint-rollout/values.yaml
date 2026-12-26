@@ -114,3 +114,10 @@ definitionGuard:
   exemptUsers: []
   # The API server's wait for the policy (failurePolicy Fail): a delete that takes longer fails.
   timeoutSeconds: 10
+
+# This cluster enforces closed blueprints: the blueprint-close chart is installed in mode records (it refuses a NEW application of a blueprint whose record says
+# install.state removed, rule 72), and the record guard refuses a new approval on a removed blueprint (rule 73). OFF by default. On, this chart (a) renders rule 73
+# into the record guard, (b) lists 72 and 73 in settings activeRules and writes installRules, and (c) refuses to render when blueprint-close's binding is not in
+# the cluster, so the portal never offers "Install for tenants" for a decision that nothing acts on.
+blueprintClose:
+  enabled: false
