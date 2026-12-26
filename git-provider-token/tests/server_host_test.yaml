@@ -17,7 +17,7 @@ tests:
     asserts:
       - equal: {path: spec.target.template.metadata.annotations, value: {git.krateo.io/server-host: github.com}}
       - equal: {path: spec.target.template.data, value: {token: "{{ .token }}"}}
-      - notExists: {path: spec.target.template.metadata.labels}
+      - equal: {path: 'spec.target.template.metadata.labels["git.krateo.io/credential"]', value: "true"}
   - it: several exact hosts, a port only where it is not the default
     set: {serverHost: "git.example.org,git.example.org:8443,github.com"}
     documentSelector: {path: metadata.name, value: git-token}
@@ -26,7 +26,7 @@ tests:
   - it: the key ExternalSecret and the generator are not annotated
     documentSelector: {path: metadata.name, value: git-token-app-key}
     asserts:
-      - notExists: {path: spec.target.template}
+      - notExists: {path: spec.target.template.metadata.annotations}
   - it: a wildcard is refused
     set: {serverHost: "*.example.org"}
     asserts:
