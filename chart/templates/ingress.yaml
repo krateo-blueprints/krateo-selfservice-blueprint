@@ -45,6 +45,7 @@ Original note: under vcluster the host-side pod
 {{- with .Values.childKrateo.ingress.domain }}
 {{- $domain := . -}}
 {{- $tenant := required "instanceName is required when childKrateo.ingress.domain is set" $.Values.instanceName -}}
+{{- include "selfservice-krateo.hostNameGuard" $ }}
 {{- $issuer := required "childKrateo.ingress.clusterIssuer is required when ingress.domain is set" $.Values.childKrateo.ingress.clusterIssuer -}}
 {{- $gwClass := $.Values.childKrateo.ingress.gatewayClassName -}}
 {{- $ns := $.Release.Namespace -}}
