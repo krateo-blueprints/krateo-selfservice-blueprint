@@ -29,6 +29,21 @@ jobs:
       contents: read
     uses: krateo-blueprints/charts/.github/workflows/pinned-uses.yaml@70095ab05f1c5dc6c8dd39d0b1fdbbc7382a841c # 1.4.3
 
+  # A workflow file that does not parse never runs, and no pull request check says so (hack/check-workflows-parse.rb).
+  # The planted control proves the check refuses such a file.
+  workflow-files:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Every workflow file parses and has its triggers and jobs
+        run: |
+          ruby hack/check-workflows-parse.rb --self-test
+          ruby hack/check-workflows-parse.rb
+
   # Docker Hub's anonymous pull limit answers 429 on shared runner IPs. Every image CI pulls is written as
   # mirror.gcr.io/<hub path>:<tag>@sha256:<digest> (Google's public mirror, the digest Docker Hub serves for the tag), which also
   # covers images that containerd inside a kind node pulls. This job refuses a bare or docker.io reference. The chart-images
@@ -443,6 +458,7 @@ jobs:
           helm unittest git-provider-token
           helm unittest blueprint-contract
           helm unittest blueprint-rollout
+          helm unittest blueprint-close
           helm unittest blueprint-sandbox
           helm unittest tenant-onboarding
           helm unittest user-layouts
@@ -654,6 +670,19 @@ jobs:
           set -euo pipefail
           # The checksum-verified CLI the tenant-onboarding step extracted.
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-contract/hack/kyverno-test.sh
+      # Authoritative. blueprint-close: strict lint of the enabled render, an empty default render, exactly one policy and one binding when enabled, no
+      # ClusterRole and no webhook (a native ValidatingAdmissionPolicy only).
+      - name: blueprint-close helm lint --strict and render
+        run: |
+          set -euo pipefail
+          helm lint --strict blueprint-close -f blueprint-close/ci/render-values.yaml
+          helm template blueprint-close blueprint-close > "$RUNNER_TEMP/bc-default.yaml"
+          if grep -q '^kind: ' "$RUNNER_TEMP/bc-default.yaml"; then echo "::error::blueprint-close renders objects with enabled at its default"; exit 1; fi
+          helm template blueprint-close blueprint-close -f blueprint-close/ci/render-values.yaml > "$RUNNER_TEMP/bc.yaml"
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/bc.yaml")" = 2 ]
+          [ "$(grep -cx 'kind: ValidatingAdmissionPolicy' "$RUNNER_TEMP/bc.yaml")" = 1 ]
+          [ "$(grep -cx 'kind: ValidatingAdmissionPolicyBinding' "$RUNNER_TEMP/bc.yaml")" = 1 ]
+          grep -q 'failurePolicy: Fail' "$RUNNER_TEMP/bc.yaml"
       # Authoritative. blueprint-rollout: strict lint, and a plain render that yields exactly the
       # two ValidatingPolicies, the settings ConfigMap, the record Namespace and the approver RBAC (2 Roles and 2
       # RoleBindings for the one default group, none in a namespace the chart does not create), and never a ClusterRole or ClusterRoleBinding. RBAC for Kyverno's

@@ -1,0 +1,88 @@
+{{- /*
+Blueprint close (README.md). Rendered only with enabled: true. enforce: false keeps the policy and the binding with validationActions [Audit] (a refusal is only written to the audit
+annotations of the API server): the way to switch it off.
+
+One native ValidatingAdmissionPolicy and its binding. It matches CREATE of every resource of the group composition.krateo.io and nothing else: an update,
+a status write (a subresource is not matched by resources "*"), a delete and every other group never reach it. A create is refused when a parameter object
+says its blueprint is closed (rule 72). failurePolicy Fail: the policy runs inside the API server, no service can be away; what is left is an error in an
+expression, which the expressions below cannot have: every read of a parameter is guarded (no data at all, binaryData only, missing keys, empty values).
+
+The parameters: the binding reads every ConfigMap of ONE namespace (paramRef selector {}), and parameterNotFoundAction Allow means an empty or missing
+namespace closes nothing.
+  mode records  recordNamespace: a parameter counts only while its name starts with recordPrefix (the objects the record guard protects), its
+                install.state is removed and its chart.resource is the plural of the object being created.
+  mode closed   closedNamespace: a parameter counts when its data names the plural with the value closed.
+
+Never refused: coreProviderUser, the controllers' accounts (controllerNamespace, anchored pattern) and exemptUsers, so core-provider's own writes and an
+application that holds another blueprint keep working. Every other account is refused, cluster-admin included, and a dry run is refused like the real
+request (admission runs for both).
+*/ -}}
+{{- if .Values.enabled }}
+{{- if not .Values.coreProviderUser }}{{ fail "blueprint-close: coreProviderUser is required when enabled (the account core-provider runs as: kubectl -n <controllerNamespace> get deploy <core-provider> -o jsonpath='{.spec.template.spec.serviceAccountName}', then system:serviceaccount:<namespace>:<name>)" }}{{- end }}
+{{- if eq .Values.mode "records" }}
+{{- if lookup "v1" "Namespace" "" "default" }}
+{{- $guard := lookup "policies.kyverno.io/v1" "ValidatingPolicy" "" "krateo-blueprint-record" }}
+{{- $rules := 0 }}
+{{- if $guard }}{{- $rules = (index ($guard.metadata.annotations | default dict) "blueprints.krateo.io/install-rules" | default "0" | atoi) }}{{- end }}
+{{- if lt $rules 1 }}{{ fail "blueprint-close: mode records needs blueprint-rollout's record guard in the cluster with its install rules (the annotation blueprints.krateo.io/install-rules on ValidatingPolicy krateo-blueprint-record, 1 or higher): install or upgrade blueprint-rollout first" }}{{- end }}
+{{- end }}
+{{- end }}
+{{- $ns := ternary .Values.recordNamespace .Values.closedNamespace (eq .Values.mode "records") }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-blueprint-close
+  annotations:
+    blueprints.krateo.io/close-rules: "72"
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [composition.krateo.io]
+        apiVersions: ["*"]
+        operations: [CREATE]
+        resources: ["*"]
+  matchConditions:
+    - name: not-exempt
+      expression: >-
+        !(request.userInfo.username in {{ include "blueprint-close.exactUsers" . }})
+        && !request.userInfo.username.matches({{ include "blueprint-close.controllerRegex" . | toJson }})
+  validations:
+    - reason: Forbidden
+      message: {{ include "blueprint-close.refusal" . | quote }}
+{{- if eq .Values.mode "records" }}
+      expression: >-
+        !(params != null && has(params.data)
+        && params.metadata.name.startsWith({{ .Values.recordPrefix | toJson }})
+        && 'install.state' in params.data && params.data['install.state'] == 'removed'
+        && 'chart.resource' in params.data && params.data['chart.resource'] == request.resource.resource)
+{{- else }}
+      expression: >-
+        !(params != null && has(params.data)
+        && request.resource.resource in params.data && params.data[request.resource.resource] == 'closed')
+{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-blueprint-close
+spec:
+  policyName: krateo-blueprint-close
+  validationActions: {{ ternary "[Deny]" "[Audit]" .Values.enforce }}
+  paramRef:
+    namespace: {{ $ns }}
+    selector: {}
+    parameterNotFoundAction: Allow
+{{- if and (eq .Values.mode "closed") .Values.createClosedNamespace }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.closedNamespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+{{- end }}
+{{- end }}
