@@ -304,7 +304,7 @@ kubernetesProvider:
 tests:
   - it: refuses a host namespace that is not tenant-<owner>
     asserts:
-      - failedTemplate: {errorPattern: 'host namespace must be tenant-<owner>: order this platform'}
+      - failedTemplate: {errorPattern: 'host namespace must be tenant-<owner>, order this platform'}
 
 ---
 suite: log shipper key absent, namespace missing (log-shipper.yaml)

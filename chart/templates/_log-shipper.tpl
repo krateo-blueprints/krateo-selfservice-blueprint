@@ -68,7 +68,7 @@ Used by log-shipper.yaml and networkpolicy.yaml.
 {{-   $shipperNs := "krateo-tenant-logs" -}}
 {{-   $ns := .Release.Namespace -}}
 {{-   if not (hasPrefix "tenant-" $ns) -}}
-{{-     fail "log shipper: the host namespace must be tenant-<owner>: order this platform in a namespace of that shape" -}}
+{{-     fail "log shipper: the host namespace must be tenant-<owner>, order this platform in a namespace of that shape" -}}
 {{-   end -}}
 {{-   $version := (.Values.logShipper).compositionVersion | default "" -}}
 {{-   if not (regexMatch "^v[0-9]+-[0-9]+-[0-9]+$" $version) -}}

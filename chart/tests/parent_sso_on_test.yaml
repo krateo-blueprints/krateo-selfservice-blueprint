@@ -216,7 +216,7 @@ tests:
     template: templates/vcluster.yaml
     release: {name: dev, namespace: acme}
     asserts:
-      - failedTemplate: {errorPattern: 'host namespace must be tenant-<owner>: order this platform'}
+      - failedTemplate: {errorPattern: 'host namespace must be tenant-<owner>'}
 
   - it: keeps tenant a's instance b-c apart from tenant a-b's instance c (group)
     template: templates/parent-sso.yaml
