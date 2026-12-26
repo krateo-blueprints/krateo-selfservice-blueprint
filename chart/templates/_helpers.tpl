@@ -245,20 +245,34 @@ entry or a stray comma is refused. An entry that matches no tenant is not an err
 */}}
 {{- define "selfservice-krateo.tenantList" -}}
 {{- $key := index . 2 -}}
-{{- $raw := include "selfservice-krateo.platformKey" . | trim -}}
+{{- $withUid := and (gt (len .) 3) (eq (index . 3) "withUid") -}}
+{{- $raw := include "selfservice-krateo.platformKey" (list (index . 0) (index . 1) $key) | trim -}}
 {{- $set := hasKey (index . 1) $key -}}
 {{- $out := list -}}
+{{- $entries := list -}}
+{{- $n := 0 -}}
 {{- if $raw -}}
 {{-   range $e := splitList "," $raw -}}
+{{-     $n = add1 $n -}}
 {{-     $e = trim $e -}}
+{{-     $uid := "" -}}
+{{-     if and $withUid (contains "/" $e) -}}
+{{-       $bound := splitList "/" $e -}}
+{{-       if or (ne (len $bound) 2) (not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" (index $bound 1))) -}}
+{{-         fail (printf "entry %d of %s in krateo-system/selfservice-platform is not <owner>.<instance> or <owner>.<instance>/<namespace uid> (after the slash goes the UID of the customer's namespace, lower-case hex, 8-4-4-4-12)" (int $n) $key) -}}
+{{-       end -}}
+{{-       $e = index $bound 0 -}}
+{{-       $uid = index $bound 1 -}}
+{{-     end -}}
 {{-     $parts := splitList "." $e -}}
 {{-     if or (ne (len $parts) 2) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 0))) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 1))) (gt (len (index $parts 0)) 56) (gt (len (index $parts 1)) 40) -}}
 {{-       fail (printf "krateo-system/selfservice-platform %s: an entry must be <owner>.<instance>: two DNS labels (a-z, 0-9, -) joined by one dot, the owner of at most 56 characters and the instance of at most 40; empty entries and stray commas are refused" $key) -}}
 {{-     end -}}
 {{-     $out = append $out $e -}}
+{{-     $entries = append $entries (dict "name" $e "uid" $uid) -}}
 {{-   end -}}
 {{- end -}}
-{{- dict "set" $set "tenants" $out | toJson -}}
+{{- dict "set" $set "tenants" $out "entries" $entries | toJson -}}
 {{- end -}}
 
 {{/*
@@ -1527,12 +1541,30 @@ is refused, naming the key. Returns the line "keystoneImage: <ref>\n" for the re
 {{- end -}}
 
 {{/*
+"true" when this customer is listed, else empty. Called as (list $ <the "entries" of selfservice-krateo.tenantList called with "withUid" for the platform key
+llm-external-models-tenants or llm-external-speech-tenants> "<uid of the customer's namespace, or empty when it is not known>"). An entry is <owner>.<instance> (any namespace of that name) or
+<owner>.<instance>/<namespace uid> (the entry is bound to one namespace: it lists the customer only while its namespace has that UID). An entry with a UID never lists a customer whose namespace UID is not known (a render without a cluster, lookups that do not answer). The
+entry is parsed by selfservice-krateo.tenantList, which refuses a malformed one by its position, never by its text.
+*/}}
+{{- define "selfservice-krateo.llmListed" -}}
+{{- $name := include "selfservice-krateo.tenantName" (index . 0) -}}
+{{- $uid := index . 2 -}}
+{{- $listed := "" -}}
+{{- range $e := (index . 1) -}}
+{{-   if and (eq $e.name $name) (or (not $e.uid) (and $uid (eq $e.uid $uid))) -}}
+{{-     $listed = "true" -}}
+{{-   end -}}
+{{- end -}}
+{{- $listed -}}
+{{- end -}}
+
+{{/*
 The permissions a customer's LLM client key carries for outside models and outside speech, and the identity they are matched on, as ONE JSON object
 that both the key's metadata (the hash Secret, templates/vcluster.yaml) and the ConfigMap <namespace>-<cluster>-llm-permissions are built from, so the two
 always say the same. Fields appear only when they hold something:
   tenantUid       the UID of the customer's namespace on this platform (lookup of the Namespace). An upgrade that cannot read the namespace stops the render
                   (the lookups are not answering; an empty UID is never written). A render without a cluster (install, helm template) leaves the field out.
-  externalModels  "allowed" when the customer is listed in the platform key llm-external-models-tenants, else absent
+  externalModels  "allowed" when the customer is listed (selfservice-krateo.llmListed) in the platform key llm-external-models-tenants, else absent
   externalSpeech  "allowed" when the customer is listed in the platform key llm-external-speech-tenants, else absent
 The switches are platform keys of krateo-system/selfservice-platform (comma-separated <owner>.<instance>, parsed like agents-tenants), never a field of the
 customer's own object. Not listed, or the key absent: not allowed.
@@ -1552,11 +1584,10 @@ customer's own object. Not listed, or the key absent: not allowed.
 {{- else if .Release.IsUpgrade -}}
 {{-   fail (printf "refusing to render the LLM client key's permissions: this is an upgrade and the namespace %s cannot be read, so its UID is unknown and lookups are not answering. The next resync renders again." .Release.Namespace) -}}
 {{- end -}}
-{{- $name := include "selfservice-krateo.tenantName" . -}}
-{{- if has $name ((include "selfservice-krateo.tenantList" (list . $p "llm-external-models-tenants") | fromJson).tenants) -}}
+{{- if include "selfservice-krateo.llmListed" (list . (include "selfservice-krateo.tenantList" (list . $p "llm-external-models-tenants" "withUid") | fromJson).entries $uid) -}}
 {{-   $_ := set $out "externalModels" "allowed" -}}
 {{- end -}}
-{{- if has $name ((include "selfservice-krateo.tenantList" (list . $p "llm-external-speech-tenants") | fromJson).tenants) -}}
+{{- if include "selfservice-krateo.llmListed" (list . (include "selfservice-krateo.tenantList" (list . $p "llm-external-speech-tenants" "withUid") | fromJson).entries $uid) -}}
 {{-   $_ := set $out "externalSpeech" "allowed" -}}
 {{- end -}}
 {{- $out | toJson -}}
@@ -1573,6 +1604,17 @@ customer's own object. Not listed, or the key absent: not allowed.
 {{-   fail "selfservice-platform key llm-permissions-namespace must be one namespace name: lower-case letters, digits and -" -}}
 {{- end -}}
 {{- $v -}}
+{{- end -}}
+
+{{/*
+"true" when the namespace for the permissions ConfigMaps (selfservice-krateo.llmPermissionsNamespace) is KNOWN to be missing, else empty. Known means that
+lookups answer (the namespace of this release can be read) and the named namespace cannot be. Without an answering cluster (helm template, a CI render,
+lookups that do not work) nothing is known: empty, and the ConfigMap is rendered as before. The key's permissions (the hash Secret's metadata) do not
+depend on it; the ConfigMap appears on the first render after the namespace exists.
+*/}}
+{{- define "selfservice-krateo.llmPermissionsNamespaceMissing" -}}
+{{- $ns := include "selfservice-krateo.llmPermissionsNamespace" . -}}
+{{- if and $ns (lookup "v1" "Namespace" "" .Release.Namespace) (not (lookup "v1" "Namespace" "" $ns)) -}}true{{- end -}}
 {{- end -}}
 
 {{/*
