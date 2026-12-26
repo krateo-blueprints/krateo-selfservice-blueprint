@@ -42,6 +42,7 @@ keys:
   parent-sso-enabled: {type: boolean}
   parent-sso-issuer: {type: url}
   parent-sso-membership-by-id: {type: string}
+  parent-sso-admin-group: {type: string}
   parent-sso-realm: {type: string}
   parent-sso-step-up: {type: boolean}
   parent-sso-client-configuration: {type: object-name}

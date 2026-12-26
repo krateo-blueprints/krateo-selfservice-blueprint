@@ -242,7 +242,7 @@ GONE under vcluster's syncer.
 {{-     if semverCompare "<0.3.800-0" $ck.installer.version -}}
 {{-       fail "childKrateo.installer.version is below 0.3.800: with agents and parent SSO on, the child installer must declare agentgateway-policies.toolWriters.groups, or it prunes the key silently. Raise childKrateo.installer.version to 0.3.800 or later." -}}
 {{-     end -}}
-{{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml ($parentSSO.claimGroups | toJson) -}}
+{{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml (concat $parentSSO.claimGroups ($parentSSO.adminClaimGroups | default list) | toJson) -}}
 {{-   end -}}
 {{/* mcpServerSubjects.clickhouse-mcp-server.groups: the database tool admits only the administrators' groups
      (selfservice-krateo.customerAdminGroups, the list the platform status page and the service desk read too). The agentgateway-policies
@@ -1548,7 +1548,7 @@ adminTokenSecret:
      apply (acrValues [gold], maxAge 5m, sendMaxAge, ttl 15m). Only "off" is passed, so the values on
      the default path are unchanged. */}}
 {{- if $parentSSO -}}
-{{-   $ssoValues := dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" (concat $parentSSO.claimGroups ($parentSSO.tenantClaimGroups | default list)) "adminGroups" $parentSSO.claimGroups -}}
+{{-   $ssoValues := dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" (concat $parentSSO.claimGroups ($parentSSO.adminClaimGroups | default list) ($parentSSO.tenantClaimGroups | default list)) "adminGroups" (concat $parentSSO.claimGroups ($parentSSO.adminClaimGroups | default list)) -}}
 {{-   if eq $parentSSO.stepUp "false" -}}
 {{-     $_ := set $ssoValues "stepUp" (dict "enabled" false) -}}
 {{-   end -}}
@@ -1868,6 +1868,11 @@ metadata:
     {{- $console := include "selfservice-krateo.consoleState" . }}
     {{- if $console }}
     selfservice.krateo.io/console: {{ $console | quote }}
+    {{- end }}
+    {{- /* The owner's membership of the admin group, read live (parent-sso-admin-group "both"); numbers and words only. Absent while the key is off. */}}
+    {{- $adminState := include "selfservice-krateo.adminGroupState" . }}
+    {{- if $adminState }}
+    selfservice.krateo.io/admin-group: {{ $adminState | quote }}
     {{- end }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
