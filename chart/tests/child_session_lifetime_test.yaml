@@ -140,7 +140,7 @@ tests:
             child-session-lifetime: "soon"
     asserts:
       - failedTemplate:
-          errorPattern: "child-session-lifetime is .*: give a whole number of minutes or hours between 10m and 24h"
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
   - it: "9m is refused with a sentence"
     kubernetesProvider:
       scheme:
@@ -156,7 +156,7 @@ tests:
             child-session-lifetime: "9m"
     asserts:
       - failedTemplate:
-          errorPattern: "child-session-lifetime is .*: give a whole number of minutes or hours between 10m and 24h"
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
   - it: "25h is refused with a sentence"
     kubernetesProvider:
       scheme:
@@ -172,7 +172,7 @@ tests:
             child-session-lifetime: "25h"
     asserts:
       - failedTemplate:
-          errorPattern: "child-session-lifetime is .*: give a whole number of minutes or hours between 10m and 24h"
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
   - it: "1441m is refused with a sentence"
     kubernetesProvider:
       scheme:
@@ -188,7 +188,7 @@ tests:
             child-session-lifetime: "1441m"
     asserts:
       - failedTemplate:
-          errorPattern: "child-session-lifetime is .*: give a whole number of minutes or hours between 10m and 24h"
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
   - it: "0h is refused with a sentence"
     kubernetesProvider:
       scheme:
@@ -204,7 +204,7 @@ tests:
             child-session-lifetime: "0h"
     asserts:
       - failedTemplate:
-          errorPattern: "child-session-lifetime is .*: give a whole number of minutes or hours between 10m and 24h"
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
   - it: "1h30m is refused with a sentence"
     kubernetesProvider:
       scheme:
@@ -220,7 +220,7 @@ tests:
             child-session-lifetime: "1h30m"
     asserts:
       - failedTemplate:
-          errorPattern: "child-session-lifetime is .*: give a whole number of minutes or hours between 10m and 24h"
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
   - it: "3600 is refused with a sentence"
     kubernetesProvider:
       scheme:
@@ -236,7 +236,7 @@ tests:
             child-session-lifetime: "3600"
     asserts:
       - failedTemplate:
-          errorPattern: "child-session-lifetime is .*: give a whole number of minutes or hours between 10m and 24h"
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
   - it: "1H is refused with a sentence"
     kubernetesProvider:
       scheme:
@@ -252,7 +252,7 @@ tests:
             child-session-lifetime: "1H"
     asserts:
       - failedTemplate:
-          errorPattern: "child-session-lifetime is .*: give a whole number of minutes or hours between 10m and 24h"
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
   - it: "-1h is refused with a sentence"
     kubernetesProvider:
       scheme:
@@ -268,7 +268,7 @@ tests:
             child-session-lifetime: "-1h"
     asserts:
       - failedTemplate:
-          errorPattern: "child-session-lifetime is .*: give a whole number of minutes or hours between 10m and 24h"
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
   - it: "with telemetry and several tenants, one authn node with one env, and both settings stay"
     documentSelector: {path: kind, value: Vcluster}
     profile:
