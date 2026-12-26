@@ -68,10 +68,17 @@ role:
 # kind tenants create on the parent is the SelfserviceKrateo; the vcluster compositions beside it are created
 # by the composition controller, not by tenants. Rendered into the same Role as role.rules, so editing it
 # changes existing tenants' Roles on their next sign-in or background scan (docs/tenant-onboarding.md).
-# Validated: non-empty, unique, DNS-1123 plural names, no "*".
+# Validated: non-empty, unique, DNS-1123 plural names, no "*", nothing from refusedCompositionResources.
 tenantRole:
   compositionResources:
     - selfservicekrateoes
+  # Kinds a tenant Role may not write (resource plurals in composition.krateo.io). A platform setting: the render
+  # refuses a kind of this list in compositionResources and in a role.rules entry that writes it. [] refuses
+  # nothing and has to be written out; removing the key fails the render.
+  refusedCompositionResources:
+    - vclusters
+    - openstacks
+    - novas
 
 # A default request for containers that declare none (the quota rejects such pods otherwise).
 limitRange:

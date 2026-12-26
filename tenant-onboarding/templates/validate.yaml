@@ -59,6 +59,36 @@
 {{- if ne (len $kinds) (len (uniq $kinds)) }}
 {{- fail "tenantRole.compositionResources has a duplicate entry" }}
 {{- end }}
+{{- /*
+  tenantRole.refusedCompositionResources: kinds a tenant Role may not write, whichever of the two lists asks for them.
+  [] is a deliberate "refuse nothing"; a removed key is not.
+*/ -}}
+{{- if not (hasKey .Values.tenantRole "refusedCompositionResources") }}
+{{- fail "tenantRole.refusedCompositionResources is required: the composition kinds a tenant Role may not write (write [] to refuse none)" }}
+{{- end }}
+{{- $refused := .Values.tenantRole.refusedCompositionResources }}
+{{- if not (kindIs "slice" $refused) }}
+{{- fail "tenantRole.refusedCompositionResources must be a list of resource plurals" }}
+{{- end }}
+{{- range $r := $kinds }}
+{{- if has $r $refused }}
+{{- fail (printf "tenantRole.compositionResources lists %q, a kind a tenant Role may not write (tenantRole.refusedCompositionResources)" $r) }}
+{{- end }}
+{{- end }}
+{{- range $rule := .Values.role.rules }}
+{{- if or (has "composition.krateo.io" $rule.apiGroups) (has "*" $rule.apiGroups) }}
+{{- range $v := $rule.verbs }}
+{{- if has $v (list "create" "update" "patch" "delete" "deletecollection" "*") }}
+{{- range $r := $rule.resources }}
+{{- $kind := first (splitList "/" $r) }}
+{{- if has $kind $refused }}
+{{- fail (printf "role.rules grants a write verb on %q, a kind a tenant Role may not write (tenantRole.refusedCompositionResources)" $kind) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- /* A wildcard composition WRITE in role.rules would bypass the allow-list. */ -}}
 {{- range $rule := .Values.role.rules }}
 {{- if and (or (has "composition.krateo.io" $rule.apiGroups) (has "*" $rule.apiGroups)) (has "*" $rule.resources) }}

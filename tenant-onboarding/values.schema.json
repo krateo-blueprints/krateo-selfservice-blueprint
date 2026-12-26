@@ -128,6 +128,16 @@
             "maxLength": 63,
             "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
           }
+        },
+        "refusedCompositionResources": {
+          "type": "array",
+          "description": "Kinds (resource plurals in composition.krateo.io) a tenant Role may not write. The render refuses one of them in compositionResources and in a role.rules entry that writes it. An empty list refuses nothing.",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 63,
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+          }
         }
       }
     },
