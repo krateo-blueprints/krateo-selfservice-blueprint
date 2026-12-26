@@ -51,9 +51,10 @@ mutant() { # <name> <old> <new>
   if run "$d/native.yaml" "$d/previous.yaml" "$d"; then echo "FAIL  $name: SURVIVED (every case still passes)"; bad=$((bad+1)); else echo "ok    $name: killed"; fi
 }
 mutant "the gate shape is never refused"            '+ (!variables.gateOk' '+ (false && !variables.gateOk'
-mutant "the empty list is not accepted"             '^(\\[\\]|' '^('
+mutant "the empty list is not accepted"             'g == "[]" || (' 'false || ('
 mutant "the earlier key order is not accepted"     '\\{\"capability\":' '\\{\"capabilities\":'
-mutant "a list is not held to one key order"       '^(\\[\\]|' '^(\\[.*\\]|'
+mutant "a list is not held to one key order"       '? g.matches(' '? g.startsWith("[{") || g.matches('
+mutant "a gate of any length is matched"          'size(bytes(g)) <= 30000 && ' 'size(bytes(g)) <= 3000000 && '
 mutant "an approved gate may disappear"            '+ (!variables.isCreate && (variables.verChanged || variables.appChanged)' '+ (false && (variables.verChanged || variables.appChanged)'
 mutant "an approval may drop the gate"             '(variables.verChanged || variables.appChanged) && !(variables.old["approved.gate"]' 'variables.verChanged && !(variables.old["approved.gate"]'
 mutant "a submission may drop the gate"            '(variables.verChanged || variables.appChanged) && !(variables.old["approved.gate"]' 'variables.appChanged && !(variables.old["approved.gate"]'
