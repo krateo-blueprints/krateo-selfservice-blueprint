@@ -63,6 +63,8 @@ kubernetesProvider:
         parent-sso-enabled: "true"
         parent-sso-admin-group: "both"
         child-tenancy-tenants: alpha.dev
+        # tenants need full tenant isolation
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
         parent-sso-step-up-flow-alias: krateo-portal-stepup
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo
