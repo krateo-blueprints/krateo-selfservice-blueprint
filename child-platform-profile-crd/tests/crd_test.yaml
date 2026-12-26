@@ -4,6 +4,10 @@ suite: the ChildPlatformProfile CRD
 templates:
   - templates/crd.yaml
 tests:
+  - it: stays when the chart is removed, and the objects of its kind with it
+    asserts:
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+
   - it: is a cluster-scoped selfservice.krateo.io CRD named for the profile
     asserts:
       - isKind: {of: CustomResourceDefinition}

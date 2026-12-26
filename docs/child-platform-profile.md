@@ -39,6 +39,9 @@ Krateo convention, a sibling `-crd` chart pinned and deployed before the app cha
 then `child-platform-profile`, then any `SelfserviceKrateo`. `child-platform-profile` renders no CustomResourceDefinition, and
 CI (`hack/check-default-render.sh`, `helm unittest child-platform-profile`, `hack/crdgen-live.sh`) fails if it ever does.
 
+Removing `child-platform-profile-crd` keeps the definition and the profile (`helm.sh/resource-policy: keep`);
+installing it again under the same release name takes them over.
+
 ## How the blueprint reads it
 
 `chart/templates/_profile.tpl` reads the profile with an anchored `lookup`:

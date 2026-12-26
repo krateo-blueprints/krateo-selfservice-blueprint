@@ -1,12 +1,14 @@
 name: package-removal-kind
 
-# Live proof of what removing break-glass or announcements leaves behind, with helm and
+# Live proof of what removing break-glass, announcements or child-platform-profile(-crd) leaves behind, with helm and
 # through core-provider (hack/package-removal-test.sh says what it checks).
 on:
   pull_request:
     paths:
       - "break-glass/**"
       - "announcements/**"
+      - "child-platform-profile-crd/**"
+      - "child-platform-profile/**"
       - "hack/package-removal-test.sh"
       - ".github/workflows/package-removal-kind.yaml"
   workflow_dispatch:
