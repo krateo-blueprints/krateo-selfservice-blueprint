@@ -296,7 +296,10 @@ tests:
       # the shape of one entry, keys alphabetical; the earlier order (capability first) is no longer the shape
       - matchRegex:
           path: spec.variables[?(@.name == "gateReady")].expression
-          pattern: '"acr".*"capability".*"covers".*"label".*"operations"'
+          pattern: 'acr.{1,80}capability.{1,80}covers.+label.+operations'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "gateReady")].expression
+          pattern: 'capability.{1,80}acr'
       - matchRegex:
           path: spec.variables[?(@.name == "verChanged")].expression
           pattern: 'variables\.gateChanged'
