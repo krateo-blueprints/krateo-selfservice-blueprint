@@ -22,6 +22,9 @@
 set -euo pipefail
 eso_ver=2.14.0
 here="$(cd "$(dirname "$0")/.." && pwd)"
+# The commit whose chart is installed first. Checked before anything is created: without it there is nothing to update from.
+OLD_REF="${OLD_REF:-b987e068e1bd16c45c6847772296a835c7b9e892}"
+git -C "$here" cat-file -e "$OLD_REF^{commit}" 2>/dev/null || { echo "FAIL: OLD_REF $OLD_REF is not a commit of this checkout (a shallow clone, or a wrong id): the update from the earlier chart can't be tested"; exit 1; }
 cluster="gpt-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
 trap 'kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
@@ -45,8 +48,7 @@ helm upgrade --install external-secrets oci://ghcr.io/external-secrets/charts/ex
 ok "ESO $eso_ver is up"
 
 # --- 2. the chart, rendered with placeholder identifiers: as it was at OLD_REF (before it labels its Secrets) and as it is here -----
-OLD_REF="${OLD_REF:-b987e06811d24d53e79dfc4e19a0d27c8fbc69fb}"
-mkdir -p "$work/old"; git -C "$here" archive "$OLD_REF" git-provider-token | tar -x -C "$work/old"
+mkdir -p "$work/old"; git -C "$here" archive -o "$work/old.tar" "$OLD_REF" git-provider-token; tar -x -C "$work/old" -f "$work/old.tar"
 render() { # chart directory, output file, extra helm arguments
   local dir="$1" out="$2"; shift 2
   sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$dir/Chart.yaml"; rm -f "$dir/Chart.yaml.bak"
