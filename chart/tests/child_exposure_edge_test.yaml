@@ -35,10 +35,10 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^exposure:\n  type: Gateway$"
+          pattern: "(?m)^exposure:\n  type: \"Gateway\"$"
   - it: without an edge the configured public type is unchanged
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^exposure:\n  type: LoadBalancer$"
+          pattern: "(?m)^exposure:\n  type: \"LoadBalancer\"$"

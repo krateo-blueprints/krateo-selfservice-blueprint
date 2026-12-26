@@ -169,7 +169,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "    chart: krateo-auth-basic\\nfeatures:"
+          pattern: "    chart: \"krateo-auth-basic\"\\nfeatures:"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "name: (web|api)\\n"

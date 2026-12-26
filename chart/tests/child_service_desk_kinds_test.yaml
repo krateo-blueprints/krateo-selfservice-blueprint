@@ -98,7 +98,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
-          pattern: "kind: Job\\nmetadata:\\n  name: zendesk-verify-4242\\n  namespace: krateo-system\\n"
+          pattern: "kind: Job\\nmetadata:\\n  name: \"zendesk-verify-4242\"\\n  namespace: \"krateo-system\"\\n"
       - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: 'name: REQUEST_ID, value: "4242"'
@@ -192,7 +192,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
-          pattern: "name: zendesk-verify-4242"
+          pattern: "name: \"zendesk-verify-4242\""
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: "history: |history:\\n"
