@@ -578,6 +578,63 @@ trial-reaper reads spend by the same label, so the two always agree.
 {{- end -}}
 
 {{/*
+For every object this chart writes OUTSIDE the customer's namespace: the metadata lines that make that namespace its owner, so the cluster's
+garbage collector removes the object once the namespace is gone. A namespaced object may have a cluster-scoped owner. Neither `controller` nor
+`blockOwnerDeletion: true`: setting it needs no right on the namespace. The uid makes it the namespace of THIS customer: a later one of the
+same name does not keep the object. hack/check-outside-namespace.py refuses a template that leaves it out.
+
+Argument: (list $ <apiVersion> <kind> <namespace> <name> <the object's own annotations, a dict>). Use it under `metadata:` with `nindent 2`;
+it writes `annotations:` as well, so the caller writes none of its own.
+
+The case of a namespace lookup that answers EMPTY is handled here and nowhere else. Helm answers so for "not found" and for a render with
+no cluster; a REFUSED read stops the render instead. Then the reference the live object already carries is kept (Helm would otherwise remove
+it); with no live reference none is written, never an empty or partial one, the render goes on and an annotation says so.
+*/}}
+{{- define "selfservice-krateo.ownedByNamespace" -}}
+{{- $root := index . 0 -}}
+{{- $av := index . 1 -}}
+{{- $kind := index . 2 -}}
+{{- $ns := index . 3 -}}
+{{- $objName := index . 4 -}}
+{{- $ann := deepCopy (index . 5) -}}
+{{- $own := $root.Release.Namespace -}}
+{{- $uid := "" -}}
+{{- with (lookup "v1" "Namespace" "" $own) -}}
+{{-   $uid = .metadata.uid | default "" | toString -}}
+{{- end -}}
+{{- $uids := list -}}
+{{- if $uid -}}
+{{-   $uids = list $uid -}}
+{{- else if or (not (contains "/" $av)) ($root.Capabilities.APIVersions.Has (printf "%s/%s" $av $kind)) -}}
+{{-   $live := lookup $av $kind $ns $objName -}}
+{{-   if $live -}}
+{{-     range ($live.metadata.ownerReferences | default list) -}}
+{{-       if and (eq (.kind | default "") "Namespace") (eq (.apiVersion | default "") "v1") (eq (.name | default "") $own) .uid -}}
+{{-         $uids = append $uids .uid -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- if not $uids -}}
+{{-   $_ := set $ann "selfservice.krateo.io/namespace-owner" "not set: the customer's namespace could not be read" -}}
+{{- end -}}
+{{- with $ann -}}
+annotations:
+{{- toYaml . | nindent 2 }}
+{{- end -}}
+{{- if $uids }}
+ownerReferences:
+{{- range $uids }}
+  - apiVersion: v1
+    kind: Namespace
+    name: {{ $own | quote }}
+    uid: {{ . | quote }}
+    blockOwnerDeletion: false
+{{- end }}
+{{- end -}}
+{{- end -}}
+
+{{/*
 When the tenant's trial ends, or nothing when the tenant is not on a trial. Computed exactly as
 the trial-reaper computes the deadline it enforces: the namespace's creationTimestamp + the
 namespace annotation trial.krateo.io/duration-hours, else the admin's per-tenant override

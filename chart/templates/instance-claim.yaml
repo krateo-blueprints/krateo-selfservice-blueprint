@@ -13,6 +13,7 @@ kind: ConfigMap
 metadata:
   name: {{ $claim }}
   namespace: {{ $brokerNs }}
+  {{- include "selfservice-krateo.ownedByNamespace" (list . "v1" "ConfigMap" $brokerNs $claim (dict)) | nindent 2 }}
   labels:
     krateo.io/purpose: instance-claim
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
