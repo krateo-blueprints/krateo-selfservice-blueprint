@@ -33,7 +33,7 @@ denial text the portal matches: `krateo:step-up-required acr=<acr> capability=<c
 
 A gate is lifted in exactly two ways:
 
-1. A later approval of the same record that does not name the capability (or has no `approved.gate` at all). An approval needs a person other than
+1. A later approval of the same record that does not name the capability (an `approved.gate` of `[]` names none). An approval needs a person other than
    the submitter, so this is the four-eyes decision the record guard enforces.
 2. An administrator's explicit entry in the ConfigMap `gate-writer-releases` of the writer's namespace: key `<record>.<capability>`, value the reason.
 

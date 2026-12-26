@@ -125,6 +125,7 @@ RMSG = {
     "pin-digest": "blueprint-rollout: {name}: the chart's pin digest (chart.digest for oci://, chart.archiveDigest for https://) must be sha256: followed by 64 lowercase hex characters.",
     "gate-shape": "blueprint-rollout: {name}: chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters).",
     "groups-shape": "blueprint-rollout: {name}: chart.groups must be a compact JSON array of 1 to 100 group/plural names, sorted, none twice, none in composition.krateo.io.",
+    "gate-gone": "blueprint-rollout: {name}: an approved version of this blueprint has a gate, so chart.gate is stated: the gate of this version, or [] when its chart declares no critical action.",
     "gate-forbidden": "blueprint-rollout: {name}: a gate cannot name the core group, rbac.authorization.k8s.io, admissionregistration.k8s.io, apiextensions.k8s.io, or a * in a group or resource.",
     "gate-verbs": "blueprint-rollout: {name}: a gate can name only the verbs create, update, patch, delete, deletecollection and connect.",
     "gate-uncovered": "blueprint-rollout: {name}: a gate can restrict only what its capability grants: every verb of every operation must be named by one of the capability's covers.",
@@ -163,6 +164,12 @@ if os.path.basename(cases_file) == "cases.json" and os.path.exists(_exf):
             if _jq != _v["chart.gate"]:
                 print("FAIL  gate-examples.json: %s is not what jq -cS writes" % _n); sys.exit(1)
         if _v and not any(c["result"] == "pass" and all((c.get("new") or {}).get(k2) == v2 for k2, v2 in _v.items()) for c in spec["cases"]):
+            print("FAIL  gate-examples.json: %s is not carried by any admitted case" % _n); sys.exit(1)
+    # The earlier key order, accepted for a transition: each example is NOT what jq -cS writes and is carried by an admitted case.
+    for _n, _v in json.load(open(_exf))["acceptedEarlierOrder"]["examples"].items():
+        if subprocess.run(["jq", "-cjS", "."], input=_v["chart.gate"], capture_output=True, text=True, check=True).stdout == _v["chart.gate"]:
+            print("FAIL  gate-examples.json: %s is not in the earlier order" % _n); sys.exit(1)
+        if not any(c["result"] == "pass" and all((c.get("new") or {}).get(k2) == v2 for k2, v2 in _v.items()) for c in spec["cases"]):
             print("FAIL  gate-examples.json: %s is not carried by any admitted case" % _n); sys.exit(1)
 
 

@@ -96,7 +96,8 @@ Rules, in the order a violation is reported (the first wins):
   25  an approval carries the submission's usage: approved.usage = chart.usage (absent on both sides is equal), as
       approved.digest = chart.digest. A later change to chart.usage is a new submission (rules 8 to 10) that leaves
       approved.usage as it was until a new approval, as for approved.metering
-  30  chart.gate, when present, is a compact JSON array of capabilities with the shape above; 1 to 50 entries, sorted by capability with no
+  30  chart.gate, when present, is `[]` (no critical action) or a compact JSON array of capabilities with the shape above, its keys all in alphabetical
+      order or all in the earlier one (capability, acr, label, operations, covers: a transition); 1 to 50 entries, sorted by capability with no
       capability twice, 1 to 50 operations each, a label of 1 to 160 characters
   31  chart.groups, when present, is a compact JSON array of 1 to 100 API group names, sorted, none twice
   32  a gate (chart.gate or approved.gate) never names the core group (the empty name), rbac.authorization.k8s.io, admissionregistration.k8s.io,
@@ -129,6 +130,8 @@ Rules, in the order a violation is reported (the first wins):
   52-61  the install decision (install.*), see below and docs/blueprint-rollout.md
   62  UPDATE: an undecided submission (its pin neither approved nor rejected) changes its package data (chart.version, the pin, metering, usage, gate, groups,
       resource) only by its submitter, chart.by; anyone else rejects it first, then submits. A record with no submission yet is not protected
+  74  UPDATE: once the record holds approved.gate, a submission or an approval with chart.gate absent is refused; a chart that declares no critical
+      action any more says `[]`, which the approval carries (rule 38)
   50  chart.groups and approved.groups name no reserved group: the platform's own groups and the system components' (built in, extendable with
       extraReservedGroups, never reducible)
   26  contract.version, when present, is "v2" (checked on CREATE and when the value changes)
@@ -173,8 +176,11 @@ characters (so json.unmarshal cannot fail on an accepted string); the counts, th
 hold any character but a quote, a backslash, ";", a control character, DEL, U+2028 and U+2029: it sits behind the byte-exact denial prefix. */ -}}
 {{- $gateOp := `\{"group":"[a-z0-9.*-]*","resource":"[a-z0-9*/-]+","verbs":\["[a-z*]+"(,"[a-z*]+")*\]\}` }}
 {{- $gateCover := `\{"groups":\["[a-z0-9.*-]*"(,"[a-z0-9.*-]*")*\],"resources":\["[a-z0-9*/.-]+"(,"[a-z0-9*/.-]+")*\],"verbs":\["[a-z*]+"(,"[a-z*]+")*\]\}` }}
+{{- /* The order of the keys of an entry: alphabetical, or, for a transition, the earlier one (docs/blueprint-rollout.md says when it goes).
+       A list is all of one or all of the other; `[]` says that the chart declares no critical action (rule 74). */}}
 {{- $gateEntry := printf `\{"acr":"[A-Za-z0-9:._-]+","capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","covers":\[%s(,%s)*\],"label":"[^";\\\x00-\x1f\x7f\x{2028}\x{2029}]+","operations":\[%s(,%s)*\]\}` $gateCover $gateCover $gateOp $gateOp }}
-{{- $gateRe := printf `^\[%s(,%s)*\]$` $gateEntry $gateEntry }}
+{{- $gateEntryEarlier := printf `\{"capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","acr":"[A-Za-z0-9:._-]+","label":"[^";\\\x00-\x1f\x7f\x{2028}\x{2029}]+","operations":\[%s(,%s)*\],"covers":\[%s(,%s)*\]\}` $gateOp $gateOp $gateCover $gateCover }}
+{{- $gateRe := printf `^(\[\]|\[%s(,%s)*\]|\[%s(,%s)*\])$` $gateEntry $gateEntry $gateEntryEarlier $gateEntryEarlier }}
 {{- $groupsRe := `^\["[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+"(,"[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+")*\]$` }}
 {{- $resourceRe := `^[a-z0-9]{1,63}$` }}
 {{- /* The console of a record (rules 63 to 66): a compact JSON object with the client of the console and the level its sign-in asks for. */ -}}
@@ -641,6 +647,8 @@ spec:
         ? ["24\u0001blueprint-rollout: " + variables.name + ": approved.usage changes only together with an approval."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.appUseBound
         ? ["25\u0001blueprint-rollout: " + variables.name + ": approved.usage must be the chart.usage of the version approved (absent means none)."] : [])
+        + (!variables.isCreate && (variables.verChanged || variables.appChanged) && variables.old["approved.gate"] != "" && variables.new["chart.gate"] == ""
+        ? ["74\u0001blueprint-rollout: " + variables.name + ": an approved version of this blueprint has a gate, so chart.gate is stated: the gate of this version, or [] when its chart declares no critical action."] : [])
         + (!variables.gateOk
         ? ["30\u0001blueprint-rollout: " + variables.name + ": chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters)."] : [])
         + (!variables.groupsOk

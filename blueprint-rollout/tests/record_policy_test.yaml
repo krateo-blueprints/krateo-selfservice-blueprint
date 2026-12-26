@@ -293,13 +293,16 @@ tests:
 
   - it: treats chart.gate and chart.groups as part of a submission, and binds approved.gate and approved.groups to it (rules 30 to 40)
     asserts:
-      # the shape of one entry, keys alphabetical; the earlier order (capability first) is no longer the shape
+      # the shape of one entry: keys alphabetical, or the earlier order (capability first) for a transition; `[]` for no critical action
       - matchRegex:
           path: spec.variables[?(@.name == "gateReady")].expression
           pattern: 'acr.{1,80}capability.{1,80}covers.+label.+operations'
-      - notMatchRegex:
+      - matchRegex:
           path: spec.variables[?(@.name == "gateReady")].expression
-          pattern: 'capability.{1,80}acr'
+          pattern: 'capability.{1,80}acr.{1,80}label.+operations.+covers'
+      - matchRegex:
+          path: spec.variables[?(@.name == "gateReady")].expression
+          pattern: '\^\(\\\\\[\\\\\]\|'
       - matchRegex:
           path: spec.variables[?(@.name == "verChanged")].expression
           pattern: 'variables\.gateChanged'

@@ -51,6 +51,13 @@ mutant() { # <name> <old> <new>
   if run "$d/native.yaml" "$d/previous.yaml" "$d"; then echo "FAIL  $name: SURVIVED (every case still passes)"; bad=$((bad+1)); else echo "ok    $name: killed"; fi
 }
 mutant "the gate shape is never refused"            '+ (!variables.gateOk' '+ (false && !variables.gateOk'
+mutant "the empty list is not accepted"             '^(\\[\\]|' '^('
+mutant "the earlier key order is not accepted"     '\\{\"capability\":' '\\{\"capabilities\":'
+mutant "a list is not held to one key order"       '^(\\[\\]|' '^(\\[.*\\]|'
+mutant "an approved gate may disappear"            '+ (!variables.isCreate && (variables.verChanged || variables.appChanged)' '+ (false && (variables.verChanged || variables.appChanged)'
+mutant "an approval may drop the gate"             '(variables.verChanged || variables.appChanged) && variables.old["approved.gate"]' 'variables.verChanged && variables.old["approved.gate"]'
+mutant "a submission may drop the gate"            '(variables.verChanged || variables.appChanged) && variables.old["approved.gate"]' 'variables.appChanged && variables.old["approved.gate"]'
+mutant "every write is asked for the gate"         '(variables.verChanged || variables.appChanged) && variables.old["approved.gate"]' 'variables.old["approved.gate"]'
 mutant "a label may hold a semicolon"               '[^\";\\\\\\x00-\\x1f' '[^\"\\\\\\x00-\\x1f'
 mutant "a label may hold DEL"                       '\\x7f\\x{2028}\\x{2029}]+' '\\x{2028}\\x{2029}]+'
 mutant "a label may hold a line separator"          '\\x7f\\x{2028}\\x{2029}]+' '\\x7f\\x{2029}]+'

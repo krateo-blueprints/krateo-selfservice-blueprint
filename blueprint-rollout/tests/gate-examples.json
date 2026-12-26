@@ -1,5 +1,5 @@
 {
- "description": "The exact record values for chart.gate and chart.groups (and chart.resource, and, equal to them at approval, approved.gate, approved.groups and approved.resource). A null value means the key is ABSENT from the record data. Lengths are counted in characters, not bytes. Compact JSON with no spaces, as chart.usage is; keys in the order shown (alphabetical at every level, as jq -cS writes them); capabilities sorted by capability, operations by group then resource, verbs sorted; no gate is the key absent. The registrar and the portal test against these strings, and hack/kyverno_cases.py checks that each one is admitted by the guard (a pass case in tests/kyverno/cases.json carries exactly these values).",
+ "description": "`examples` is the NEW key order, the one to write. The exact record values for chart.gate and chart.groups (and chart.resource, and, equal to them at approval, approved.gate, approved.groups and approved.resource). A null value means the key is ABSENT from the record data. Lengths are counted in characters, not bytes. Compact JSON with no spaces, as chart.usage is; keys in the order shown (alphabetical at every level, as jq -cS writes them); capabilities sorted by capability, operations by group then resource, verbs sorted; no gate is the key absent, except that once the record holds approved.gate a version without critical actions says `[]` (rule 74). The registrar and the portal test against these strings, and hack/kyverno_cases.py checks that each one is admitted by the guard (a pass case in tests/kyverno/cases.json carries exactly these values).",
  "examples": {
   "oneCapability": {
    "chart.gate": "[{\"acr\":\"urn:krateo:loa:2\",\"capability\":\"decommission\",\"covers\":[{\"groups\":[\"composition.krateo.io\"],\"resources\":[\"openstacks\"],\"verbs\":[\"delete\",\"get\",\"list\"]}],\"label\":\"Deleting an OpenStack installation\",\"operations\":[{\"group\":\"composition.krateo.io\",\"resource\":\"openstacks\",\"verbs\":[\"delete\"]}]}]",
@@ -15,12 +15,23 @@
    "chart.gate": "[{\"acr\":\"urn:krateo:loa:2\",\"capability\":\"decommission\",\"covers\":[{\"groups\":[\"composition.krateo.io\"],\"resources\":[\"openstacks\"],\"verbs\":[\"delete\",\"get\",\"list\"]}],\"label\":\"Löschen: überprüfen – 100 % (ñ, ç)\",\"operations\":[{\"group\":\"composition.krateo.io\",\"resource\":\"openstacks\",\"verbs\":[\"delete\"]}]}]",
    "chart.resource": "openstacks"
   },
-  "newVersionWithoutGate": {
-   "chart.gate": null,
-   "chart.groups": null,
-   "chart.resource": null,
+  "newVersionWithoutCriticalActions": {
+   "chart.gate": "[]",
    "approved.gate": "[{\"acr\":\"urn:krateo:loa:2\",\"capability\":\"decommission\",\"covers\":[{\"groups\":[\"composition.krateo.io\"],\"resources\":[\"openstacks\"],\"verbs\":[\"delete\",\"get\",\"list\"]}],\"label\":\"Deleting an OpenStack installation\",\"operations\":[{\"group\":\"composition.krateo.io\",\"resource\":\"openstacks\",\"verbs\":[\"delete\"]}]}]",
    "approved.resource": "openstacks"
+  }
+ },
+ "acceptedEarlierOrder": {
+  "description": "ACCEPTED UNTIL the portal that writes the alphabetical order is in use AND no record holds this order (docs/blueprint-rollout.md). Not for new writers.",
+  "examples": {
+   "oneCapability": {
+    "chart.gate": "[{\"capability\":\"decommission\",\"acr\":\"urn:krateo:loa:2\",\"label\":\"Deleting an OpenStack installation\",\"operations\":[{\"group\":\"composition.krateo.io\",\"resource\":\"openstacks\",\"verbs\":[\"delete\"]}],\"covers\":[{\"groups\":[\"composition.krateo.io\"],\"resources\":[\"openstacks\"],\"verbs\":[\"delete\",\"get\",\"list\"]}]}]",
+    "chart.resource": "openstacks"
+   },
+   "accentedLabel": {
+    "chart.gate": "[{\"capability\":\"decommission\",\"acr\":\"urn:krateo:loa:2\",\"label\":\"Löschen: überprüfen – 100 % (ñ, ç)\",\"operations\":[{\"group\":\"composition.krateo.io\",\"resource\":\"openstacks\",\"verbs\":[\"delete\"]}],\"covers\":[{\"groups\":[\"composition.krateo.io\"],\"resources\":[\"openstacks\"],\"verbs\":[\"delete\",\"get\",\"list\"]}]}]",
+    "chart.resource": "openstacks"
+   }
   }
  }
 }
