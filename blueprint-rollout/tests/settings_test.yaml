@@ -131,3 +131,50 @@ tests:
       definitionGuard: {enabled: false, exemptUsers: [someone]}
     asserts:
       - equal: {path: data.activeRules, value: '[]'}
+
+  - it: with blueprintClose on, activeRules lists 72 and 73 after 71, ascending
+    template: templates/settings.yaml
+    set:
+      definitionGuard: {enabled: true}
+      blueprintClose: {enabled: true}
+    asserts:
+      - equal: {path: data.activeRules, value: '[71,72,73]'}
+
+  - it: with blueprintClose on and nothing else, activeRules is 72 and 73
+    template: templates/settings.yaml
+    set:
+      blueprintClose: {enabled: true}
+    asserts:
+      - equal: {path: data.activeRules, value: '[72,73]'}
+
+  - it: installRules is written only with blueprintClose, and is the very value the record guard carries in its annotation
+    set:
+      blueprintClose: {enabled: true}
+    asserts:
+      - equal: {path: data.installRules, value: "1"}
+        template: templates/settings.yaml
+      - equal: {path: 'metadata.annotations["blueprints.krateo.io/install-rules"]', value: "1"}
+        template: templates/record-policy.yaml
+
+  - it: installRules is absent by default, and the annotation stays
+    asserts:
+      - notExists: {path: data.installRules}
+        template: templates/settings.yaml
+      - equal: {path: 'metadata.annotations["blueprints.krateo.io/install-rules"]', value: "1"}
+        template: templates/record-policy.yaml
+
+  - it: rule 73 is rendered into the record guard only with blueprintClose
+    template: templates/record-policy.yaml
+    set:
+      blueprintClose: {enabled: true}
+    asserts:
+      - matchRegex:
+          path: 'spec.variables[?(@.name == "violations")].expression'
+          pattern: "A removed blueprint can't get a new version. Offer it again first. \\[rule 73\\]|73.u0001blueprint-rollout: \" \\+ variables.name \\+ \": A removed blueprint can't get a new version. Offer it again first."
+
+  - it: rule 73 is not in the record guard by default
+    template: templates/record-policy.yaml
+    asserts:
+      - notMatchRegex:
+          path: 'spec.variables[?(@.name == "violations")].expression'
+          pattern: "A removed blueprint can't get a new version"

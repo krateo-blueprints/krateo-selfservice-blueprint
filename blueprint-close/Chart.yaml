@@ -1,0 +1,26 @@
+apiVersion: v2
+# blueprint-close: refuses to create a NEW application of a blueprint that is no longer offered, with one native ValidatingAdmissionPolicy
+# (no Kyverno, no service that can be away). Existing applications keep running: an update, a status write and a delete always pass.
+# Used on the platform (the parameters are the blueprint records of blueprint-rollout) and in a child (the parameters are a ConfigMap that
+# lists the closed kinds). Off by default. See README.md.
+name: blueprint-close
+description: "Refuses new applications of a blueprint that is no longer offered, with a native ValidatingAdmissionPolicy; existing applications keep running. Off by default."
+type: application
+version: CHART_VERSION
+kubeVersion: ">=1.30.0-0"
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - blueprint
+  - admission
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
+annotations:
+  krateo.io/category: operations
+  krateo.io/maturity: alpha
+  # What an install creates, in the form PUBLISHING.md rule 20 defines: `<count> <group>/<Kind>`, one per line, sorted by group/Kind, counted over the render
+  # with every optional input set (ci/render-values.yaml).
+  krateo.io/creates: |-
+    1 admissionregistration.k8s.io/ValidatingAdmissionPolicy
+    1 admissionregistration.k8s.io/ValidatingAdmissionPolicyBinding

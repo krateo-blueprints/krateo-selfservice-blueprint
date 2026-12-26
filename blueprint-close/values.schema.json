@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Injected by Helm and by the Composition Dynamic Controller at install time. Platform-owned, never per composition.",
+      "additionalProperties": true
+    },
+    "enforce": {"type": "boolean", "description": "true refuses a create of a closed blueprint; false keeps the policy and binding and refuses nothing (Audit). Switch off with false."},
+    "enabled": {"type": "boolean", "description": "Off by default: nothing renders until it is true."},
+    "mode": {"type": "string", "enum": ["records", "closed"], "description": "records: the platform, the blueprint records are the parameters. closed: a child, the ConfigMaps of closedNamespace are."},
+    "recordNamespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+    "recordPrefix": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*)?$", "maxLength": 200},
+    "closedNamespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+    "createClosedNamespace": {"type": "boolean"},
+    "coreProviderUser": {"type": "string", "pattern": "^(system:serviceaccount:[a-z0-9]([-a-z0-9]*[a-z0-9])?:[a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$", "description": "The account core-provider runs as, exact. Required when enabled."},
+    "controllerNamespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+    "exemptUsers": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[^\\x00-\\x1f\\x7f]+$"}, "maxItems": 50}
+  }
+}
