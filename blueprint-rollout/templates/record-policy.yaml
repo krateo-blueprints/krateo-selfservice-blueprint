@@ -53,6 +53,8 @@ Keys (all strings):
                                          new submission (rules 8 to 10), exactly as for chart.usage
   chart.resource                         the plural of the blueprint's own kind (composition.krateo.io), written by the registrar from the kind core-provider
                                          derives from Chart.yaml; absent for a chart with no kind of its own. approved.resource is equal to it at approval
+  chart.console approved.console         the console of the chart that asks for a sign-in level (rules 63 to 66): a compact JSON object {"clientId","requiresAcr"}, requiresAcr
+                                         a key of gatedActions.levels; absent means none. approved.console is equal to chart.console at approval time
   approved.gate approved.groups          written with an approval, equal to chart.gate and chart.groups at approval time (absent on both sides means
                                          none); what the platform generates its refusals from. Never written alone
   contract.version                       the blueprint's opt-in to the blueprint contract check: absent (not opted
@@ -175,6 +177,8 @@ hold any character but a quote, a backslash, ";", a control character, DEL, U+20
 {{- $gateRe := printf `^\[%s(,%s)*\]$` $gateEntry $gateEntry }}
 {{- $groupsRe := `^\["[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+"(,"[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+")*\]$` }}
 {{- $resourceRe := `^[a-z0-9]{1,63}$` }}
+{{- /* The console of a record (rules 63 to 66): a compact JSON object with the client of the console and the level its sign-in asks for. */ -}}
+{{- $consoleRe := `^\{"clientId":"[A-Za-z0-9][A-Za-z0-9._-]{0,62}","requiresAcr":"[A-Za-z0-9:._-]{1,63}"\}$` }}
 {{- /* The two pin shapes (rules 27 to 29). */ -}}
 {{- $ociUrlRe := `^oci://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._-]+)+$` }}
 {{- $repoUrlRe := `^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+$` }}
@@ -185,14 +189,14 @@ hold any character but a quote, a backslash, ";", a control character, DEL, U+20
 {{- $insDec := list "install.state" "install.upgradePolicy" "install.targets" }}
 {{- $targetsRe := `^\["[a-z0-9]([-a-z0-9]*[a-z0-9])?"(,"[a-z0-9]([-a-z0-9]*[a-z0-9])?")*\]$` }}
 {{- $stampRe := `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$` }}
-{{- $pkgKeys := list "chart.version" "chart.digest" "chart.archiveDigest" "chart.metering" "chart.usage" "chart.gate" "chart.groups" "chart.resource" }}
+{{- $pkgKeys := list "chart.version" "chart.digest" "chart.archiveDigest" "chart.metering" "chart.usage" "chart.gate" "chart.groups" "chart.resource" "chart.console" }}
 {{- $rejKeys := list "rejected.by" "rejected.at" "rejected.version" "rejected.digest" "rejected.reason" }}
 {{- /* The groups no blueprint may claim to ship (rule 50): the platform's own API groups and the groups of the components every cluster runs. Built in, so a value can only
 add to them (extraReservedGroups). A provider blueprint's own group (for example github.krateo.io) is not here: it ships its kinds. */ -}}
 {{- $reservedExact := list "core.krateo.io" "templates.krateo.io" "widgets.templates.krateo.io" "breakglass.krateo.io" "showback.krateo.io" "observability.krateo.io" "selfservice.krateo.io" "identity.krateo.io" "audit.krateo.io" "authn.krateo.io" "oidc.authn.krateo.io" "serviceaccount.authn.krateo.io" "accessreview.krateo.io" "marketplace.krateo.io" "builders.templates.krateo.io" "basic.authn.krateo.io" "oauth.authn.krateo.io" "ldap.authn.krateo.io" "ogen.krateo.io" "wgpolicyk8s.io" "apps" "batch" "policy" "autoscaling" "k8s.io" "kubernetes.io" "cilium.io" "kyverno.io" "cert-manager.io" }}
 {{- $reservedSuffix := list ".authn.krateo.io" ".templates.krateo.io" ".k8s.io" ".kubernetes.io" ".cilium.io" ".kyverno.io" ".cert-manager.io" }}
 {{- $reserved := concat $reservedExact .Values.extraReservedGroups | uniq | sortAlpha }}
-{{- $all := concat $insKeys (list "chart.version" "chart.digest" "chart.archiveDigest" "chart.by" "chart.at" "chart.metering" "chart.usage" "chart.gate" "chart.groups" "chart.resource" "approved.metering" "approved.usage" "approved.gate" "approved.groups" "approved.resource" "approved.submittedBy" "contract.version") $rejKeys $regKeys $valKeys $appKeys }}
+{{- $all := concat $insKeys (list "chart.version" "chart.digest" "chart.archiveDigest" "chart.by" "chart.at" "chart.metering" "chart.usage" "chart.gate" "chart.groups" "chart.resource" "chart.console" "approved.console" "approved.metering" "approved.usage" "approved.gate" "approved.groups" "approved.resource" "approved.submittedBy" "contract.version") $rejKeys $regKeys $valKeys $appKeys }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -365,6 +369,19 @@ spec:
     - name: resourceOk
       expression: >-
         ["chart.resource", "approved.resource"].all(k, variables.new[k] == "" || variables.new[k].matches({{ $resourceRe | quote }}))
+    - name: consoleOk
+      expression: >-
+        ["chart.console", "approved.console"].all(k, variables.new[k] == "" || variables.new[k].matches({{ $consoleRe | quote }}))
+    - name: consoleLevelBad
+      expression: >-
+        ["chart.console", "approved.console"].exists(k, variables.new[k] != "" && variables.new[k].matches({{ $consoleRe | quote }})
+        && !(json.unmarshal(variables.new[k]).requiresAcr in variables.levelKeys))
+    - name: appConsoleChanged
+      expression: >-
+        variables.old["approved.console"] != variables.new["approved.console"]
+    - name: appConsoleBound
+      expression: >-
+        variables.new["approved.console"] == variables.new["chart.console"]
     - name: gateForbidden
       expression: >-
         variables.gateLists.exists(l, l.exists(e, e.operations.exists(o,
@@ -449,6 +466,7 @@ spec:
         != (variables.new["chart.metering"] == "" ? "host" : variables.new["chart.metering"])
         || variables.old["chart.usage"] != variables.new["chart.usage"]
         || variables.gateChanged
+        || variables.old["chart.console"] != variables.new["chart.console"]
     - name: subChanged
       expression: >-
         ["chart.by","chart.at"].exists(k, variables.old[k] != variables.new[k])
@@ -466,7 +484,7 @@ spec:
         {{ $appKeys | toJson }}.exists(k, variables.new[k] == "")
     - name: appAny
       expression: >-
-        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != "" || variables.new["approved.usage"] != "" || variables.new["approved.gate"] != "" || variables.new["approved.groups"] != "" || variables.new["approved.resource"] != "" || variables.new["approved.submittedBy"] != ""
+        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != "" || variables.new["approved.usage"] != "" || variables.new["approved.gate"] != "" || variables.new["approved.groups"] != "" || variables.new["approved.resource"] != "" || variables.new["approved.console"] != "" || variables.new["approved.submittedBy"] != ""
     # Absent means host, so absent and host are the same value.
     - name: appMetChanged
       expression: >-
@@ -570,7 +588,7 @@ spec:
       expression: >-
         variables.new["install.upgradePolicy"] == "Automatic" && variables.old["install.upgradePolicy"] != "Automatic"
     # An undecided submission is changed by its submitter (rule 62): the package data of the version in the record (chart.version, the pin, metering, usage, gate,
-    # groups, resource). A submission is decided when its pin was approved or a rejection stands; a record with no submission yet has nothing to protect.
+    # groups, resource, console). A submission is decided when its pin was approved or a rejection stands; a record with no submission yet has nothing to protect.
     - name: pkgChanged
       expression: >-
         {{ $pkgKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
@@ -645,6 +663,14 @@ spec:
         ? ["37\u0001blueprint-rollout: " + variables.name + ": approved.gate, approved.groups and approved.resource change only together with an approval."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.appGateBound
         ? ["38\u0001blueprint-rollout: " + variables.name + ": approved.gate, approved.groups and approved.resource must be those of the version approved (absent means none)."] : [])
+        + (!variables.consoleOk
+        ? ["63\u0001blueprint-rollout: " + variables.name + ": chart.console and approved.console must be a compact JSON object with a clientId (letters, digits, dot, underscore and hyphen, at most 63) and a requiresAcr; see rule 63 in docs/blueprint-rollout.md."] : [])
+        + (variables.consoleLevelBad
+        ? ["64\u0001blueprint-rollout: " + variables.name + ": a console's requiresAcr is not a level of the platform (gatedActions.levels)."] : [])
+        + (!variables.isCreate && variables.appConsoleChanged && !variables.appChanged
+        ? ["65\u0001blueprint-rollout: " + variables.name + ": approved.console changes only together with an approval."] : [])
+        + (variables.appChanged && !variables.appMissing && !variables.appConsoleBound
+        ? ["66\u0001blueprint-rollout: " + variables.name + ": approved.console must be the chart.console of the version approved (absent means none)."] : [])
         + (variables.old["approved.submittedBy"] != variables.new["approved.submittedBy"] && !variables.appChanged
         ? ["42\u0001blueprint-rollout: " + variables.name + ": approved.submittedBy changes only together with an approval."] : [])
         + (variables.appChanged && !variables.appMissing && variables.new["approved.submittedBy"] != "" && variables.new["approved.submittedBy"] != variables.new["chart.by"]
