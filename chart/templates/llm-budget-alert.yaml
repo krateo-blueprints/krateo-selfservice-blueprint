@@ -233,6 +233,7 @@ kind: Alert
 metadata:
   name: llm-unpriced-{{ $tenant }}
   namespace: {{ $brokerNs }}
+  {{- include "selfservice-krateo.ownedByNamespace" (list $ "observability.krateo.io/v1alpha1" "Alert" $brokerNs (printf "llm-unpriced-%s" $tenant) (dict)) | nindent 2 }}
   labels:
     krateo.io/tenant: {{ $tenant | quote }}
     llm.krateo.io/plan: {{ $plan | quote }}
