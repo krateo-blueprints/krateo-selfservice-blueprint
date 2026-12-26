@@ -1989,10 +1989,8 @@ metadata:
     llm.krateo.io/client-keys: "true"
     {{- include "selfservice-krateo.labels" $ | nindent 4 }}
   {{- /* A slot that holds an OLD key carries when it stopped being the current one (epoch seconds); it is rendered until that plus the grace window. */}}
-  {{- with $h.sup }}
-  annotations:
-    krateo.io/superseded-at: {{ . | quote }}
-  {{- end }}
+  {{- $slotAnn := dict }}{{- with $h.sup }}{{- $_ := set $slotAnn "krateo.io/superseded-at" (. | toString) }}{{- end }}
+  {{- include "selfservice-krateo.ownedByNamespace" (list $ "v1" "Secret" $brokerNs $h.name $slotAnn) | nindent 2 }}
 stringData:
   {{ $.Values.instanceName }}: |
     {{- /* `plan` selects the tenant's LLM credit bucket on the parent gateway (ingress-blueprint
@@ -2010,8 +2008,10 @@ stringData:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ printf "%s-%s-llm-permissions" .Release.Namespace (include "selfservice-krateo.clusterName" .) }}
+  {{- $entry := printf "%s-%s-llm-permissions" .Release.Namespace (include "selfservice-krateo.clusterName" .) }}
+  name: {{ $entry }}
   namespace: {{ $permNs }}
+  {{- include "selfservice-krateo.ownedByNamespace" (list . "v1" "ConfigMap" $permNs $entry (dict)) | nindent 2 }}
   labels:
     krateo.io/llm-permissions: "true"
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
