@@ -800,8 +800,73 @@ hookSecret: {{ index $get "hook-secret" | quote }}
 hookSecretKey: {{ index $get "hook-secret-key" | quote }}
 stepUp: {{ $stepUp | quote }}
 stepUpFlowAlias: {{ $flow | quote }}
+stepUpFlowAliasSet: {{ ne (include "selfservice-krateo.platformKey" (list $ $p "parent-sso-step-up-flow-alias") | toString) "" | toString | quote }}
 groupsFullPath: {{ include "selfservice-krateo.groupsFullPath" . | quote }}
 {{- end -}}
+{{- end -}}
+
+{{/*
+The -os Keycloak client's console pair in this render, as JSON {"binding": <bool>, "minimum": <string or null>, "strict": <bool>}. Takes (list <root>
+<openstackSso settings> <parentSSO settings>). Null minimum = the attribute is not sent at all.
+The order is a rule (docs/openstack-sso.md): the minimum level is set before the flow binding and removed after it; each step waits until the provider
+confirms the one before.
+Helm does not order two objects of one pass,
+so the live objects are read, one step per pass:
+  SWITCH ON  pass 1: minimum = the level, no binding. Pass 2: the binding, once the live client holds this level in its spec AND is Ready=True AND the
+             status.observedGeneration (one level above the conditions: the provider never writes it into a condition) is at least metadata.generation (a missing status.observedGeneration counts as not ready). Once the live
+             binding exists it stays rendered whatever the client's state; a binding that is still being DELETED (deletionTimestamp, from an earlier OFF)
+             counts as not there yet: minimum yes, binding no, and the next pass takes the normal way.
+  SWITCH OFF pass 1: the binding is not rendered (it goes) and the minimum stays at the live value. Pass 2: minimum "", once the live binding object no
+             longer exists (its deletion ends only when the provider has seen it gone in Keycloak). The chart never sets the deletion-policy orphan
+             annotation, never changes the flowAlias of a binding that is being deleted, never touches a finalizer.
+  AFTERWARDS key present and empty: "" stays written (an attribute left out stays in Keycloak, only "" removes it), no binding. Key absent: nothing
+             is sent, the client is as before this feature.
+  NO CLUSTER (plain helm template, kinds not served), or kinds served and no live client yet (a first render): with a level both together (nothing live
+             to order against); empty: "".
+The console's own Apache check refuses a token below the level at all times and is switched off LAST (federation Job).
+*/}}
+{{- define "selfservice-krateo.osClientPair" -}}
+{{- $root := index . 0 -}}{{- $os := index . 1 -}}{{- $sso := index . 2 -}}
+{{- $ns := $root.Release.Namespace -}}
+{{- $keyPresent := eq $os.consoleKeyPresent "true" -}}
+{{- $binding := false -}}
+{{- $minimum := "" -}}
+{{- $send := false -}}
+{{- $served := and ($root.Capabilities.APIVersions.Has "keycloak.ogen.krateo.io/v1/KeycloakClient") ($root.Capabilities.APIVersions.Has "keycloak.ogen.krateo.io/v1/KeycloakClientFlowBinding") -}}
+{{- $lb := dict -}}
+{{- $lc := dict -}}
+{{- if $served -}}
+{{-   $lb = lookup "keycloak.ogen.krateo.io/v1" "KeycloakClientFlowBinding" $ns (printf "%s-stepup" $os.objectName) | default dict -}}
+{{-   $lc = lookup "keycloak.ogen.krateo.io/v1" "KeycloakClient" $ns $os.objectName | default dict -}}
+{{- end -}}
+{{- $liveMin := dig "spec" "attributes" "minimum.acr.value" "" $lc | toString -}}
+{{- if $os.consoleRequiresAcr -}}
+{{-   if ne $sso.stepUp "true" -}}
+{{-     fail "krateo-system/selfservice-platform openstack-console-requires-acr is set but parent-sso-step-up is \"false\": the level works only together with the step-up flow binding. Either set parent-sso-step-up to \"true\" or empty openstack-console-requires-acr (set it to an empty string)" -}}
+{{-   end -}}
+{{-   $minimum = $os.consoleRequiresAcr -}}
+{{-   $send = true -}}
+{{-   if and $lb (dig "metadata" "deletionTimestamp" "" $lb) -}}
+{{-     $binding = false -}}
+{{-   else if or (not $served) (not $lc) $lb -}}
+{{-     $binding = true -}}
+{{-   else -}}
+{{-     $ready := false -}}
+{{-     if eq $liveMin $os.consoleRequiresAcr -}}
+{{-       range $c := (dig "status" "conditions" list $lc) -}}
+{{-         if and (eq $c.type "Ready") (eq (toString $c.status) "True") (hasKey (dig "status" dict $lc) "observedGeneration") (ge (int64 (dig "status" "observedGeneration" 0 $lc)) (int64 (dig "metadata" "generation" 0 $lc))) -}}{{- $ready = true -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
+{{-     $binding = $ready -}}
+{{-   end -}}
+{{- else if $keyPresent -}}
+{{-   $send = true -}}
+{{-   $minimum = "" -}}
+{{-   if and $lb $liveMin -}}{{- $minimum = $liveMin -}}{{- end -}}
+{{- else if and $served (or $lb $liveMin) -}}
+{{-   fail "krateo-system/selfservice-platform openstack-console-requires-acr is absent, but the OpenStack console of a tenant still asks for a level (its Keycloak client holds a minimum level or a flow binding). Switch it off by setting the key empty (\"\") and keep the key until the switch-off has finished; do not remove the key." -}}
+{{- end -}}
+{{- dict "binding" $binding "minimum" (ternary $minimum nil $send) "strict" $keyPresent | toJson -}}
 {{- end -}}
 
 {{/*
@@ -992,6 +1057,10 @@ openstack-sso-tenants). Emits the resolved settings as YAML (fromYaml it), or no
 {{-   if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$" $project) -}}
 {{-     fail "childKrateo.openstackSso.project must be letters, digits, space, . _ -, start with a letter or a digit and have at most 64 characters (it is written into the federation chart's values)" -}}
 {{-   end -}}
+{{-   $acr := include "selfservice-krateo.platformKey" (list . $p "openstack-console-requires-acr") | default "" | toString | trim -}}
+{{-   if and $acr (not (regexMatch "^[A-Za-z0-9._-]{1,64}$" $acr)) -}}
+{{-     fail "krateo-system/selfservice-platform openstack-console-requires-acr may hold only letters, digits, dot, underscore and dash (at most 64): it is written into the console's Apache configuration" -}}
+{{-   end -}}
 tenant: {{ $tn | quote }}
 project: {{ $project | quote }}
 clientId: {{ printf "%s-os" $sso.clientId | quote }}
@@ -1002,6 +1071,8 @@ keystoneHost: {{ printf "keystone.%s" $base | quote }}
 horizonHost: {{ printf "horizon.%s" $base | quote }}
 redirectURI: {{ printf "https://keystone.%s/v3/auth/OS-FEDERATION/identity_providers/platform/protocols/openid/redirect_uri" $base | quote }}
 backchannelLogoutURL: {{ printf "https://horizon.%s/auth/backchannel-logout/" $base | quote }}
+consoleRequiresAcr: {{ $acr | quote }}
+consoleKeyPresent: {{ hasKey ($p | default dict) "openstack-console-requires-acr" | toString | quote }}
 {{- end -}}
 {{- end -}}
 
