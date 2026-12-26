@@ -107,6 +107,8 @@ MEMBER="child:up.up:member"; TENANT="child:up.up:tenant"
 step "B0. kind cluster for the child, Kyverno 3.9.2"
 kind create cluster --name tenancy-child --kubeconfig "$kc" --image "$node_image" --wait 120s >/dev/null 2>&1 || { fail "kind create (child)"; exit 1; }
 H upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno --version 3.9.2 -n kyverno --create-namespace --set admissionController.replicas=1 --wait --timeout 10m > "$work/kyverno.log" 2>&1 && pass "kyverno installed" || { fail "kyverno install"; tail -20 "$work/kyverno.log"; exit 1; }
+# Kyverno serves, not only installed: the admission controller, its Service endpoint and the policy webhook (hack/wait-kyverno-ready.sh)
+bash "$root/hack/wait-kyverno-ready.sh" kubectl --kubeconfig "$kc" || exit 1
 K create namespace krateo-system >/dev/null
 # ONB_REF (a tag, e.g. the one the installer pins): take tenant-onboarding and child-parent-sso from that release instead of this checkout.
 chartsrc="$root"
