@@ -290,7 +290,7 @@ spec:
           headers:
             - 'Content-Type: application/json'
           successMessageKey: app.breakglass.form.submitted
-          successMessage: Access requested. A different admin must approve it.
+          successMessage: Access requested. A different administrator must approve it.
           payload:
             apiVersion: breakglass.krateo.io/v1alpha1
             kind: Grant

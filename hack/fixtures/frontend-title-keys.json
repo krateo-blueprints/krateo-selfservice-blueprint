@@ -1,5 +1,5 @@
 {
-  "_note": "The English texts of the app.capabilities.titles.* keys in the portal's catalogue (frontend 1.8.245), copied. test_title_keys.py compares the keys the chart uses by default with this list, both ways.",
+  "_note": "The English texts of the app.capabilities.titles.* keys in the portal's catalogue (frontend 1.8.246), copied. test_title_keys.py compares the keys the chart uses by default with this list, both ways.",
   "en": {
     "app.capabilities.titles.alerts-read": "See your namespace’s alerts",
     "app.capabilities.titles.announcements-read": "Read announcements",
