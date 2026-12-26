@@ -1,0 +1,33 @@
+# The rendered policy and binding. The CEL itself is proved against a real apiserver by hack/namespace-names-proof.sh (helm-unittest cannot run CEL).
+suite: namespace names
+templates:
+  - templates/namespaces.yaml
+tests:
+  - it: renders one policy and one binding, fail-closed, on namespace creation only, for every namespace
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: ValidatingAdmissionPolicy}
+        documentIndex: 0
+      - isKind: {of: ValidatingAdmissionPolicyBinding}
+        documentIndex: 1
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 0
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: ["v1"]
+              operations: ["CREATE"]
+              resources: ["namespaces"]
+        documentIndex: 0
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 1
+      - notExists: {path: spec.matchResources}
+        documentIndex: 1
+      - notExists: {path: spec.matchConditions}
+        documentIndex: 0
+  - it: refuses with the fixed sentence
+    documentIndex: 0
+    asserts:
+      - equal: {path: 'spec.validations[0].message', value: "This namespace name isn't available on this platform. Choose another one."}
+      - equal: {path: 'spec.validations[0].expression', value: "!object.metadata.name.contains('-x-') && !object.metadata.name.startsWith('x-')"}
