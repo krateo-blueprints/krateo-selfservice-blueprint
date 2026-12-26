@@ -226,7 +226,8 @@ rights_gone() {
   all=$(list_all_bindings "$LBL=$g") || return 1
   [ "$(jq --arg u "$uid" '[.[] | select(.uid == $u or .uid == "")] | length' <<<"$all")" = 0 ] || return 1
   live=$(kubectl get "$G" -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.uid}{"\n"}{end}') || return 1
-  if grep -q "^$g " <<<"$live" && ! grep -qxF "$g $uid" <<<"$live"; then return 0; fi
+  # name and uid are compared as whole strings: a name may hold dots, which a pattern would read as "any character"
+  if jq -eRn --arg g "$g" --arg u "$uid" '[inputs | split(" ") | select(.[0] == $g) | .[1]] | length > 0 and index($u) == null' <<<"$live" >/dev/null; then return 0; fi
   out=$(kubectl -n "$CRED_NS" delete secrets "pam-$g" --ignore-not-found 2>&1 </dev/null) || return 1
   case "$out" in *deleted*) log "grant $g: $out"; return 1;; esac
 }

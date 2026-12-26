@@ -78,4 +78,5 @@ mutant "a binding left behind is not seen" $C '[.[] | select(.uid == $u or .uid 
 mutant "a Secret left behind is not seen" $C '  case "$out" in *deleted*) log "grant $g: $out"; return 1;; esac
 }' '}'
 mutant "a held record is forgotten" $C 'elif ($h | index($u)) != null then' 'elif false then'
+mutant "a grant's name is read as a pattern" $C "  if jq -eRn --arg g \"\$g\" --arg u \"\$uid\" '[inputs | split(\" \") | select(.[0] == \$g) | .[1]] | length > 0 and index(\$u) == null' <<<\"\$live\" >/dev/null; then return 0; fi" '  if grep -q "^$g " <<<"$live" && ! grep -qxF "$g $uid" <<<"$live"; then return 0; fi'
 echo; echo "$KILLED killed, $SURV survived or broken"; [ "$SURV" = 0 ]

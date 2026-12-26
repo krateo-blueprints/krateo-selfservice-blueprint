@@ -348,6 +348,13 @@ ok "the grant is deleted while its end waits: still held, still counted" eq "$(c
 unset SECRET_LEFT; rm -f "$T"/sent/*.json; run_audit
 ok "then gone: sent from the controller's copy" eq "$(count_id u27 revoked) $AUDIT_UNSENT" "1 0"
 
+reset; export SECRET_LEFT=1
+grant a.b u28 600 "$(jq -nc --arg a "$(ago 590)" --arg e "$(ago -10)" '{phase:"Expired",approvedBy:"bob",approvedAt:$a,expiresAt:$e,reason:"ScopeRoleMissing: the role of the scope is gone",audit:{times:{expired:"'"$(ago 5)"'"}}}')" | setlist; run_audit
+grant a-b u29 600 '{"phase":"Requested"}' | setlist; rm -f "$T"/sent/*.json; run_audit
+ok "a.b is deleted, a-b lives, a.b's Secret is still there: held (a name is not a pattern)" eq "$(count_id u28 revoked) $AUDIT_UNSENT" "0 1"
+unset SECRET_LEFT; rm -f "$T"/sent/*.json; run_audit
+ok "then gone: sent" eq "$(count_id u28 revoked) $AUDIT_UNSENT" "1 0"
+
 echo "== the controller's own name missing (a broken install): user.name absent, the gap marked"
 reset; grant g19 u19 5 '{"phase":"Requested"}' | setlist; SAVED_ACTOR=$AUDIT_ACTOR; AUDIT_ACTOR=""; run_audit
 ok "no actor: nothing is sent" eq "$(nsent)" 0
