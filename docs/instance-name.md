@@ -25,6 +25,8 @@ timestamp: 2026-12-24T00:00:00Z
   `chart/tests/instance_claim_no_marks_test.yaml` pins that behaviour.
 - A standalone install (no platform) renders no claim.
 
+Order platforms with new names one after the other: wait until the first is Ready before ordering the next.
+
 ## Existing customers
 
 An upgrade adds the claim and changes nothing else; the platform's own objects are not rewritten, so nothing restarts. Going back to the
