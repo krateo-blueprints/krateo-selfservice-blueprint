@@ -42,6 +42,10 @@ spec:
   installID: {{ $v.github.installID | quote }}
   permissions:
     {{- include "git-provider-token.permissions" . | nindent 4 }}
+  {{- with $v.repositories }}
+  repositories:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   auth:
     privateKey:
       secretRef:
@@ -67,6 +71,9 @@ spec:
           git.krateo.io/server-host: {{ include "git-provider-token.serverHost" . | quote }}
       data:
         token: {{ "{{ .token }}" | quote }}
+        {{- with $v.tokenUsername }}
+        username: {{ . | quote }}
+        {{- end }}
   dataFrom:
     - sourceRef:
         generatorRef:

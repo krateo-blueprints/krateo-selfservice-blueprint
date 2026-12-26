@@ -29,7 +29,7 @@
     },
     "additionalTokens": {
       "type": "array",
-      "description": "More installation tokens, each with its own rights, off by default (empty). Each entry is its own GithubAccessToken generator and its own ExternalSecret, in this namespace, annotated with the same serverHost, refreshed as tokenRefreshInterval. None is served to tenants and none widens the first token. secretName and permissions are required; username is optional (without it the Secret holds only the key token). The repository is not named: it does not exist yet when the token is made.",
+      "description": "More installation tokens, each with its own rights, off by default (empty). Each entry is its own GithubAccessToken generator and its own ExternalSecret, in this namespace, annotated with the same serverHost, refreshed as tokenRefreshInterval. None is served to tenants and none widens the first token. secretName and permissions are required; username is optional (without it the Secret holds only the key token). repositories is optional; a repository that does not exist yet cannot be named.",
       "maxItems": 8,
       "items": {
         "type": "object",
@@ -38,6 +38,7 @@
         "properties": {
           "secretName": {"type": "string", "description": "Name of this token's Secret, in this release's namespace. Must not equal tokenSecretName or the name of the key Secret, and must not be used twice.", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
           "username": {"type": "string", "description": "Optional: the user name written next to the token, key username (for example x-access-token).", "pattern": "^[A-Za-z0-9]([-A-Za-z0-9_]*[A-Za-z0-9])?$", "maxLength": 39},
+          "repositories": {"type": "array", "maxItems": 500, "description": "Optional: the repositories the token is limited to, by name (without the organization), each one existing when the token is made. Empty (default): every repository the App is installed on.", "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$", "maxLength": 100}},
           "permissions": {
             "type": "object",
             "description": "The permissions this token is narrowed to, each written out. No default. At least one.",
@@ -59,15 +60,20 @@
     "tokenStoreName": {"type": "string", "description": "Name of the ClusterSecretStore this chart creates, through which tenant namespaces read that one Secret. Required; no default.", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253},
     "permissions": {
       "type": "object",
-      "description": "The permissions the installation token is narrowed to. Only these keys, at these levels. organization_custom_properties is for a release with tenantStore.enabled=false only.",
+      "description": "The permissions the installation token is narrowed to. Only these keys, at these levels. organization_custom_properties, contents, pull_requests and workflows are for a release with tenantStore.enabled=false only.",
       "additionalProperties": false,
       "properties": {
         "administration": {"type": "string", "enum": ["write"]},
         "metadata": {"type": "string", "enum": ["read"]},
         "repository_custom_properties": {"type": "string", "enum": ["write"]},
-        "organization_custom_properties": {"type": "string", "enum": ["admin"]}
+        "organization_custom_properties": {"type": "string", "enum": ["admin"]},
+        "contents": {"type": "string", "enum": ["write"]},
+        "pull_requests": {"type": "string", "enum": ["write"]},
+        "workflows": {"type": "string", "enum": ["write"]}
       }
     },
+    "repositories": {"type": "array", "maxItems": 500, "description": "Optional: the repositories the token is limited to, by name (without the organization), each one existing when the token is made. Empty (default): every repository the App is installed on.", "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$", "maxLength": 100}},
+    "tokenUsername": {"type": "string", "description": "Optional: a user name written next to the first token, key username (for example x-access-token). Empty (default): the Secret holds only the key token.", "pattern": "^([A-Za-z0-9]([-A-Za-z0-9_]*[A-Za-z0-9])?)?$", "maxLength": 39},
     "tenantStore": {
       "type": "object",
       "description": "The door tenants read the token through. Turn it off for a release whose token must never reach a tenant (the parent-only token that defines the organization's custom properties).",

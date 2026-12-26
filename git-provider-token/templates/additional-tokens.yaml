@@ -4,7 +4,7 @@
 {{- $host := include "git-provider-token.serverHost" . -}}
 {{/* More tokens, each with its own rights (values: additionalTokens, empty by default). Each entry is its own generator and its own ExternalSecret and Secret, built
         like the first token's, and uses the same App private key Secret in this namespace. Nothing here changes the first token, and none of these Secrets is served
-        to tenants: the reader Role in store.yaml names the first token's Secret alone. No repository is named: it does not exist yet when the token is made. */}}
+        to tenants: the reader Role in store.yaml names the first token's Secret alone. A repository is named only when the entry lists repositories: one that does not exist yet cannot be. */}}
 {{- range $i, $t := ($v.additionalTokens | default list) }}
 ---
 apiVersion: generators.external-secrets.io/v1alpha1
@@ -18,6 +18,10 @@ spec:
   installID: {{ $v.github.installID | quote }}
   permissions:
     {{- toYaml $t.permissions | nindent 4 }}
+  {{- with $t.repositories }}
+  repositories:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   auth:
     privateKey:
       secretRef:

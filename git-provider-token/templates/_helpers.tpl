@@ -31,6 +31,11 @@
 {{- if and $v.tenantStore.enabled (hasKey ($v.permissions | default dict) "organization_custom_properties") -}}
 {{- fail "permissions.organization_custom_properties may only be set with tenantStore.enabled=false: an organization-level permission must never be served to tenants" -}}
 {{- end -}}
+{{- range $p := list "contents" "pull_requests" "workflows" -}}
+{{- if and $v.tenantStore.enabled (hasKey ($v.permissions | default dict) $p) -}}
+{{- fail (printf "permissions.%s may only be set with tenantStore.enabled=false: a token served to tenants never holds it" $p) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{/* The permissions the installation token is narrowed to.
      tenantStore.enabled=true (the token is served to tenants): the defaults administration=write, metadata=read, with anything set under

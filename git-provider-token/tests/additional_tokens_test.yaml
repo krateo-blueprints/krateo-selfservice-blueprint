@@ -74,21 +74,24 @@ tests:
     asserts:
       - equal: {path: spec.target, value: {name: git-token, creationPolicy: Owner, template: {metadata: {labels: {app.kubernetes.io/name: git-provider-token, app.kubernetes.io/instance: gpt, app.kubernetes.io/managed-by: Helm, git.krateo.io/credential: "true"}, annotations: {git.krateo.io/server-host: github.com}}, data: {token: "{{ .token }}"}}}}
       - equal: {path: spec.refreshInterval, value: 50m}
-  - it: the first token still refuses contents, workflows and pull_requests
+  - it: the first token still refuses contents while tenants read it
     template: templates/token.yaml
     set: {permissions.contents: write}
     asserts:
-      - failedTemplate: {}
-  - it: the first token still refuses workflows
+      - failedTemplate:
+          errorMessage: "permissions.contents may only be set with tenantStore.enabled=false: a token served to tenants never holds it"
+  - it: the first token still refuses workflows while tenants read it
     template: templates/token.yaml
     set: {permissions.workflows: write}
     asserts:
-      - failedTemplate: {}
-  - it: the first token still refuses pull_requests
+      - failedTemplate:
+          errorMessage: "permissions.workflows may only be set with tenantStore.enabled=false: a token served to tenants never holds it"
+  - it: the first token still refuses pull_requests while tenants read it
     template: templates/token.yaml
     set: {permissions.pull_requests: write}
     asserts:
-      - failedTemplate: {}
+      - failedTemplate:
+          errorMessage: "permissions.pull_requests may only be set with tenantStore.enabled=false: a token served to tenants never holds it"
   - it: the tenants' store Role names only the first token's Secret with entries present
     template: templates/store.yaml
     set: {additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}, {secretName: github-blueprints, permissions: {administration: write, pull_requests: write, metadata: read}}]}
