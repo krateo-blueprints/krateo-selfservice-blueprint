@@ -147,16 +147,30 @@ active_grant() {
   waitfor 90 test_phase g1 Active && [ "$(bindings g1)" = 1 ]
 }
 no_controller() { [ -z "$(k -n "$ns" get pods -l app=break-glass-controller -o name)" ]; }
-# Through core-provider the composition's own reconcile can put the replica count back at any moment, so the scale is repeated
-# until no controller pod is left.
+# Through core-provider the composition's own reconcile upgrades the release, which puts the replica count back. So the
+# composition is paused (the annotation core-provider offers for that) before the controller is scaled away, and the pause is
+# lifted only after the removal has been asked for: a composition that is being deleted is uninstalled, not upgraded. A paused
+# composition is not deleted, which is why the pause cannot stay.
+paused() { [ "$(k -n "$ns" get "$(comp_res break-glass)" break-glass -o jsonpath='{.metadata.annotations.krateo\.io/paused}' 2>/dev/null)" = true ]; }
 controller_down() { k -n "$ns" scale deploy/break-glass-controller --replicas=0 >/dev/null && no_controller; }
+hold_controller_down() {
+  if [ "$MODE" != helm ]; then k -n "$ns" annotate "$(comp_res break-glass)" break-glass krateo.io/paused=true --overwrite >/dev/null || return 1; fi
+  waitfor 180 controller_down
+}
+remove_break_glass() {
+  if [ "$MODE" = helm ] || ! paused; then remove break-glass break-glass; return; fi
+  local res; res="$(comp_res break-glass)"
+  k -n "$ns" delete "$res" break-glass --wait=false && k -n "$ns" annotate "$res" break-glass krateo.io/paused- &&
+    k -n "$ns" wait --for=delete "$res/break-glass" --timeout=420s
+}
 no_binding() { [ "$(bindings g1)" = 0 ]; }
 # <label>: remove break-glass and time, from the start of the removal, until the binding is gone
 remove_and_time() {
   local t0 t1; t0=$(date +%s.%N)
-  ( remove break-glass break-glass >"${work}/remove.log" 2>&1; echo $? >"${work}/remove.rc" ) &
-  local pid=$! end=$(( $(date +%s) + 420 ))
-  until no_binding; do [ "$(date +%s)" -lt "$end" ] || break; sleep 0.5; done
+  ( remove_break_glass >"${work}/remove.log" 2>&1; echo $? >"${work}/remove.rc" ) &
+  local pid=$! end=$(( $(date +%s) + 420 )) came=0
+  until no_binding; do [ "$(date +%s)" -lt "$end" ] || break; no_controller || came=1; sleep 0.5; done
+  if [ "$1" = controller-gone ]; then row "$came" "$1: no controller pod appeared while the binding was still there"; fi
   t1=$(date +%s.%N); wait "$pid"
   [ "$(cat "${work}/remove.rc")" = 0 ]; row $? "$1: removed"
   if no_binding; then row 0 "$1: the binding is gone, $(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", b-a}') s after the removal started"
@@ -169,7 +183,7 @@ for mode_case in running controller-gone; do
   active_grant; row $? "$mode_case: an active grant with its binding"
   echo "NOTE  binding owner: $(k get clusterrolebindings -o json | jq -r '.items[] | select(.metadata.name|startswith("pam-g1-")) | .metadata.ownerReferences[] | .kind + "/" + .name')"
   if [ "$mode_case" = controller-gone ]; then
-    waitfor 180 controller_down
+    hold_controller_down
     row $? "$mode_case: no controller pod before the removal"
     [ "$(bindings g1)" = 1 ]; row $? "$mode_case: the binding is there before the removal"
   fi
@@ -181,10 +195,11 @@ done
 step "break-glass, control: a binding without its owner reference, controller gone"
 install break-glass break-glass >/dev/null; row $? "control: installed"
 active_grant; row $? "control: an active grant with its binding"
-waitfor 180 controller_down
+hold_controller_down
+row $? "control: no controller pod before the removal"
 b="$(k get clusterrolebindings -o name | grep /pam-g1-)"
 k patch "$b" --type=json -p '[{"op":"remove","path":"/metadata/ownerReferences"}]' >/dev/null; row $? "control: reference removed"
-remove break-glass break-glass >/dev/null 2>&1; sleep 60
+remove_break_glass >/dev/null 2>&1; row $? "control: removed"; sleep 60
 [ "$(bindings g1)" = 1 ]; row $? "control: that binding is left, so the reference is what removes it"
 k delete "$b" >/dev/null 2>&1
 
