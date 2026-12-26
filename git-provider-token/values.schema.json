@@ -27,6 +27,7 @@
         "installID": {"type": "string", "description": "The numeric ID of the App's installation on the one organization, as a string.", "pattern": "^[0-9]+$"}
       }
     },
+    "serverHost": {"type": "string", "description": "The Git server(s) this token is for: exact host names, several separated by commas with no spaces, a port only when it is not the default, no wildcard. Written on the token Secret as the annotation git.krateo.io/server-host. Default github.com. Must equal the platform key git-provider-server-host of the ConfigMap selfservice-platform (an absent key means github.com).", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]{1,5})?(,[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]{1,5})?)*$", "maxLength": 253},
     "tokenSecretName": {"type": "string", "description": "Name of the Secret, in this release's namespace, that holds the minted token under key `token`. Required; no default.", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
     "tokenStoreName": {"type": "string", "description": "Name of the ClusterSecretStore this chart creates, through which tenant namespaces read that one Secret. Required; no default.", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253},
     "permissions": {

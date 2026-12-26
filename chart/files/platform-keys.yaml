@@ -32,6 +32,7 @@ keys:
   registry-pull-secret-key: {type: string}
   git-provider-token-store: {type: object-name}
   git-provider-token-secret: {type: object-name}
+  git-provider-server-host: {type: string}
   tenant-isolation: {type: json}
   pod-security-standard: {type: string}
   etcd-snapshot-class: {type: object-name}

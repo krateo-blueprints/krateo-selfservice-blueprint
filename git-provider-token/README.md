@@ -24,6 +24,10 @@ Why not a ClusterGenerator: ESO reads a generator's private key Secret from the 
 4. Install this chart with the values below, in a namespace tenants cannot read.
 5. Set the two platform keys in `krateo-system/selfservice-platform` (see below).
 
+## The server the token is for
+
+The Secret `<tokenSecretName>` carries the annotation `git.krateo.io/server-host`, set from the value `serverHost` (default `github.com`): the exact host of the Git server the token is for, several separated by commas with no spaces, a port only when it is not the default, no wildcard, lower case. The schema refuses any other shape. The same host must be the platform key `git-provider-server-host` of `krateo-system/selfservice-platform` (absent means `github.com`), which annotates every platform's copy; when that ConfigMap exists and the key differs from `serverHost`, the render stops with a fixed text, so the two cannot differ unnoticed. Whoever creates `git-provider-credentials` by hand inside their platform adds the same annotation themselves.
+
 ## Values (required, no defaults)
 
 | Value | Meaning |
@@ -44,6 +48,7 @@ Optional:
     `permissions: {metadata: read, organization_custom_properties: admin}`. **Do not write `administration: null` to drop the
     default.** As a Composition the values pass through a custom resource whose schema types the field as a string, the API server
     drops the null, and a default would come back; that is why there is no default to drop.
+- `serverHost` (default `github.com`): the Git server(s) the token is for, see "The server the token is for" above.
 - `tokenRefreshInterval` (default `50m`, keep it under an hour), `privateKeyRefreshInterval` (default `1h`).
 
 The render fails, naming the value, when a required one is missing. No value is secret material.

@@ -138,6 +138,10 @@ GONE under vcluster's syncer.
 {{-   $gitStore = include "selfservice-krateo.platformKey" (list $ .data "git-provider-token-store") | trim -}}
 {{-   $gitSecret = include "selfservice-krateo.platformKey" (list $ .data "git-provider-token-secret") | trim -}}
 {{- end -}}
+{{- $gitServerHost := "github.com" -}}
+{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "selfservice-platform") -}}
+{{-   $gitServerHost = include "selfservice-krateo.gitServerHost" (list $ .data) -}}
+{{- end -}}
 {{- if and (or $gitStore $gitSecret) (not (and $gitStore $gitSecret)) -}}
 {{-   fail "selfservice-platform keys git-provider-token-store (the ClusterSecretStore) and git-provider-token-secret (the Secret it serves) must be set together: one is set without the other" -}}
 {{- end -}}
@@ -1849,6 +1853,14 @@ spec:
   target:
     name: {{ $gitHostSecret }}
     creationPolicy: Owner
+    # A target template replaces what External Secrets copies from the ExternalSecret itself (its own labels), so the labels are written here again, and
+    # the annotation names the Git server the token is for. The data stays exactly `token`: a template with no data keeps the remote's keys as they are.
+    template:
+      metadata:
+        labels:
+          {{- include "selfservice-krateo.labels" . | nindent 10 }}
+        annotations:
+          git.krateo.io/server-host: {{ $gitServerHost | quote }}
   data:
     - secretKey: token
       remoteRef:

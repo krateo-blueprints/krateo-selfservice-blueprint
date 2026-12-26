@@ -38,3 +38,22 @@ app.kubernetes.io/name: git-provider-token
 app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
+
+{{/* The Git server(s) the token is for (git.krateo.io/server-host on the token Secret). Checked here as well as in the schema, with a fixed text that
+     never repeats the value. It must equal the platform key git-provider-server-host of krateo-system/selfservice-platform (absent = github.com), which
+     is what every customer's copy of the token is annotated with: when the ConfigMap exists and the two differ, the render stops, so the two cannot
+     differ unnoticed (the composition is not Ready and says why at its next pass). No ConfigMap (a standalone install): no comparison. */}}
+{{- define "git-provider-token.serverHost" -}}
+{{- $h := .Values.serverHost | default "github.com" -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]{1,5})?(,[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]{1,5})?)*$" $h) -}}
+{{- fail "serverHost must be exact host names separated by commas with no spaces, lower case, a port only when it is not the default, and no wildcard (for example github.com or git.example.org,git.example.org:8443)" -}}
+{{- end -}}
+{{- $cm := lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform" -}}
+{{- if $cm -}}
+{{- $k := (index ($cm.data | default dict) "git-provider-server-host" | default "github.com" | toString | trim) -}}
+{{- if ne $k $h -}}
+{{- fail "serverHost differs from the platform key git-provider-server-host of the ConfigMap selfservice-platform (an absent key means github.com): set both to the same value, because the customers' copies of the token are annotated from the key and this Secret from serverHost" -}}
+{{- end -}}
+{{- end -}}
+{{- $h -}}
+{{- end -}}

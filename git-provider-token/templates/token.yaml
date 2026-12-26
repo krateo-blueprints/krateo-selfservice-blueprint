@@ -57,6 +57,9 @@ spec:
     name: {{ $v.tokenSecretName }}
     creationPolicy: Owner
     template:
+      metadata:
+        annotations:
+          git.krateo.io/server-host: {{ include "git-provider-token.serverHost" . | quote }}
       data:
         token: {{ "{{ .token }}" | quote }}
   dataFrom:

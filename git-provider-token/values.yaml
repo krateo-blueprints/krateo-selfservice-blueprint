@@ -22,6 +22,10 @@
 #   tokenRefreshInterval   how often the token is re-minted; GitHub tokens last 60 minutes, so keep it under that
 #   privateKeyRefreshInterval  how often the private key is re-read from Secret Manager
 # The defaults (administration: write, metadata: read) are applied by the templates, and only with tenantStore.enabled=true.
+# serverHost: the Git server(s) this token is for, written onto the token Secret as the annotation git.krateo.io/server-host. Exact host names,
+# several separated by commas with no spaces, a port only when it is not the default, no wildcard. Default github.com. It must equal the platform key
+# git-provider-server-host of the ConfigMap selfservice-platform (an absent key means github.com): the render refuses when the two differ.
+serverHost: github.com
 permissions: {}
 tokenRefreshInterval: 50m
 privateKeyRefreshInterval: 1h
