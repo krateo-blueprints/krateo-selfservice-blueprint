@@ -689,10 +689,18 @@ whoever else should administer a customer's platform is added by a person on the
 {{- $sso := index . 1 -}}
 {{- $om := index . 2 -}}
 {{- $out := dict -}}
-{{- if $sso.adminGroup -}}
+{{- /* The admin membership follows the owner's member membership: where ownerMembership writes none (the namespace carries the mark
+       identity.krateo.io/access=none, or no id is known), the admin one is not written either, whether it is live or not. */ -}}
+{{- $src := $om.new | default $om.old -}}
+{{- if and $sso.adminGroup $src -}}
 {{-   $name := printf "%s-admin" $sso.objectName -}}
 {{-   $live := lookup "identity.krateo.io/v1alpha1" "GroupMembership" $root.Release.Namespace $name -}}
+{{-   $want := $src.accountId | default $src.expectedUserId | default $om.accountId | default "" | toString -}}
 {{-   if $live -}}
+{{-     $have := dig "spec" "accountId" (dig "spec" "expectedUserId" "" $live) $live | toString -}}
+{{-     if and $want $have (ne $want $have) -}}
+{{-       fail "owner membership: the account id recorded on the namespace differs from the one the existing membership is bound to; the render stops (a change of owner is a separate procedure)" -}}
+{{-     end -}}
 {{-     $out = dict "name" $name "noLabel" true -}}
 {{-     if dig "spec" "accountId" "" $live -}}{{- $_ := set $out "accountId" (dig "spec" "accountId" "" $live) -}}
 {{-     else -}}
@@ -700,18 +708,15 @@ whoever else should administer a customer's platform is added by a person on the
 {{-       if dig "spec" "expectedUserId" "" $live -}}{{- $_ := set $out "expectedUserId" (dig "spec" "expectedUserId" "" $live) -}}{{- end -}}
 {{-     end -}}
 {{-   else -}}
-{{-     $src := $om.new | default $om.old -}}
-{{-     if $src -}}
-{{-       $out = dict "name" $name "noLabel" true -}}
-{{-       if $src.accountId -}}{{- $_ := set $out "accountId" $src.accountId -}}
-{{-       else if $src.expectedUserId -}}
-{{-         $_ := set $out "username" $src.username -}}{{- $_ := set $out "expectedUserId" $src.expectedUserId -}}
-{{-       else if $om.accountId -}}
+{{-     $out = dict "name" $name "noLabel" true -}}
+{{-     if $src.accountId -}}{{- $_ := set $out "accountId" $src.accountId -}}
+{{-     else if $src.expectedUserId -}}
+{{-       $_ := set $out "username" $src.username -}}{{- $_ := set $out "expectedUserId" $src.expectedUserId -}}
+{{-     else if $om.accountId -}}
 {{- /* an older owner membership holds the name alone: the id the namespace records is the guard, as for a new member membership */ -}}
-{{-         $_ := set $out "username" $src.username -}}{{- $_ := set $out "expectedUserId" $om.accountId -}}
-{{-       else -}}
-{{-         fail "admin group: the owner's membership carries neither an account id nor an expected user id, so the owner cannot be put into the admin group; the render stops" -}}
-{{-       end -}}
+{{-       $_ := set $out "username" $src.username -}}{{- $_ := set $out "expectedUserId" $om.accountId -}}
+{{-     else -}}
+{{-       fail "admin group: the owner's membership carries neither an account id nor an expected user id, so the owner cannot be put into the admin group; the render stops" -}}
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
@@ -722,6 +727,8 @@ whoever else should administer a customer's platform is added by a person on the
 The state of the owner's admin membership, for the Vcluster annotation selfservice.krateo.io/admin-group: "" while the stage is off, else
 "owner=proven" when the membership <objectName>-admin is read live as Member for the account it was made for (status.phase Member, status.member
 true, status.userId equal to its accountId or expectedUserId), else "owner=not-proven". A read that answers nothing is not-proven, never proven.
+While the namespace carries the mark identity.krateo.io/access=none no membership is written, so nothing is proven either: the object may
+still be read in the very render that leaves it out.
 */}}
 {{- define "selfservice-krateo.adminGroupState" -}}
 {{- $sso := include "selfservice-krateo.parentSSO" . | fromYaml -}}
@@ -729,7 +736,8 @@ true, status.userId equal to its accountId or expectedUserId), else "owner=not-p
 {{-   $live := lookup "identity.krateo.io/v1alpha1" "GroupMembership" .Release.Namespace (printf "%s-admin" $sso.objectName) -}}
 {{-   $want := "" -}}
 {{-   if $live -}}{{- $want = dig "spec" "accountId" (dig "spec" "expectedUserId" "" $live) $live | toString -}}{{- end -}}
-{{-   if and $live $want (eq (dig "status" "phase" "" $live) "Member") (eq (toString (dig "status" "member" "" $live)) "true") (eq (dig "status" "userId" "" $live) $want) -}}
+{{-   $noAccess := eq (dig "metadata" "labels" "identity.krateo.io/access" "" (lookup "v1" "Namespace" "" .Release.Namespace)) "none" -}}
+{{-   if and (not $noAccess) $live $want (eq (dig "status" "phase" "" $live) "Member") (eq (toString (dig "status" "member" "" $live)) "true") (eq (dig "status" "userId" "" $live) $want) -}}
 owner=proven
 {{-   else -}}
 owner=not-proven
