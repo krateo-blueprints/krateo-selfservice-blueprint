@@ -32,6 +32,7 @@ tests:
     asserts:
       - matchRegex: {path: 'spec.validations[0].expression', pattern: "== variables.platform \\+ '-edge'"}
       - matchRegex: {path: 'spec.validations[1].expression', pattern: "vcluster-etcd"}
+      - matchRegex: {path: 'spec.validations[1].expression', pattern: "variables.labels\\['release'\\] == variables.platform"}
   - it: uses the same synced-from-a-child condition as the Services
     documentIndex: 0
     asserts:

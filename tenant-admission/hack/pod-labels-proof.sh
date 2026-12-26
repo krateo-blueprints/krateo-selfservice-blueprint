@@ -2,8 +2,9 @@
 # Proves templates/pods.yaml against a real kube-apiserver (>= 1.30). helm-unittest cannot run CEL.
 # Needs: kubectl with an admin kubeconfig (KUBECONFIG), helm. Installs the policy and binding rendered from this checkout, creates throwaway namespaces
 # and a ServiceAccount named like a syncer's (vc-<name>), and impersonates it. Everything it creates is deleted on exit.
-#   refused at CREATE and at UPDATE: the three label sets (edge gateway of this platform; app=vcluster + release; app=vcluster-etcd + release)
-#   admitted: an ordinary pod, the child's agent gateway (another gateway-name), app=vcluster without release, the platform's own pod (admin, no marker)
+#   refused at CREATE and at UPDATE: the three label sets (edge gateway of this platform; app=vcluster and app=vcluster-etcd with release = this platform, also at
+#              the longest release name Helm takes)
+#   admitted: an ordinary pod, the child's agent gateway (another gateway-name), app=vcluster without release or with another release, the platform's own pod (admin, no marker)
 #   control: the same labels in an unlabelled namespace are admitted
 #   subresources: pods/status, pods/ephemeralcontainers and pods/resize: a write on a pod that carries reserved labels is refused; a label change to reserved labels
 #              through pods/status is refused; an ordinary label change through pods/status is admitted
@@ -64,6 +65,13 @@ refused "edge gateway labels, marker label, any requester" "$T" "" p4 '{"vcluste
 admitted "an ordinary pod (synced)" "$T" "$S" ok1 '{"app":"web"}'
 admitted "the child's agent gateway (another gateway-name)" "$T" "$S" ok2 '{"gateway.networking.k8s.io/gateway-name":"krateo-agent-gateway"}'
 admitted "app=vcluster without release" "$T" "$S" ok3 '{"app":"vcluster"}'
+admitted "other release allowed: app=vcluster of a virtual cluster installed inside the platform" "$T" "$S" ok6 '{"app":"vcluster","release":"inner","vcluster.loft.sh/managed-by":"demo"}'
+admitted "other release allowed: app=vcluster-etcd" "$T" "$S" ok7 '{"app":"vcluster-etcd","release":"inner","vcluster.loft.sh/managed-by":"demo"}'
+refused "own release refused, marker and release label as the syncer writes them" "$T" "$S" p5 '{"app":"vcluster","release":"demo","vcluster.loft.sh/managed-by":"demo"}'
+LONG=abcdefghij-abcdefghij-abcdefghij-abcdefghij-abcdefghi   # 53 characters, the longest release name Helm takes
+[ ${#LONG} = 53 ] || bad "the long name has ${#LONG} characters"
+refused "long name: app=vcluster" "$T" "" p6 "{\"vcluster.loft.sh/managed-by\":\"$LONG\",\"app\":\"vcluster\",\"release\":\"$LONG\"}"
+refused "long name: app=vcluster-etcd" "$T" "" p7 "{\"vcluster.loft.sh/managed-by\":\"$LONG\",\"app\":\"vcluster-etcd\",\"release\":\"$LONG\"}"
 admitted "the platform's own pod with the edge labels (admin, no marker)" "$T" "" ok4 "$EDGE"
 admitted "control: the edge labels in an unlabelled namespace" "$U" "$(AS "$U")" ok5 "$EDGE"
 # the syncer's own writes on a pod that existed before the rule (annotation, label, status of its own) pass

@@ -5,9 +5,11 @@ This policy refuses a pod synced from a child whose labels carry a label set the
 
   1. gateway.networking.k8s.io/gateway-name = <this platform>-edge (the edge Gateway's proxy). Not every gateway-name: a child's own agent gateway
      is a legitimate synced pod and carries another name.
-  2. app = vcluster with a release label (the control plane).
-  3. app = vcluster-etcd with a release label (etcd).
-     For 2 and 3 ANY release value is refused: this policy does not know the name the chart gave the release.
+  2. app = vcluster with release = <this platform> (the control plane).
+  3. app = vcluster-etcd with release = <this platform> (etcd).
+     Any other release value is admitted: a virtual cluster installed inside the platform carries these labels under its own name. The control plane's
+     `release` label and the syncer's marker value are both the vcluster Helm release name, unchanged (vcluster chart: `.Release.Name`, also given to the
+     syncer as VCLUSTER_NAME), so comparing them needs no other input.
 
 "Synced from a child" is the same condition as services.yaml: the requester is the syncer's ServiceAccount of THIS namespace, or the pod carries the
 syncer's marker label. The platform's name is the marker label's value, else the ServiceAccount's name without the prefix.
@@ -45,7 +47,8 @@ spec:
       message: "this label set is reserved for the platform"
     - expression: >-
         !('app' in variables.labels && 'release' in variables.labels &&
-          (variables.labels['app'] == 'vcluster' || variables.labels['app'] == 'vcluster-etcd'))
+          (variables.labels['app'] == 'vcluster' || variables.labels['app'] == 'vcluster-etcd') &&
+          variables.labels['release'] == variables.platform)
       message: "this label set is reserved for the platform"
 ---
 apiVersion: admissionregistration.k8s.io/v1
