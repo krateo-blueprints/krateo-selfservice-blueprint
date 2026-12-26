@@ -24,6 +24,14 @@
 #   5  the host changes (platform key and serverHost set to two hosts): the annotation follows on both sides, same control-plane state, same token hash
 set -Eeuo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# A platform runs on etcd (the control plane is a Deployment beside an etcd StatefulSet) or, when it is an older one, on sqlite (the control plane is a
+# StatefulSet). Every step runs for both, each on its own cluster; DATASTORE=etcd or sqlite runs one.
+if [ -z "${DATASTORE:-}" ]; then
+  rc=0
+  for d in etcd sqlite; do echo "=== control plane on $d"; DATASTORE=$d bash "$0" || rc=1; done
+  exit "$rc"
+fi
+case "$DATASTORE" in etcd) want=deployment.apps ;; sqlite) want=statefulset.apps ;; *) echo "FAIL: DATASTORE is etcd or sqlite"; exit 1 ;; esac
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 eso="${ESO_CHART_VERSION:-2.14.0}"
 old_ref="${OLD_REF:-29ec1af4c821d40e43a1aaf1b5af366032f0e4c8}"
@@ -58,21 +66,23 @@ child_labels() { C -n "$cns" get secret "$childsecret" -o json | python3 -I -c '
 host_annotation_keys() { K -n "$ns" get secret "$hostsecret" -o json | python3 -I -c 'import json,sys; print(json.dumps(sorted(json.load(sys.stdin)["metadata"].get("annotations", {}))))'; }
 child_annotation_keys() { C -n "$cns" get secret "$childsecret" -o json | python3 -I -c 'import json,sys; print(json.dumps(sorted(json.load(sys.stdin)["metadata"].get("annotations", {}))))'; }
 host_keys() { K -n "$ns" get secret "$hostsecret" -o json | python3 -I -c 'import json,sys; print(json.dumps(sorted(json.load(sys.stdin)["data"])))'; }
-# With etcd deployed the control plane is a Deployment, without it a StatefulSet: take the one that is there.
-cp_kind() { if K -n "$ns" get sts "$name" >/dev/null 2>&1; then echo sts; else echo deploy; fi; }
-cp_pods() { K -n "$ns" get pods -l "app=vcluster,release=$name" -o jsonpath="$1"; }
+# The control plane and etcd are found by their labels, whatever kind and name their workloads have.
+cp_workload() { K -n "$ns" get deploy,sts -l "app=vcluster,release=$name" -o name; }
+etcd_workload() { K -n "$ns" get sts -l "app=vcluster-etcd,release=$name" -o name; }
+pods_of() { K -n "$ns" get pods -l "app=$1,release=$name" -o jsonpath="$2"; }
 untouched() { # what a configuration change would touch: the config Secret, the control plane's workload and pods, and etcd's
-  local k; k="$(cp_kind)"
-  echo "secret-rv=$(K -n "$ns" get secret "vc-config-$name" -o jsonpath='{.metadata.resourceVersion}') kind=$k gen=$(K -n "$ns" get "$k" "$name" -o jsonpath='{.metadata.generation}') tpl-hash=$(K -n "$ns" get "$k" "$name" -o jsonpath='{.spec.template.metadata.annotations}' | sha) pod-uid=$(cp_pods '{.items[*].metadata.uid}') restarts=$(cp_pods '{.items[*].status.containerStatuses[*].restartCount}') etcd-gen=$(K -n "$ns" get sts "$name-etcd" -o jsonpath='{.metadata.generation}') etcd-uid=$(K -n "$ns" get pod "$name-etcd-0" -o jsonpath='{.metadata.uid}')"
+  local w e etcd=""; w="$(cp_workload)"; e="$(etcd_workload)"
+  [ -z "$e" ] || etcd="etcd-gen=$(K -n "$ns" get "$e" -o jsonpath='{.metadata.generation}') etcd-uid=$(pods_of vcluster-etcd '{.items[*].metadata.uid}') etcd-restarts=$(pods_of vcluster-etcd '{.items[*].status.containerStatuses[*].restartCount}')"
+  echo "secret-rv=$(K -n "$ns" get secret "vc-config-$name" -o jsonpath='{.metadata.resourceVersion}') workload=$w gen=$(K -n "$ns" get "$w" -o jsonpath='{.metadata.generation}') tpl-hash=$(K -n "$ns" get "$w" -o jsonpath='{.spec.template.metadata.annotations}' | sha) pod-uid=$(pods_of vcluster '{.items[*].metadata.uid}') restarts=$(pods_of vcluster '{.items[*].status.containerStatuses[*].restartCount}') $etcd"
 }
 
 render() { # render <chart dir> <out file>: the Vcluster and the host ExternalSecret, every lookup against the cluster
   local chart=$1 out=$2
   sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$chart/Chart.yaml"
-  H template "$name" "$chart" --dry-run=server -n "$ns" -f "$chart/ci/render-values.yaml" --set instanceName="$name" -s templates/vcluster.yaml > "$out"
+  H template "$name" "$chart" --dry-run=server -n "$ns" -f "$chart/ci/render-values.yaml" --set instanceName="$name" --set datastore="$DATASTORE" -s templates/vcluster.yaml > "$out"
 }
 extract() { # extract <render> <values out> <ExternalSecret out> <raw Vcluster spec out>
-python3 -I - "$1" "$2" "$3" "$4" <<'PY'
+python3 -I - "$1" "$2" "$3" "$4" "$DATASTORE" <<'PY'
 import sys, yaml
 docs = [x for x in yaml.safe_load_all(open(sys.argv[1])) if x]
 vc = [d for d in docs if d.get("kind") == "Vcluster"][0]
@@ -84,7 +94,7 @@ spec = yaml.safe_load(yaml.safe_dump(vc["spec"]))
 spec.get("experimental", {}).pop("deploy", None)
 cp = spec.setdefault("controlPlane", {})
 cp.get("statefulSet", {}).pop("resources", None)
-assert cp["backingStore"]["etcd"]["deploy"]["enabled"] is True, "the render does not deploy etcd"
+assert cp["backingStore"]["etcd"]["deploy"]["enabled"] is (sys.argv[5] == "etcd"), "the render does not use the datastore " + sys.argv[5]
 api = cp.get("distro", {}).get("k8s", {}).get("apiServer", {})
 api["extraArgs"] = [a for a in api.get("extraArgs", []) if "authentication-config" not in a]
 per = cp.get("statefulSet", {}).get("persistence", {})
@@ -181,8 +191,15 @@ pass "STEP 2: the Vcluster spec is byte-identical; the ExternalSecrets differ on
 echo "STEP 3: an existing platform on the OLD chart: vcluster 0.37.9, the old ExternalSecret"
 K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 H install "$name" vcluster --repo https://charts.loft.sh --version 0.37.9 -n "$ns" -f "$work/old-values.yaml" --wait --timeout 5m || die "vcluster did not install"
-K -n "$ns" rollout status "$(cp_kind)/$name" --timeout=300s >/dev/null || die "the control plane is not ready"
-K -n "$ns" wait --for=condition=Ready "pod/$name-etcd-0" --timeout=300s >/dev/null || die "etcd pod not ready"
+w="$(cp_workload)"; [ "${w%/*}" = "$want" ] || die "expected one control-plane workload of kind $want by label, found [$w]"
+K -n "$ns" rollout status "$w" --timeout=300s >/dev/null || die "the control plane is not ready"
+e="$(etcd_workload)"
+if [ "$DATASTORE" = etcd ]; then
+  [ -n "$e" ] || die "no etcd workload found by label"
+  K -n "$ns" rollout status "$e" --timeout=300s >/dev/null || die "etcd is not ready"
+else
+  [ -z "$e" ] || die "an etcd workload exists on a sqlite platform: [$e]"
+fi
 K -n "$ns" apply -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Pod
@@ -209,7 +226,8 @@ H0="$(host_hash)"; C0="$(child_hash)"
 L0="$(host_labels)"; CL0="$(child_labels)"; HA0="$(host_annotation_keys)"; CA0="$(child_annotation_keys)"; U0="$(untouched)"
 pass "STEP 3: old chart: token reached the platform (host hash = child hash, not printed); host labels=$L0 annotation keys=$HA0; child labels=$CL0 annotation keys=$CA0"
 echo "control-plane state before: $U0"
-case "$U0" in *"gen= "*|*"pod-uid= "*|*"etcd-gen= "*|*"etcd-uid=") die "the control-plane state is incomplete, a comparison would prove nothing: [$U0]" ;; esac
+incomplete() { case "$U0 " in *"gen= "*|*"pod-uid= "*|*"restarts= "*|*"etcd-uid= "*) return 0 ;; esac; [ "$DATASTORE" = sqlite ] || case "$U0" in *etcd-uid=*) ;; *) return 0 ;; esac; return 1; }
+! incomplete || die "the control-plane state is incomplete, a comparison would prove nothing: [$U0]"
 
 echo "STEP 4: the update: this branch's ExternalSecret and vcluster values"
 apply_es "$work/new-es.yaml"
@@ -248,4 +266,4 @@ poll 90 child_ann_is "git.example.org,git.example.org:8443" || die "the platform
 [ "$(host_hash)" = "$H0" ] && [ "$(child_hash)" = "$C0" ] || die "the token changed when the host changed"
 U2="$(untouched)"; [ "$U0" = "$U2" ] || die "the control plane changed when the host changed: before=[$U0] after=[$U2]"
 pass "STEP 5: the annotation followed on both sides (two hosts, one with a port), same token hash, same control-plane state"
-echo "all git-server-host checks passed"
+echo "all git-server-host checks passed ($DATASTORE)"
