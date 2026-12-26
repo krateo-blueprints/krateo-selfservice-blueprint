@@ -29,6 +29,21 @@ jobs:
       contents: read
     uses: krateo-blueprints/charts/.github/workflows/pinned-uses.yaml@70095ab05f1c5dc6c8dd39d0b1fdbbc7382a841c # 1.4.3
 
+  # A workflow file that does not parse never runs, and no pull request check says so (hack/check-workflows-parse.rb).
+  # The planted control proves the check refuses such a file.
+  workflow-files:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Every workflow file parses and has its triggers and jobs
+        run: |
+          ruby hack/check-workflows-parse.rb --self-test
+          ruby hack/check-workflows-parse.rb
+
   # Docker Hub's anonymous pull limit answers 429 on shared runner IPs. Every image CI pulls is written as
   # mirror.gcr.io/<hub path>:<tag>@sha256:<digest> (Google's public mirror, the digest Docker Hub serves for the tag), which also
   # covers images that containerd inside a kind node pulls. This job refuses a bare or docker.io reference. The chart-images
