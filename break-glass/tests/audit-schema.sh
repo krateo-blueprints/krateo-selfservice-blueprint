@@ -19,7 +19,7 @@
 # A violation line names a key and a reason, never a value, so printing it leaks nothing.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-AUDIT_VERSION=${AUDIT_VERSION:-v0.35.0-rc.3}
+AUDIT_VERSION=${AUDIT_VERSION:-v0.35.0}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fails=0
 ok() { echo "ok   $*"; }

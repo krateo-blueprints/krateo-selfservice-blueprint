@@ -237,7 +237,7 @@ and uid) and carries:
 **Every name is in one file**, `files/audit-names.json`: the instrumentation scope, the service name, the actions, the body texts and
 every attribute key (a key set to null is left off every record). A change of name is a change of that file only.
 `tests/audit-schema.sh` feeds every record the audit suite sends to the audit library's own check (`auditschema check -writer controller`,
-audit v0.35.0-rc.3): all must pass, all five steps (request, approval, denial, revoke, end) must have been checked, and planted broken
+audit v0.35.0): all must pass, all five steps (request, approval, denial, revoke, end) must have been checked, and planted broken
 records must fail. One finding is let through: a denial or a revoke whose person is not known says so with the marker `acted_by_name`, and
 the library reports that marked gap as `incomplete`.
 
