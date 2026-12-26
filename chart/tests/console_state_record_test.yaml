@@ -24,7 +24,11 @@ kubernetesProvider:
       gvr: {group: apps, version: v1, resource: statefulsets}
       namespaced: true
     "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
   objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, uid: 0a1b2c3d-0000-4000-8000-000000000001}
     # The owner's membership exists already (an existing owner): it is kept as it is (selfservice-krateo.ownerMembership).
     - apiVersion: apiextensions.k8s.io/v1
       kind: CustomResourceDefinition
@@ -74,3 +78,7 @@ tests:
       - equal:
           path: data
           value: {clientId: child-acme.dev-os, found: "yes", written: gold, confirmed: gold}
+  - it: the customer's namespace owns the record, which lies outside it
+    documentSelector: {path: metadata.name, value: tenant-acme-dev-console-state}
+    asserts:
+      - equal: {path: metadata.ownerReferences, value: [{apiVersion: v1, kind: Namespace, name: tenant-acme, uid: 0a1b2c3d-0000-4000-8000-000000000001, blockOwnerDeletion: false}]}

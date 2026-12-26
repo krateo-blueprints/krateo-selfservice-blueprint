@@ -39,6 +39,12 @@ func TestParse(t *testing.T) {
 	if caps, err := Parse("", "", "", levels); err != nil || caps != nil {
 		t.Fatalf("empty gate must be no capability and no error: %v %v", caps, err)
 	}
+	// `[]` says "no critical action" and reads like an absent gate.
+	for _, resource := range []string{"", "widgets"} {
+		if caps, err := Parse("[]", "", resource, levels); err != nil || len(caps) != 0 {
+			t.Fatalf("an empty list must be no capability and no error: %v %v", caps, err)
+		}
+	}
 	bad := map[string]func() (string, string, string){
 		"unknown level":   func() (string, string, string) { return gateJSON(capJSON("a", "urn:krateo:loa:9")), "", "widgets" },
 		"other kind":      func() (string, string, string) { return gateJSON(capJSON("a", "urn:krateo:loa:2")), "", "gadgets" },
