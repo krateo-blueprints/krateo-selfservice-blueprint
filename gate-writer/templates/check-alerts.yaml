@@ -11,6 +11,9 @@ of the run in it, so a count is a count of runs (the other lines carry the detai
                faults within a pass, and a roll of the platform causes others for a moment). Threshold: waitRuns minus 1, above.
   abstaining   at once   the program has abstained longer than check.abstainAfterSeconds: no new gate is written. High.
   stale        at once   the status is older than check.staleAfterSeconds or has no time: the program is stopped, crash-looping or hung. High.
+  console      at once   a console's client is missing, ambiguous, another client, or at a level that differs from the approved one, or the platform does not know the
+                         level. notVisible never fires (a customer with its own Keycloak, or no object).
+  consolewait  waits     the level is written but the identity provider has not confirmed it, or the state could not be read.
   slots        at once   a slot is missing (seen by the check itself, or reported by the program), or a slot or binding was changed by hand, a foreign slot,
                          or no free slot.
   invalid      at once   an approved record's declaration cannot be used (the check cannot parse it, or the program reports InvalidGate).
@@ -47,6 +50,14 @@ of the run in it, so a count is a count of runs (the other lines carry the detai
     "desc" (printf "A record approves a gate that no slot holds, seen in at least %d runs within the last %d minutes." $wait $waitMinutes)
     "where" (printf "%s AND JSONExtractInt(Body, 'notPlaced') > 0" $base)
     "run" "Check the program's pod and the status ConfigMap; no free slot shows as SlotsFull.")
+  (dict "name" "gate-console-not-ok" "title" "A console's sign-in level differs from the approved one" "thr" 0 "min" $onceMinutes
+    "desc" "A console's client is missing, ambiguous, another client, or at another level than the approved record requires, or the platform does not know the level."
+    "where" (printf "%s AND JSONExtractInt(Body, 'consoleNotOk') > 0" $base)
+    "run" "The lines krateo.gate.console name the record and the customer. Read status.console of that customer's composition.")
+  (dict "name" "gate-console-not-confirmed" "title" "A console's sign-in level is written but not confirmed" "thr" (sub $wait 1) "min" $waitMinutes
+    "desc" (printf "The client carries the level but the identity provider has not confirmed it, or its state could not be read, in at least %d runs within the last %d minutes." $wait $waitMinutes)
+    "where" (printf "%s AND JSONExtractInt(Body, 'consoleNotConfirmed') > 0" $base)
+    "run" "Read status.console of that customer's composition and the client's Ready condition and observedGeneration.")
   (dict "name" "gate-check-unreadable" "title" "The gate check cannot read a part of what it checks" "thr" (sub $wait 1) "min" $waitMinutes
     "desc" (printf "A part of the check could not be read (the status, a slot or the records), or the program's status is absent, in at least %d runs within the last %d minutes." $wait $waitMinutes)
     "where" (printf "%s AND JSONExtractBool(Body, 'unreadable') = 1" $base)
