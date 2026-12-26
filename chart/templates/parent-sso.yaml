@@ -20,6 +20,12 @@ SelfserviceKrateo removes the client, the group and the membership with the chil
   - KeycloakClient child-<owner>.<instance>-os, ONLY for the tenant that uses OpenStack sign-in through this Keycloak
                    (selfservice-krateo.openstackSso): the second PUBLIC client, PKCE S256, redirect URI exactly Keystone's, back-channel
                    logout to Horizon's public address, the same groups mapper. No secret exists.
+                   The client declares every grant it does not use as off (implicit flow, direct-access, service account, device, CIBA) and a KeycloakClientFlowBinding child-<owner>.<instance>-os-stepup binds the same
+                   step-up flow as the portal's while a level is set (and while a live minimum is still to be taken off: see
+                   selfservice-krateo.osClientPair for the order of switching on and off). minimum.acr.value is the platform key
+                   openstack-console-requires-acr: the level while it is set, "" once the key is present and empty (an attribute left out stays in Keycloak, only
+                   "" removes it), and not sent at all while the key is absent.
+                   The client carries the label krateo.io/console-client=horizon and no scope or mapper beyond the groups mapper.
   - GroupMembership adds the owner to the group, through identity-lifecycle's own Keycloak
                    client (not keycloak-config-kog's). Labelled identity.krateo.io/user=<owner>, so
                    deactivating the user in identity-lifecycle removes the membership.
@@ -144,6 +150,7 @@ spec:
 {{- end }}
 {{- $os := include "selfservice-krateo.openstackSso" . | fromYaml }}
 {{- if $os }}
+{{- $pair := include "selfservice-krateo.osClientPair" (list . $os $sso) | fromJson }}
 ---
 apiVersion: keycloak.ogen.krateo.io/v1
 kind: KeycloakClient
@@ -151,6 +158,8 @@ metadata:
   name: {{ $os.objectName }}
   namespace: {{ .Release.Namespace }}
   labels: {{- $labels | nindent 4 }}
+    {{- /* How a consumer finds this tenant's console client: the value is the console's name in the blueprint contract (sso.clientId). */}}
+    krateo.io/console-client: "horizon"
 spec:
   configurationRef:
     name: {{ $sso.clientConfiguration | quote }}
@@ -164,6 +173,9 @@ spec:
   standardFlowEnabled: true
   implicitFlowEnabled: false
   directAccessGrantsEnabled: false
+  {{- if $pair.strict }}
+  serviceAccountsEnabled: false
+  {{- end }}
   redirectUris:
     - {{ $os.redirectURI | quote }}
   attributes:
@@ -173,6 +185,11 @@ spec:
     "backchannel.logout.revoke.offline.tokens": "false"
     "oauth2.device.authorization.grant.enabled": "false"
     "oidc.ciba.grant.enabled": "false"
+    {{- if not (kindIs "invalid" $pair.minimum) }}
+    {{- /* The lowest level Keycloak accepts for this client: the level, or "" (which removes it) once the platform key is present and empty. With the key
+           absent the attribute is not sent at all. The minimum is set before the flow binding and removed after it (see selfservice-krateo.osClientPair). */}}
+    "minimum.acr.value": {{ $pair.minimum | quote }}
+    {{- end }}
   protocolMappers:
     - name: groups
       protocol: openid-connect
@@ -183,5 +200,22 @@ spec:
         "id.token.claim": "true"
         "access.token.claim": "true"
         "userinfo.token.claim": "true"
+{{- if $pair.binding }}
+---
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakClientFlowBinding
+metadata:
+  name: {{ printf "%s-stepup" $os.objectName }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  configurationRef:
+    name: {{ $sso.clientConfiguration | quote }}
+    namespace: krateo-system
+  realm: {{ $sso.realm | quote }}
+  clientId: {{ $os.clientId | quote }}
+  type: browser
+  flowAlias: {{ $sso.stepUpFlowAlias | quote }}
+{{- end }}
 {{- end }}
 {{- end }}
