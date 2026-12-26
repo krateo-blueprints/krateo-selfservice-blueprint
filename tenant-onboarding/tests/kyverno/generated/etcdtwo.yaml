@@ -109,4 +109,4 @@ spec:
     persistentvolumeclaims: '10'
     pods: '122'
     requests.cpu: 19050m
-    requests.memory: '27179089920'
+    requests.memory: '28991029248'
