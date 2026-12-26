@@ -854,6 +854,43 @@ componentValues:
       absent is a no-op there, so a customer that never had the key is not touched in any way that matters. */}}
 {{-   $installerValues = include "selfservice-krateo.addUnsetPath" (list $installerValues "incident-provider.closedReason") -}}
 {{- end -}}
+{{/* How long a sign-in in the customer's platform lasts (platform key child-session-lifetime, never the CR): authn's requested lifetime of the
+     certificate and of the session token. It goes INTO the authn: node when one is already written (a second authn: key would replace it), else
+     it makes one. Unset writes nothing, so authn's own default applies. A customer's installer applies componentValues as a merge patch: a key
+     that is removed later keeps its last value on an existing customer (docs/configuration.md). Kubernetes refuses a certificate request below
+     10 minutes. */}}
+{{- $sessionLifetime := "" -}}
+{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "selfservice-platform") -}}
+{{-   $sessionLifetime = include "selfservice-krateo.platformKey" (list $ .data "child-session-lifetime") -}}
+{{- end -}}
+{{- if $sessionLifetime -}}
+{{-   $minutes := 0 -}}
+{{-   if regexMatch "^[1-9][0-9]{0,3}[hm]$" $sessionLifetime -}}
+{{-     $n := atoi (trimSuffix "m" (trimSuffix "h" $sessionLifetime)) -}}
+{{-     $minutes = ternary (mul $n 60 | int) $n (hasSuffix "h" $sessionLifetime) -}}
+{{-   end -}}
+{{-   if or (lt (int $minutes) 10) (gt (int $minutes) 1440) -}}
+{{-     fail "krateo-system/selfservice-platform child-session-lifetime: give a whole number of minutes or hours between 10m and 24h, for example 1h or 90m" -}}
+{{-   end -}}
+{{- /* The authn: node, as written so far, is read back, the variable is set in its env (kept, if it has one) and the node is written again:
+          never a second authn: or env: key, of which YAML would keep only one. Nothing else of the values is touched. */ -}}
+{{-   $authnNode := regexFind "\\n  authn:\\n(    [^\\n]*\\n)*" $installerValues -}}
+{{-   $authn := dict -}}
+{{-   if $authnNode -}}
+{{-     $parsed := fromYaml (trim $authnNode) -}}
+{{-     if not (kindIs "map" $parsed.authn) -}}{{- fail "selfservice-krateo: the authn block of the customer's installer values could not be read back" -}}{{- end -}}
+{{-     $authn = $parsed.authn -}}
+{{-   end -}}
+{{-   $env := $authn.env | default dict -}}
+{{-   $_ := set $env "AUTHN_KUBECONFIG_CRT_EXPIRES_IN" $sessionLifetime -}}
+{{-   $_ := set $authn "env" $env -}}
+{{-   $written := printf "\n%s\n" (toYaml (dict "authn" $authn) | indent 2) -}}
+{{-   if $authnNode -}}
+{{-     $installerValues = replace $authnNode $written $installerValues -}}
+{{-   else -}}
+{{-     $installerValues = replace "\ncomponentValues:\n" (printf "\ncomponentValues:%s" $written) $installerValues -}}
+{{-   end -}}
+{{- end -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
      non-empty ingress.domain: with no external domain there are no browser-facing
      SSO hosts / issuer to derive, so the child stays substrate-only (installer only).

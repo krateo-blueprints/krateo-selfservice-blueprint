@@ -22,6 +22,7 @@ keys:
   agents-tenants: {type: string}
   openstack-sso-tenants: {type: string}
   openstack-console-requires-acr: {type: string}
+  child-session-lifetime: {type: duration}
   llm-external-models-tenants: {type: string}
   llm-external-speech-tenants: {type: string}
   llm-permissions-namespace: {type: string}

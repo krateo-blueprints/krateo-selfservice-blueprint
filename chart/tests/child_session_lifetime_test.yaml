@@ -1,0 +1,292 @@
+# The platform key child-session-lifetime: what a customer's installer is given for authn, tested against a faked parent cluster.
+suite: the session lifetime of a customer's platform is a platform setting
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ssoFederation.enabled: false
+profile:
+  childKrateo.installer.version: "0.3.984"
+tests:
+  - it: "unset, or the key removed: nothing is written, so an existing customer keeps the last value"
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {}
+    asserts:
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "AUTHN_KUBECONFIG_CRT_EXPIRES_IN"}
+  - it: "an empty value counts as not set, as with every platform key"
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: ""
+    asserts:
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "AUTHN_KUBECONFIG_CRT_EXPIRES_IN"}
+  - it: "set: the value reaches authn, once"
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "1h"
+    asserts:
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\n  authn:\\n    env:\\n      AUTHN_KUBECONFIG_CRT_EXPIRES_IN: \"?1h\"?\\n"}
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "(?s)\\n  authn:\\n.*\\n  authn:\\n"}
+  - it: "90m is accepted"
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "90m"
+    asserts:
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "AUTHN_KUBECONFIG_CRT_EXPIRES_IN: \"?90m\"?"}
+  - it: "10m is accepted"
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "10m"
+    asserts:
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "AUTHN_KUBECONFIG_CRT_EXPIRES_IN: \"?10m\"?"}
+  - it: "way back: 24h is written as a value, which replaces the shorter one on an existing customer"
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "24h"
+    asserts:
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "AUTHN_KUBECONFIG_CRT_EXPIRES_IN: \"?24h\"?"}
+  - it: "1440m is accepted"
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "1440m"
+    asserts:
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "AUTHN_KUBECONFIG_CRT_EXPIRES_IN: \"?1440m\"?"}
+  - it: "soon is refused with a sentence"
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "soon"
+    asserts:
+      - failedTemplate:
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
+  - it: "9m is refused with a sentence"
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "9m"
+    asserts:
+      - failedTemplate:
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
+  - it: "25h is refused with a sentence"
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "25h"
+    asserts:
+      - failedTemplate:
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
+  - it: "1441m is refused with a sentence"
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "1441m"
+    asserts:
+      - failedTemplate:
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
+  - it: "0h is refused with a sentence"
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "0h"
+    asserts:
+      - failedTemplate:
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
+  - it: "1h30m is refused with a sentence"
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "1h30m"
+    asserts:
+      - failedTemplate:
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
+  - it: "3600 is refused with a sentence"
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "3600"
+    asserts:
+      - failedTemplate:
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
+  - it: "1H is refused with a sentence"
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "1H"
+    asserts:
+      - failedTemplate:
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
+  - it: "-1h is refused with a sentence"
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "-1h"
+    asserts:
+      - failedTemplate:
+          errorPattern: "child-session-lifetime: give a whole number of minutes or hours between 10m and 24h"
+  - it: "with telemetry and several tenants, one authn node with one env, and both settings stay"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.otlpEndpoint: http://collector.example:4318
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data:
+            child-session-lifetime: "1h"
+    asserts:
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\n  authn:\\n    env:\\n      AUTHN_KUBECONFIG_CRT_EXPIRES_IN: \"?1h\"?\\n    otel:\\n      endpoint: "}
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\n  authn:\\n(    [^\\n]*\\n)*?    env:[^\\n]*\\n(    [^\\n]*\\n)*?    env:"}
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "(?s)\\n  authn:\\n.*\\n  authn:\\n"}
