@@ -4,6 +4,10 @@ templates:
 set:
   pamHop: {serviceAccount: {name: gw-pam-hop}}
 tests:
+  - it: goes with the chart, so that removing it ends every grant
+    asserts:
+      - notExists: {path: 'metadata.annotations["helm.sh/resource-policy"]'}
+
   - it: renders one cluster-scoped CRD with a status subresource
     asserts:
       - hasDocuments: {count: 1}
