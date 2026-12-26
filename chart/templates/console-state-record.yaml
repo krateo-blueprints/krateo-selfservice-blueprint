@@ -14,6 +14,7 @@ kind: ConfigMap
 metadata:
   name: {{ printf "%s-%s-console-state" .Release.Namespace (include "selfservice-krateo.clusterName" .) }}
   namespace: {{ include "selfservice-krateo.brokerNamespace" . }}
+  {{- include "selfservice-krateo.ownedByNamespace" (list . "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) (printf "%s-%s-console-state" .Release.Namespace (include "selfservice-krateo.clusterName" .)) (dict)) | nindent 2 }}
   labels:
     krateo.io/purpose: console-state
     selfservice.krateo.io/customer-namespace: {{ .Release.Namespace | quote }}
