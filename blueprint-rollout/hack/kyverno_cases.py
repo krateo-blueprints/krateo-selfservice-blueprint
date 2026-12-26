@@ -125,7 +125,7 @@ RMSG = {
     "pin-digest": "blueprint-rollout: {name}: the chart's pin digest (chart.digest for oci://, chart.archiveDigest for https://) must be sha256: followed by 64 lowercase hex characters.",
     "gate-shape": "blueprint-rollout: {name}: chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters).",
     "groups-shape": "blueprint-rollout: {name}: chart.groups must be a compact JSON array of 1 to 100 group/plural names, sorted, none twice, none in composition.krateo.io.",
-    "gate-gone": "blueprint-rollout: {name}: an approved version of this blueprint has a gate, so chart.gate is stated: the gate of this version, or [] when its chart declares no critical action.",
+    "gate-gone": "blueprint-rollout: {name}: The approved version declares critical actions, but this version doesn't say whether it has any. Submit it again; if it has none any more, that has to be stated with an empty list, which needs an up-to-date portal.",
     "gate-forbidden": "blueprint-rollout: {name}: a gate cannot name the core group, rbac.authorization.k8s.io, admissionregistration.k8s.io, apiextensions.k8s.io, or a * in a group or resource.",
     "gate-verbs": "blueprint-rollout: {name}: a gate can name only the verbs create, update, patch, delete, deletecollection and connect.",
     "gate-uncovered": "blueprint-rollout: {name}: a gate can restrict only what its capability grants: every verb of every operation must be named by one of the capability's covers.",

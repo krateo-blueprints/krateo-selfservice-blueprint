@@ -130,8 +130,8 @@ Rules, in the order a violation is reported (the first wins):
   52-61  the install decision (install.*), see below and docs/blueprint-rollout.md
   62  UPDATE: an undecided submission (its pin neither approved nor rejected) changes its package data (chart.version, the pin, metering, usage, gate, groups,
       resource) only by its submitter, chart.by; anyone else rejects it first, then submits. A record with no submission yet is not protected
-  74  UPDATE: once the record holds approved.gate, a submission or an approval with chart.gate absent is refused; a chart that declares no critical
-      action any more says `[]`, which the approval carries (rule 38)
+  74  UPDATE: while approved.gate names an action (it is neither absent nor `[]`, which mean the same), a submission or an approval with chart.gate
+      absent is refused; a chart that declares no critical action any more says `[]`, which the approval carries (rule 38)
   50  chart.groups and approved.groups name no reserved group: the platform's own groups and the system components' (built in, extendable with
       extraReservedGroups, never reducible)
   26  contract.version, when present, is "v2" (checked on CREATE and when the value changes)
@@ -647,8 +647,8 @@ spec:
         ? ["24\u0001blueprint-rollout: " + variables.name + ": approved.usage changes only together with an approval."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.appUseBound
         ? ["25\u0001blueprint-rollout: " + variables.name + ": approved.usage must be the chart.usage of the version approved (absent means none)."] : [])
-        + (!variables.isCreate && (variables.verChanged || variables.appChanged) && variables.old["approved.gate"] != "" && variables.new["chart.gate"] == ""
-        ? ["74\u0001blueprint-rollout: " + variables.name + ": an approved version of this blueprint has a gate, so chart.gate is stated: the gate of this version, or [] when its chart declares no critical action."] : [])
+        + (!variables.isCreate && (variables.verChanged || variables.appChanged) && !(variables.old["approved.gate"] in ["", "[]"]) && variables.new["chart.gate"] == ""
+        ? ["74\u0001blueprint-rollout: " + variables.name + ": The approved version declares critical actions, but this version doesn't say whether it has any. Submit it again; if it has none any more, that has to be stated with an empty list, which needs an up-to-date portal."] : [])
         + (!variables.gateOk
         ? ["30\u0001blueprint-rollout: " + variables.name + ": chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters)."] : [])
         + (!variables.groupsOk
