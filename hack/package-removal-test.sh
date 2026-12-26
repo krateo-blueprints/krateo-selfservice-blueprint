@@ -205,6 +205,7 @@ remove announcements other >/dev/null 2>&1
 crd=childplatformprofiles.selfservice.krateo.io
 pc=child-platform-profile-crd; pp=child-platform-profile
 default_there() { k get childplatformprofiles.selfservice.krateo.io default >/dev/null 2>&1; }
+profile_spec() { k get childplatformprofiles.selfservice.krateo.io default -o json 2>/dev/null | jq -cS .spec; }
 both() { install $pc "$1" >/dev/null && k wait --for=condition=Established "crd/$crd" --timeout=90s >/dev/null && install $pp "$2" >/dev/null && default_there; }
 for order in "profile-first" "crd-first"; do
   step "profile: remove both ($order), install both again"
@@ -229,10 +230,23 @@ remove $pc $pc >/dev/null; sleep 30
 install $pc $pc >/dev/null; row $? "alone: the definition package installs again over it"
 remove $pp $pp >/dev/null; remove $pc $pc >/dev/null; sleep 30
 step "profile: a new installation under other names, after both were removed"
-both other-crd other-profile; rc=$?
-row $rc "new names: both install, default exists"
-if [ $rc != 0 ]; then
-  echo "NOTE  $(install $pc other-crd 2>&1 | tail -3 | tr '\n' ' ' | cut -c1-400)"
+if [ "$MODE" = helm ]; then
+  both $pc $pp; row $? "new names: both installed under the first names"
+  want="$(profile_spec)"
+  remove $pp $pp >/dev/null; remove $pc $pc >/dev/null
+  out="$(install $pc other-crd 2>&1)"; rc=$?
+  echo "NOTE  definition package under another name over the kept definition: exit $rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ' | cut -c1-300)"
+  [ "$rc" != 0 ]; row $? "new names: another release name is refused while the definition belongs to the first"
+  remove $pc other-crd >/dev/null 2>&1
+  # the hand-over the docs name
+  k annotate crd "$crd" meta.helm.sh/release-name=other-crd "meta.helm.sh/release-namespace=$ns" --overwrite >/dev/null
+  install $pc other-crd >/dev/null; row $? "new names: after the hand-over the other name installs"
+  k wait --for=condition=Established "crd/$crd" --timeout=90s >/dev/null
+  install $pp other-profile >/dev/null && default_there; row $? "new names: the profile package installs, default exists"
+  [ -n "$want" ] && [ "$(profile_spec)" = "$want" ]; row $? "new names: the profile has the same values as before"
+else
+  both other-crd other-profile; rc=$?
+  echo "NOTE  new names through core-provider: exit $rc, default $(default_there && echo there || echo missing), definition owned by release $(k get crd "$crd" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}')"
 fi
 
 printf '\nrows failed: %d\n' "$failed"

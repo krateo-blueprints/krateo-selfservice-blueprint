@@ -40,7 +40,9 @@ then `child-platform-profile`, then any `SelfserviceKrateo`. `child-platform-pro
 CI (`hack/check-default-render.sh`, `helm unittest child-platform-profile`, `hack/crdgen-live.sh`) fails if it ever does.
 
 Removing `child-platform-profile-crd` keeps the definition and the profile (`helm.sh/resource-policy: keep`);
-installing it again under the same release name takes them over.
+installing it again under the same release name takes them over. To install it with Helm under another release name, first
+hand the definition over to that release:
+`kubectl annotate crd childplatformprofiles.selfservice.krateo.io meta.helm.sh/release-name=<release> meta.helm.sh/release-namespace=<namespace> --overwrite`
 
 ## How the blueprint reads it
 
