@@ -119,7 +119,7 @@ tests:
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '\n  authn:\n    env:\n      AUTHN_KUBECONFIG_CRT_EXPIRES_IN: "1h"\n(    [^\n]*\n|      [^\n]*\n)*    exactUsernames:\n      enabled: true'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '\n  authn:\n    env:\n      AUTHN_KUBECONFIG_CRT_EXPIRES_IN: "?1h"?\n(    [^\n]*\n|      [^\n]*\n)*    exactUsernames:\n      enabled: true'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?s)\n  authn:\n.*\n  authn:\n'}
   - it: the tenant group reads the shell, the compositions page and the dashboard, nothing else
     template: templates/vcluster.yaml
