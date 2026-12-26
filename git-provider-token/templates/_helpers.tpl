@@ -56,6 +56,13 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 
+{{/* The labels of every Secret this chart has External Secrets write (the App's key, the first token, each additional one). The mark
+     git.krateo.io/credential says what the Secret is: selfservice-krateo refuses to copy a marked Secret as a registry pull credential. */}}
+{{- define "git-provider-token.secretLabels" -}}
+{{ include "git-provider-token.labels" . }}
+git.krateo.io/credential: "true"
+{{- end -}}
+
 {{/* The Git server(s) the token is for (git.krateo.io/server-host on the token Secret). Checked here as well as in the schema, with a fixed text that
      never repeats the value. It must equal the platform key git-provider-server-host of krateo-system/selfservice-platform (absent = github.com), which
      is what every customer's copy of the token is annotated with: when the ConfigMap exists and the two differ, the render stops, so the two cannot

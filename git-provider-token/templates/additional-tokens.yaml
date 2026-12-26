@@ -37,6 +37,7 @@ spec:
     creationPolicy: Owner
     template:
       metadata:
+        labels: {{- include "git-provider-token.secretLabels" $ | nindent 10 }}
         annotations:
           git.krateo.io/server-host: {{ $host | quote }}
       data:

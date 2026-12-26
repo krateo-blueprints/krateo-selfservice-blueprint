@@ -208,6 +208,10 @@ GONE under vcluster's syncer.
 {{-   $pullNs := $pull.secretNamespace | default $brokerNs -}}
 {{-   $pullKey := $pull.secretKey | default "token" -}}
 {{-   $src := lookup "v1" "Secret" $pullNs $pull.secretName -}}
+{{/*  A Git credential of git-provider-token (marked by that chart) is no registry credential and is never copied into a child. */}}
+{{-   if hasKey ((($src | default dict).metadata | default dict).labels | default dict) "git.krateo.io/credential" -}}
+{{-     fail "childKrateo.agents.registryPull: the Secret it names is a Git credential (label git.krateo.io/credential), not a registry credential" -}}
+{{-   end -}}
 {{-   $pullToken = index (($src | default dict).data | default dict) $pullKey | default "" -}}
 {{-   if not $pullToken -}}
 {{-     fail "childKrateo.agents.registryPull: the Secret it names has no data key of the name registryPull asks for" -}}

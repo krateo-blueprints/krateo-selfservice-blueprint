@@ -72,7 +72,7 @@ tests:
     set: {additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}, {secretName: github-blueprints, permissions: {administration: write, pull_requests: write, metadata: read}}]}
     documentSelector: {path: metadata.name, value: git-token}
     asserts:
-      - equal: {path: spec.target, value: {name: git-token, creationPolicy: Owner, template: {metadata: {annotations: {git.krateo.io/server-host: github.com}}, data: {token: "{{ .token }}"}}}}
+      - equal: {path: spec.target, value: {name: git-token, creationPolicy: Owner, template: {metadata: {labels: {app.kubernetes.io/name: git-provider-token, app.kubernetes.io/instance: gpt, app.kubernetes.io/managed-by: Helm, git.krateo.io/credential: "true"}, annotations: {git.krateo.io/server-host: github.com}}, data: {token: "{{ .token }}"}}}}
       - equal: {path: spec.refreshInterval, value: 50m}
   - it: the first token still refuses contents, workflows and pull_requests
     template: templates/token.yaml
@@ -145,3 +145,15 @@ tests:
     set: {additionalTokens: [{secretName: Not_A_Name, permissions: {contents: write}}]}
     asserts:
       - failedTemplate: {}
+  - it: every Secret the chart has written carries the mark, the additional ones
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}]}
+    documentSelector: {path: kind, value: ExternalSecret}
+    asserts:
+      - equal: {path: 'spec.target.template.metadata.labels["git.krateo.io/credential"]', value: "true"}
+  - it: the key Secret carries the mark and its template has no data
+    template: templates/token.yaml
+    documentSelector: {path: metadata.name, value: git-token-app-key}
+    asserts:
+      - equal: {path: 'spec.target.template.metadata.labels["git.krateo.io/credential"]', value: "true"}
+      - notExists: {path: spec.target.template.data}

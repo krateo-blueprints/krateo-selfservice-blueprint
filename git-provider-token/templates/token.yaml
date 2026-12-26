@@ -17,6 +17,10 @@ spec:
   target:
     name: {{ include "git-provider-token.keySecret" . }}
     creationPolicy: Owner
+    # Metadata only: with no data in the template the Secret's keys are the ones read below.
+    template:
+      metadata:
+        labels: {{- include "git-provider-token.secretLabels" . | nindent 10 }}
   data:
     - secretKey: privateKey
       remoteRef:
@@ -58,6 +62,7 @@ spec:
     creationPolicy: Owner
     template:
       metadata:
+        labels: {{- include "git-provider-token.secretLabels" . | nindent 10 }}
         annotations:
           git.krateo.io/server-host: {{ include "git-provider-token.serverHost" . | quote }}
       data:
