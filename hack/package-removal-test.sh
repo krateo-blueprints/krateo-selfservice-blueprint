@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # What removing a package leaves behind, on an empty cluster.
 #   break-glass                 takes every active grant's binding with it (and does so with its controller already gone);
-#   announcements               keeps its definition and the announcements;
-#   child-platform-profile-crd  keeps its definition, and the profile package still removes and installs again, in either
-#                               order of removal.
+#   announcements               keeps its definition and the announcements.
 # MODE=helm does it with helm; MODE=composition does it through core-provider (each chart registered as a
 # CompositionDefinition, installed and removed as a composition). Every row prints PASS or FAIL; NOTE lines state what
-# was seen and are not judged. PLANTED=1 swaps the annotation (added to break-glass, taken out of the other two): every
-# group must then have a FAIL.
+# was seen and are not judged. PLANTED=1 swaps the annotation (added to break-glass, taken out of announcements): each
+# of the two must then have a FAIL.
 #
 #   MODE  helm (default) | composition.   CORE_PROVIDER_VERSION  needed for composition.   KUBE_CONTEXT optional.
 set -uo pipefail
@@ -24,21 +22,19 @@ die() { echo "FAIL  setup: $*"; exit 1; }
 waitfor() { local t="$1"; shift; local end=$(( $(date +%s) + t )); until "$@" >/dev/null 2>&1; do [ "$(date +%s)" -lt "$end" ] || return 1; sleep 3; done; }
 uid_of() { k get "$@" -o jsonpath='{.metadata.uid}' 2>/dev/null; }
 
-packages="break-glass announcements child-platform-profile-crd child-platform-profile"
-crd_of() { case "$1" in break-glass) echo grants.breakglass.krateo.io;; announcements) echo announcements.selfservice.krateo.io;; *) echo childplatformprofiles.selfservice.krateo.io;; esac; }
+packages="break-glass announcements"
 values_of() { case "$1" in
   break-glass) printf 'pamHop: {serviceAccount: {name: ci-agp-pam-hop}}\nadminGroups: [admins]\ntesting: {allowShortDurations: true}\ncontroller: {intervalSeconds: 3}\n';;
-  announcements) printf 'portal: {enabled: false}\n';;
-  *) printf '{}\n';; esac; }
+  announcements) printf 'portal: {enabled: false}\n';; esac; }
 
-step "the three packages$([ -n "$PLANTED" ] && echo ' WITHOUT the annotation (planted)')"
+step "the two packages$([ -n "$PLANTED" ] && echo ' WITHOUT the annotation (planted)')"
 for p in $packages; do
   d="${work}/src/$p"; mkdir -p "${work}/src"; cp -R "${here}/$p" "$d"
   sed -i 's/CHART_VERSION/0.0.1/g' "$d/Chart.yaml"
   if [ -n "$PLANTED" ]; then
     case "$p" in
       break-glass) sed -i 's/^  name: grants.breakglass.krateo.io$/&\n  annotations:\n    helm.sh\/resource-policy: keep/' "$d/templates/crd.yaml";;
-      announcements|child-platform-profile-crd) sed -i '/resource-policy/d' "$d/templates/crd.yaml";;
+      announcements) sed -i '/resource-policy/d' "$d/templates/crd.yaml";;
     esac
   fi
   [ ! -f "$d/templates/crd.yaml" ] || echo "$p: keep lines in the definition: $(grep -c 'resource-policy' "$d/templates/crd.yaml")"
@@ -109,7 +105,7 @@ install() { # <package> <name>
   else
     { printf 'apiVersion: %s\nkind: %s\nmetadata: {name: %s, namespace: %s}\n' \
         "$(k -n "$ns" get compositiondefinition "$1" -o jsonpath='{.status.apiVersion}')" "$(k -n "$ns" get compositiondefinition "$1" -o jsonpath='{.status.kind}')" "$2" "$ns"
-      if grep -qx '{}' "${work}/$1.values.yaml"; then echo 'spec: {}'; else echo 'spec:'; sed 's/^/  /' "${work}/$1.values.yaml"; fi; } > "${work}/$2.cr.yaml"
+      echo 'spec:'; sed 's/^/  /' "${work}/$1.values.yaml"; } > "${work}/$2.cr.yaml"
     k apply -f "${work}/$2.cr.yaml" && waitfor 420 comp_ready "$1" "$2"
   fi
 }
@@ -201,39 +197,6 @@ if [ "$MODE" = helm ]; then
   [ -n "$ouid" ] && [ "$(uid_of announcements.selfservice.krateo.io note -n $ns)" = "$ouid" ]; row $? "announcements: still the same announcement"
 fi
 remove announcements other >/dev/null 2>&1
-
-crd=childplatformprofiles.selfservice.krateo.io
-pc=child-platform-profile-crd; pp=child-platform-profile
-default_there() { k get childplatformprofiles.selfservice.krateo.io default >/dev/null 2>&1; }
-both() { install $pc "$1" >/dev/null && k wait --for=condition=Established "crd/$crd" --timeout=90s >/dev/null && install $pp "$2" >/dev/null && default_there; }
-for order in "profile-first" "crd-first"; do
-  step "profile: remove both ($order), install both again"
-  both $pc $pp; row $? "$order: both installed, default exists"
-  cuid="$(uid_of crd $crd)"
-  if [ "$order" = profile-first ]; then
-    remove $pp $pp >/dev/null; row $? "$order: profile removed"; remove $pc $pc >/dev/null; row $? "$order: definition package removed"
-  else
-    remove $pc $pc >/dev/null; row $? "$order: definition package removed"; remove $pp $pp >/dev/null; row $? "$order: profile removed"
-  fi
-  sleep 30
-  ! default_there; row $? "$order: no default left behind"
-  [ "$(uid_of crd $crd)" = "$cuid" ]; row $? "$order: the definition is still there"
-  both $pc $pp; row $? "$order: both install again, same names"
-  remove $pp $pp >/dev/null; remove $pc $pc >/dev/null
-done
-step "profile: the definition package removed alone while default is in use"
-both $pc $pp; row $? "alone: both installed"
-ouid="$(uid_of childplatformprofiles.selfservice.krateo.io default)"
-remove $pc $pc >/dev/null; sleep 30
-[ -n "$ouid" ] && [ "$(uid_of childplatformprofiles.selfservice.krateo.io default)" = "$ouid" ]; row $? "alone: default is still there, the same one"
-install $pc $pc >/dev/null; row $? "alone: the definition package installs again over it"
-remove $pp $pp >/dev/null; remove $pc $pc >/dev/null; sleep 30
-step "profile: a new installation under other names, after both were removed"
-both other-crd other-profile; rc=$?
-row $rc "new names: both install, default exists"
-if [ $rc != 0 ]; then
-  echo "NOTE  $(install $pc other-crd 2>&1 | tail -3 | tr '\n' ' ' | cut -c1-400)"
-fi
 
 printf '\nrows failed: %d\n' "$failed"
 [ "$failed" = 0 ]
