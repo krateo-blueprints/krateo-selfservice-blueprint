@@ -1,0 +1,129 @@
+# childKrateo.installer.componentVersions: versions for parts of the customer installer, a platform setting.
+suite: "component versions of the customer installer"
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+chart:
+  version: 9.8.7
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ssoFederation.enabled: false
+tests:
+  - it: "two entries are appended to components, in name order"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.componentVersions: {zeta-part: "2.0.0-rc.1", alpha-part: "1.2.3"}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n    chart: [^\n]+\n  - name: "alpha-part"\n    version: "1\.2\.3"\n  - name: "zeta-part"\n    version: "2\.0\.0-rc\.1"\nfeatures:\n'}
+  - it: "several entries of any names, one of them a name no installer pins: each is written as given, in name order (the chart cannot know the installer's list)"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.componentVersions: {second-part: "3.2.1", first-part: "1.2.3", no-such-part: "0.0.1", fourth: "10.20.30+build.5"}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n    chart: [^\n]+\n  - name: "first-part"\n    version: "1\.2\.3"\n  - name: "fourth"\n    version: "10\.20\.30\+build\.5"\n  - name: "no-such-part"\n    version: "0\.0\.1"\n  - name: "second-part"\n    version: "3\.2\.1"\nfeatures:\n'}
+  - it: "absent writes no such entry"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.componentVersions: __unset__
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '  - name: "'}
+  - it: "an empty map writes no such entry"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.componentVersions: {}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '  - name: "'}
+  - it: "refused, a name the chart writes: otel-collector-daemonset"
+    profile:
+      childKrateo.installer.componentVersions: {otel-collector-daemonset: "1.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a name is one this chart already writes'}
+  - it: "refused, a name the chart writes: openstack"
+    profile:
+      childKrateo.installer.componentVersions: {openstack: "1.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a name is one this chart already writes'}
+  - it: "refused, a name the chart writes: krateo-auth-basic"
+    profile:
+      childKrateo.installer.componentVersions: {krateo-auth-basic: "1.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a name is one this chart already writes'}
+  - it: "refused, a name the chart writes: voice-ui"
+    profile:
+      childKrateo.installer.componentVersions: {voice-ui: "1.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a name is one this chart already writes'}
+  - it: "refused, not a name (0)"
+    profile:
+      childKrateo.installer.componentVersions: {"Upper": "1.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a name must be lower-case letters'}
+  - it: "refused, not a name (1)"
+    profile:
+      childKrateo.installer.componentVersions: {"a_b": "1.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a name must be lower-case letters'}
+  - it: "refused, not a name (2)"
+    profile:
+      childKrateo.installer.componentVersions: {"-a": "1.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a name must be lower-case letters'}
+  - it: "refused, not a name (3)"
+    profile:
+      childKrateo.installer.componentVersions: {"a-": "1.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a name must be lower-case letters'}
+  - it: "refused, not a name (4)"
+    profile:
+      childKrateo.installer.componentVersions: {"1a": "1.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a name must be lower-case letters'}
+  - it: "refused, not a name (5)"
+    profile:
+      childKrateo.installer.componentVersions: {"a b": "1.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a name must be lower-case letters'}
+  - it: "refused, not an exact version (0)"
+    profile:
+      childKrateo.installer.componentVersions: {some-part: "1.2"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a version must be an exact semantic version'}
+  - it: "refused, not an exact version (1)"
+    profile:
+      childKrateo.installer.componentVersions: {some-part: "v1.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a version must be an exact semantic version'}
+  - it: "refused, not an exact version (2)"
+    profile:
+      childKrateo.installer.componentVersions: {some-part: "1.2.x"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a version must be an exact semantic version'}
+  - it: "refused, not an exact version (3)"
+    profile:
+      childKrateo.installer.componentVersions: {some-part: ">=1.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a version must be an exact semantic version'}
+  - it: "refused, not an exact version (4)"
+    profile:
+      childKrateo.installer.componentVersions: {some-part: "latest"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a version must be an exact semantic version'}
+  - it: "refused, not an exact version (5)"
+    profile:
+      childKrateo.installer.componentVersions: {some-part: "01.2.3"}
+    asserts:
+      - failedTemplate: {errorPattern: 'a version must be an exact semantic version'}
+  - it: "refused, not an exact version (6)"
+    profile:
+      childKrateo.installer.componentVersions: {some-part: ""}
+    asserts:
+      - failedTemplate: {errorPattern: 'a version must be an exact semantic version'}
+  - it: "a composition cannot set it"
+    set:
+      childKrateo.installer.componentVersions.some-part: "1.2.3"
+    asserts:
+      - failedTemplate: {errorPattern: 'additional properties .installer. not allowed'}
