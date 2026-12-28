@@ -1,0 +1,30 @@
+name: gated-generation-proof
+
+# PROOF, test only: a Kyverno GeneratingPolicy builds a ValidatingAdmissionPolicy and its binding from JSON in a ConfigMap, updates it in
+# place, and leaves it when the ConfigMap is deleted (hack/kind-gated-generation-proof.sh), on a throw-away kind cluster with the real
+# Kyverno the platform runs (chart 3.9.2 = v1.19.2). The cluster lives and dies inside the script; the runner is discarded anyway.
+on:
+  pull_request:
+    paths:
+      - "hack/kind-gated-generation-proof.sh"
+      - ".github/workflows/gated-generation-proof.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Generated admission policy on kind with Kyverno v1.19.2
+        run: bash hack/kind-gated-generation-proof.sh
