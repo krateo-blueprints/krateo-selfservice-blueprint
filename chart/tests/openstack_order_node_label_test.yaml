@@ -1,0 +1,82 @@
+# The node label of an Openstack order made inside a customer platform (profile childKrateo.openstack.controlPlaneNodeLabel): the
+# Vcluster's init manifests carry the admission policy only when the key is set. hack/kind-openstack-order-node-label.sh
+# proves what the policy does on a real API server. Fixtures use neutral names.
+suite: openstack order node label
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childKrateo.ssoFederation.enabled: false
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e"
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: by default the platform carries no such policy
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'openstack-order-node-label'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'MutatingAdmissionPolicy'}
+  - it: with the key set the platform carries the policy, for new orders and for updates
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.openstack.controlPlaneNodeLabel.key: kubernetes.io/os
+      childKrateo.openstack.controlPlaneNodeLabel.value: linux
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: MutatingAdmissionPolicy\nmetadata:\n  name: krateo-openstack-order-node-label\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'operations: \["CREATE", "UPDATE"\]'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'value: \{"key": "kubernetes.io/os", "value": "linux"\}'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: MutatingAdmissionPolicyBinding\n'}
+  - it: an operator's own label is the one written
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.openstack.controlPlaneNodeLabel.key: example.test/pool
+      childKrateo.openstack.controlPlaneNodeLabel.value: control
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'value: \{"key": "example.test/pool", "value": "control"\}'}
+  - it: a control plane pinned below Kubernetes 1.36 is refused while the key is set
+    profile:
+      childKrateo.openstack.controlPlaneNodeLabel.key: kubernetes.io/os
+      childKrateo.openstack.controlPlaneNodeLabel.value: linux
+      vcluster.controlPlane.distro.k8s.image.tag: "v1.35.9"
+    asserts:
+      - failedTemplate: {errorPattern: 'needs a customer platform on Kubernetes 1\.36 or later'}
