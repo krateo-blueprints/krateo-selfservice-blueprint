@@ -1796,7 +1796,7 @@ customer's own object. Not listed, or the key absent: not allowed.
 {{- if $uid -}}
 {{-   $_ := set $out "tenantUid" $uid -}}
 {{- else if .Release.IsUpgrade -}}
-{{-   fail (printf "refusing to render the LLM client key's permissions: this is an upgrade and the namespace %s cannot be read, so its UID is unknown and lookups are not answering. The next resync renders again." .Release.Namespace) -}}
+{{-   fail "refusing to render the LLM client key's permissions: this is an upgrade and this customer's namespace cannot be read, so its UID is unknown and lookups are not answering. The next resync renders again." -}}
 {{- end -}}
 {{- if include "selfservice-krateo.llmListed" (list . (include "selfservice-krateo.tenantList" (list . $p "llm-external-models-tenants" "withUid") | fromJson).entries $uid) -}}
 {{-   $_ := set $out "externalModels" "allowed" -}}

@@ -183,7 +183,7 @@ tests:
       objects:
         - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", postgres-image: "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions}}
     asserts:
-      - failedTemplate: {errorPattern: 'refusing to render the LLM client key.s permissions'}
+      - failedTemplate: {errorPattern: 'refusing to render the LLM client key.s permissions.*this customer.s namespace cannot be read'}
   - it: an install without a readable namespace writes no UID field rather than an empty one
     release: {name: ghost, namespace: tenant-ghost}
     set: {instanceName: ghost}

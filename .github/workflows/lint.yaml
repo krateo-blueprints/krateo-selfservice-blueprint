@@ -29,6 +29,13 @@ jobs:
       contents: read
     uses: krateo-blueprints/charts/.github/workflows/pinned-uses.yaml@70095ab05f1c5dc6c8dd39d0b1fdbbc7382a841c # 1.4.3
 
+  # Refusal messages must not repeat input: the message of every `fail` and `required` is a text the chart wrote.
+  # What else an expression may be is listed, with its reason, in .refusal-text-allow.
+  refusal-text:
+    permissions:
+      contents: read
+    uses: krateo-blueprints/charts/.github/workflows/refusal-text.yaml@1a1ee10ce5e4cff074a76c43970be1d036b6b587 # main 2026-12-26
+
   # A workflow file that does not parse never runs, and no pull request check says so (hack/check-workflows-parse.rb).
   # The planted control proves the check refuses such a file.
   workflow-files:
