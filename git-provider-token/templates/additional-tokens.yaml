@@ -1,0 +1,58 @@
+{{- include "git-provider-token.cfg" . -}}
+{{- $v := .Values -}}
+{{- $ns := .Release.Namespace -}}
+{{- $host := include "git-provider-token.serverHost" . -}}
+{{/* More tokens, each with its own rights (values: additionalTokens, empty by default). Each entry is its own generator and its own ExternalSecret and Secret, built
+        like the first token's, and uses the same App private key Secret in this namespace. Nothing here changes the first token, and none of these Secrets is served
+        to tenants: the reader Role in store.yaml names the first token's Secret alone. A repository is named only when the entry lists repositories: one that does not exist yet cannot be. */}}
+{{- range $i, $t := ($v.additionalTokens | default list) }}
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GithubAccessToken
+metadata:
+  name: {{ printf "%s-generator" $t.secretName }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-provider-token.labels" $ | nindent 4 }}
+spec:
+  appID: {{ $v.github.appID | quote }}
+  installID: {{ $v.github.installID | quote }}
+  permissions:
+    {{- toYaml $t.permissions | nindent 4 }}
+  {{- with $t.repositories }}
+  repositories:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  auth:
+    privateKey:
+      secretRef:
+        name: {{ include "git-provider-token.keySecret" $ }}
+        key: privateKey
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $t.secretName }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-provider-token.labels" $ | nindent 4 }}
+spec:
+  refreshInterval: {{ $v.tokenRefreshInterval }}
+  target:
+    name: {{ $t.secretName }}
+    creationPolicy: Owner
+    template:
+      metadata:
+        labels: {{- include "git-provider-token.secretLabels" $ | nindent 10 }}
+        annotations:
+          git.krateo.io/server-host: {{ $host | quote }}
+      data:
+        token: {{ "{{ .token }}" | quote }}
+        {{- if $t.username }}
+        username: {{ $t.username | quote }}
+        {{- end }}
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: GithubAccessToken
+          name: {{ printf "%s-generator" $t.secretName }}
+{{- end }}

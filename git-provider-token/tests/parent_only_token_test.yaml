@@ -1,0 +1,65 @@
+suite: git-provider-token, a first token that tenants never read
+templates:
+  - templates/token.yaml
+  - templates/additional-tokens.yaml
+release: {name: gpt, namespace: krateo-system}
+set:
+  privateKeyStore: {name: gsm, remoteKey: key}
+  github: {appID: "1", installID: "2"}
+  tokenSecretName: git-provider-credentials
+  tenantStore: {enabled: false}
+  permissions: {administration: write, contents: write, pull_requests: write, workflows: write, metadata: read}
+tests:
+  - it: allowed with the tenant store off, exactly the permissions named
+    template: templates/token.yaml
+    documentSelector: {path: kind, value: GithubAccessToken}
+    asserts:
+      - equal: {path: spec.permissions, value: {administration: write, contents: write, pull_requests: write, workflows: write, metadata: read}}
+      - notExists: {path: spec.repositories}
+  - it: without tokenUsername the Secret holds only the key token
+    template: templates/token.yaml
+    documentSelector: {path: metadata.name, value: git-provider-credentials}
+    asserts:
+      - equal: {path: spec.target.template.data, value: {token: "{{ .token }}"}}
+  - it: tokenUsername adds the key username
+    template: templates/token.yaml
+    set: {tokenUsername: x-access-token}
+    documentSelector: {path: metadata.name, value: git-provider-credentials}
+    asserts:
+      - equal: {path: spec.target.name, value: git-provider-credentials}
+      - equal: {path: spec.target.template.data, value: {token: "{{ .token }}", username: x-access-token}}
+      - equal: {path: 'spec.target.template.metadata.annotations["git.krateo.io/server-host"]', value: github.com}
+  - it: repositories limit the first token
+    template: templates/token.yaml
+    set: {repositories: [one, two.git-x]}
+    documentSelector: {path: kind, value: GithubAccessToken}
+    asserts:
+      - equal: {path: spec.repositories, value: [one, two.git-x]}
+  - it: repositories limit an additional token, and only that one
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: one, permissions: {contents: write}, repositories: [alpha]}, {secretName: two, permissions: {metadata: read}}]}
+    asserts:
+      - equal: {path: spec.repositories, value: [alpha]}
+        documentSelector: {path: metadata.name, value: one-generator}
+      - notExists: {path: spec.repositories}
+        documentSelector: {path: metadata.name, value: two-generator}
+  - it: refused, a repository written with its organization
+    template: templates/token.yaml
+    set: {repositories: [org/one]}
+    asserts:
+      - failedTemplate: {}
+  - it: refused, a repository written with its organization in an entry
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: one, permissions: {contents: write}, repositories: [org/one]}]}
+    asserts:
+      - failedTemplate: {}
+  - it: refused, a user name with a template delimiter
+    template: templates/token.yaml
+    set: {tokenUsername: "{{ .token }}"}
+    asserts:
+      - failedTemplate: {}
+  - it: refused, a level outside the allow-list
+    template: templates/token.yaml
+    set: {permissions.contents: read}
+    asserts:
+      - failedTemplate: {}
