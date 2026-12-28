@@ -317,7 +317,7 @@ sed 's/^/  /' "$WORK/pd.out"
 if admit planted-default "$WORK/planted-default.json" >"$WORK/pd-admit.out" 2>&1; then
   cat "$WORK/pd-admit.out"; die "planted control 1 was NOT caught by the API server"
 fi
-grep -E '^(FAIL|admission)' "$WORK/pd-admit.out" | head -5 | sed 's/^/  /'
+grep -E '^(FAIL|admission)' "$WORK/pd-admit.out" | awk 'NR<=5' | sed 's/^/  /'
 echo "planted control 1 failed as it should"
 
 log "planted control 2: a typed junctor branch (must fail the static check)"
