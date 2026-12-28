@@ -99,6 +99,13 @@
               "type": "string",
               "description": "Chart repository (OCI or HTTP)."
             },
+            "componentVersions": {
+              "type": "object",
+              "description": "Versions for parts of the customer installer, by name. An entry wins over the version the installer itself pins. Absent or empty: nothing is written.",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
             "version": {
               "type": "string",
               "description": "Chart version."

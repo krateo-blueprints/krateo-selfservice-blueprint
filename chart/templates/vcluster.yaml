@@ -825,6 +825,32 @@ componentValues:
   $tagPropsKind $tagPropsConfig
   ($snowplowCPU | quote) $otelValues
   $frontendConfig (printf "%s%s" $serviceDeskValues $tenancyValues) $modelRouteYaml $registryAuthYaml -}}
+{{/* childKrateo.installer.componentVersions (ChildPlatformProfile, never the CR): versions for parts of the customer installer, by name. Each
+     entry becomes one more item of components[], {name, version}, in name order; it wins over the installer's own pin of that part. Absent or empty:
+     nothing is written. A name this template writes itself is refused (components[] is a list keyed by name). The refusals are fixed text. */}}
+{{- $componentVersions := $ck.installer.componentVersions | default dict -}}
+{{- if not (kindIs "map" $componentVersions) -}}
+{{-   fail "childKrateo.installer.componentVersions must be a map of name to version" -}}
+{{- end -}}
+{{- if $componentVersions -}}
+{{-   $written := list "otel-collector-daemonset" "openstack" "krateo-auth-basic" "voice-ui" -}}
+{{-   range $c := (fromYaml $installerValues).components -}}{{- $written = append $written $c.name -}}{{- end -}}
+{{-   $entries := "" -}}
+{{-   range $name := keys $componentVersions | sortAlpha -}}
+{{-     if not (regexMatch "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" $name) -}}
+{{-       fail "childKrateo.installer.componentVersions: a name must be lower-case letters, digits and -, start with a letter and have at most 63 characters" -}}
+{{-     end -}}
+{{-     if has $name $written -}}
+{{-       fail "childKrateo.installer.componentVersions: a name is one this chart already writes into the customer installer's components" -}}
+{{-     end -}}
+{{-     $version := get $componentVersions $name -}}
+{{-     if not (and (kindIs "string" $version) (regexMatch "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$" $version)) -}}
+{{-       fail "childKrateo.installer.componentVersions: a version must be an exact semantic version, like 1.2.3" -}}
+{{-     end -}}
+{{-     $entries = printf "%s\n  - name: %q\n    version: %q" $entries $name $version -}}
+{{-   end -}}
+{{-   $installerValues = replace "\nfeatures:\n" (printf "%s\nfeatures:\n" $entries) $installerValues -}}
+{{- end -}}
 {{/* Assistants need the agent gateway (helper assistantsNeedGateway). The installer values just built are read back (helper
      assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
 {{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}
