@@ -1954,3 +1954,19 @@ project name of 1 to 64 characters that is not all blank (keystone/resource/sche
 {{-   fail "childKrateo.ssoFederation.openstackProject: at most 64 characters" -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+The Git server(s) the token of a customer's git-provider-credentials is for: the platform key git-provider-server-host of the ConfigMap selfservice-platform
+(read through selfservice-krateo.platformKey; a platform key, never a tenant field). Exact host names separated by commas with no spaces, lower case, a port
+only when it is not the default, no wildcard; absent or empty means github.com. Anything else stops the render with a fixed text that does not repeat the
+value. It is written as the annotation git.krateo.io/server-host on the ExternalSecret's target (templates/vcluster.yaml). The git-provider-token chart
+writes its own serverHost on the parent's token Secret and refuses to render when it differs from this key, so the two cannot differ unnoticed.
+Called with (list <root> <the ConfigMap's data>).
+*/}}
+{{- define "selfservice-krateo.gitServerHost" -}}
+{{- $v := include "selfservice-krateo.platformKey" (list (index . 0) (index . 1) "git-provider-server-host") | trim -}}
+{{- if not $v -}}github.com
+{{- else if regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]{1,5})?(,[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]{1,5})?)*$" $v -}}{{ $v }}
+{{- else -}}{{- fail "selfservice-platform key git-provider-server-host must be exact host names separated by commas with no spaces, lower case, a port only when it is not the default, and no wildcard (for example github.com or git.example.org,git.example.org:8443); it is the Git server the token is for" -}}
+{{- end -}}
+{{- end -}}

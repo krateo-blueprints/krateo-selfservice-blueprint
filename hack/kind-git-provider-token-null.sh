@@ -49,6 +49,8 @@ def conv(n):
         del n["additionalProperties"]; n["x-kubernetes-preserve-unknown-fields"] = True
     if "properties" in n:
         n["properties"] = {k: conv(v) for k, v in n["properties"].items()}
+    if isinstance(n.get("items"), dict):
+        n["items"] = conv(n["items"])
     return n
 spec = conv(json.load(open(sys.argv[1])))
 crd = {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",

@@ -1,0 +1,31 @@
+# A suite of its own that renders additional-tokens.yaml alone: every template of the chart runs the same checks, so in a suite with several the refusal is
+# raised by whichever renders first.
+suite: git-provider-token more tokens, the refusals of a secretName
+templates:
+  - templates/additional-tokens.yaml
+release:
+  name: gpt
+  namespace: token-ns
+set:
+  privateKeyStore.name: gsm-store
+  privateKeyStore.remoteKey: gsm-key-placeholder
+  github.appID: "1000"
+  github.installID: "2000"
+  tokenSecretName: git-token
+  tokenStoreName: git-token-store
+tests:
+  - it: refused, a secretName equal to tokenSecretName
+    set: {additionalTokens: [{secretName: git-token, permissions: {contents: write}}]}
+    asserts:
+      - failedTemplate:
+          errorMessage: "additionalTokens: a secretName must not equal tokenSecretName: the first token is not widened and tenants never read these Secrets"
+  - it: refused, a secretName equal to the key Secret
+    set: {additionalTokens: [{secretName: git-token-app-key, permissions: {contents: write}}]}
+    asserts:
+      - failedTemplate:
+          errorMessage: "additionalTokens: a secretName must not equal the name of the private key Secret"
+  - it: refused, a secretName used twice
+    set: {additionalTokens: [{secretName: one, permissions: {contents: write}}, {secretName: one, permissions: {metadata: read}}]}
+    asserts:
+      - failedTemplate:
+          errorMessage: "additionalTokens: a secretName is used twice"

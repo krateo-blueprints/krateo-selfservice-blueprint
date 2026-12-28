@@ -17,6 +17,10 @@ spec:
   target:
     name: {{ include "git-provider-token.keySecret" . }}
     creationPolicy: Owner
+    # Metadata only: with no data in the template the Secret's keys are the ones read below.
+    template:
+      metadata:
+        labels: {{- include "git-provider-token.secretLabels" . | nindent 10 }}
   data:
     - secretKey: privateKey
       remoteRef:
@@ -38,6 +42,10 @@ spec:
   installID: {{ $v.github.installID | quote }}
   permissions:
     {{- include "git-provider-token.permissions" . | nindent 4 }}
+  {{- with $v.repositories }}
+  repositories:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   auth:
     privateKey:
       secretRef:
@@ -57,8 +65,15 @@ spec:
     name: {{ $v.tokenSecretName }}
     creationPolicy: Owner
     template:
+      metadata:
+        labels: {{- include "git-provider-token.secretLabels" . | nindent 10 }}
+        annotations:
+          git.krateo.io/server-host: {{ include "git-provider-token.serverHost" . | quote }}
       data:
         token: {{ "{{ .token }}" | quote }}
+        {{- with $v.tokenUsername }}
+        username: {{ . | quote }}
+        {{- end }}
   dataFrom:
     - sourceRef:
         generatorRef:

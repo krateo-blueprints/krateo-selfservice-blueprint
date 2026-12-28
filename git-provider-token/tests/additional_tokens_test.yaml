@@ -1,0 +1,162 @@
+suite: git-provider-token can write more tokens, each with its own rights, none by default
+templates:
+  - templates/token.yaml
+  - templates/store.yaml
+  - templates/additional-tokens.yaml
+release:
+  name: gpt
+  namespace: token-ns
+set:
+  privateKeyStore.name: gsm-store
+  privateKeyStore.remoteKey: gsm-key-placeholder
+  github.appID: "1000"
+  github.installID: "2000"
+  tokenSecretName: git-token
+  tokenStoreName: git-token-store
+tests:
+  - it: empty by default, nothing is rendered
+    template: templates/additional-tokens.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: two entries render two generators and two ExternalSecrets
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}, {secretName: github-blueprints, permissions: {administration: write, pull_requests: write, metadata: read}}]}
+    asserts:
+      - hasDocuments: {count: 4}
+  - it: example a, its own generator with its own rights
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}, {secretName: github-blueprints, permissions: {administration: write, pull_requests: write, metadata: read}}]}
+    documentSelector: {path: metadata.name, value: git-provider-generator}
+    asserts:
+      - equal: {path: metadata.name, value: git-provider-generator}
+      - equal: {path: spec.permissions, value: {contents: write, workflows: write, metadata: read}}
+      - equal: {path: spec.auth.privateKey.secretRef, value: {name: git-token-app-key, key: privateKey}}
+  - it: example a, its Secret holds token and username, the annotation, the first token's refresh
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}, {secretName: github-blueprints, permissions: {administration: write, pull_requests: write, metadata: read}}]}
+    documentSelector: {path: metadata.name, value: git-provider}
+    asserts:
+      - equal: {path: spec.target.template.data, value: {token: "{{ .token }}", username: x-access-token}}
+      - equal: {path: 'spec.target.template.metadata.annotations["git.krateo.io/server-host"]', value: github.com}
+      - equal: {path: spec.refreshInterval, value: 50m}
+      - equal: {path: "spec.dataFrom[0].sourceRef.generatorRef.name", value: git-provider-generator}
+  - it: example b, without a username the Secret holds only the key token
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}, {secretName: github-blueprints, permissions: {administration: write, pull_requests: write, metadata: read}}]}
+    documentSelector: {path: metadata.name, value: github-blueprints}
+    asserts:
+      - equal: {path: spec.target.template.data, value: {token: "{{ .token }}"}}
+      - equal: {path: spec.target.name, value: github-blueprints}
+  - it: example b, its own rights
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}, {secretName: github-blueprints, permissions: {administration: write, pull_requests: write, metadata: read}}]}
+    documentSelector: {path: metadata.name, value: github-blueprints-generator}
+    asserts:
+      - equal: {path: spec.permissions, value: {administration: write, pull_requests: write, metadata: read}}
+  - it: the annotation follows serverHost
+    template: templates/additional-tokens.yaml
+    set: {serverHost: git.example.org, additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}]}
+    documentSelector: {path: kind, value: ExternalSecret}
+    asserts:
+      - equal: {path: 'spec.target.template.metadata.annotations["git.krateo.io/server-host"]', value: git.example.org}
+  - it: the first token's generator is exactly what it was, with entries present
+    template: templates/token.yaml
+    set: {additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}, {secretName: github-blueprints, permissions: {administration: write, pull_requests: write, metadata: read}}]}
+    documentSelector: {path: kind, value: GithubAccessToken}
+    asserts:
+      - equal: {path: spec.permissions, value: {administration: write, metadata: read}}
+      - equal: {path: metadata.name, value: git-token-generator}
+      - equal: {path: spec.auth.privateKey.secretRef, value: {name: git-token-app-key, key: privateKey}}
+  - it: the first token's ExternalSecret is exactly what it was, with entries present
+    template: templates/token.yaml
+    set: {additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}, {secretName: github-blueprints, permissions: {administration: write, pull_requests: write, metadata: read}}]}
+    documentSelector: {path: metadata.name, value: git-token}
+    asserts:
+      - equal: {path: spec.target, value: {name: git-token, creationPolicy: Owner, template: {metadata: {labels: {app.kubernetes.io/name: git-provider-token, app.kubernetes.io/instance: gpt, app.kubernetes.io/managed-by: Helm, git.krateo.io/credential: "true"}, annotations: {git.krateo.io/server-host: github.com}}, data: {token: "{{ .token }}"}}}}
+      - equal: {path: spec.refreshInterval, value: 50m}
+  - it: the first token still refuses contents while tenants read it
+    template: templates/token.yaml
+    set: {permissions.contents: write}
+    asserts:
+      - failedTemplate:
+          errorMessage: "permissions.contents may only be set with tenantStore.enabled=false: a token served to tenants never holds it"
+  - it: the first token still refuses workflows while tenants read it
+    template: templates/token.yaml
+    set: {permissions.workflows: write}
+    asserts:
+      - failedTemplate:
+          errorMessage: "permissions.workflows may only be set with tenantStore.enabled=false: a token served to tenants never holds it"
+  - it: the first token still refuses pull_requests while tenants read it
+    template: templates/token.yaml
+    set: {permissions.pull_requests: write}
+    asserts:
+      - failedTemplate:
+          errorMessage: "permissions.pull_requests may only be set with tenantStore.enabled=false: a token served to tenants never holds it"
+  - it: the tenants' store Role names only the first token's Secret with entries present
+    template: templates/store.yaml
+    set: {additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}, {secretName: github-blueprints, permissions: {administration: write, pull_requests: write, metadata: read}}]}
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [secrets], resourceNames: [git-token], verbs: [get]}]}
+  - it: refused, an entry without permissions
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: one}]}
+    asserts:
+      - failedTemplate: {}
+  - it: refused, an entry with empty permissions
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: one, permissions: {}}]}
+    asserts:
+      - failedTemplate: {}
+  - it: refused, an entry without secretName
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{permissions: {contents: write}}]}
+    asserts:
+      - failedTemplate: {}
+  - it: refused, a permission outside the allow-list (checks)
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: one, permissions: {checks: write}}]}
+    asserts:
+      - failedTemplate: {}
+  - it: refused, organization_custom_properties
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: one, permissions: {organization_custom_properties: admin}}]}
+    asserts:
+      - failedTemplate: {}
+  - it: refused, a level outside the allow-list (metadata write)
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: one, permissions: {metadata: write}}]}
+    asserts:
+      - failedTemplate: {}
+  - it: refused, a level outside the allow-list (workflows read)
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: one, permissions: {workflows: read}}]}
+    asserts:
+      - failedTemplate: {}
+  - it: refused, an unknown key in an entry
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: one, permissions: {contents: write}, extra: x}]}
+    asserts:
+      - failedTemplate: {}
+  - it: refused, a user name with a template delimiter
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: one, username: "a{{b", permissions: {contents: write}}]}
+    asserts:
+      - failedTemplate: {}
+  - it: refused, a Secret name that is not a name
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: Not_A_Name, permissions: {contents: write}}]}
+    asserts:
+      - failedTemplate: {}
+  - it: every Secret the chart has written carries the mark, the additional ones
+    template: templates/additional-tokens.yaml
+    set: {additionalTokens: [{secretName: git-provider, username: x-access-token, permissions: {contents: write, workflows: write, metadata: read}}]}
+    documentSelector: {path: kind, value: ExternalSecret}
+    asserts:
+      - equal: {path: 'spec.target.template.metadata.labels["git.krateo.io/credential"]', value: "true"}
+  - it: the key Secret carries the mark and its template has no data
+    template: templates/token.yaml
+    documentSelector: {path: metadata.name, value: git-token-app-key}
+    asserts:
+      - equal: {path: 'spec.target.template.metadata.labels["git.krateo.io/credential"]', value: "true"}
+      - notExists: {path: spec.target.template.data}
