@@ -71,7 +71,7 @@ legacy tenant before the derived name can be claimed.
 | Role `tenant-composition-role` | `role.rules` (composition.krateo.io read on every kind, templates.krateo.io read, and the service desk: create/read `zendeskrequests`, read `zendeskrequestconfigurations`, and `get`, `list` on `auditrecords.audit.krateo.io`, see [Audit records](#audit-records)), plus one rule that writes (create, update, patch, delete) `composition.krateo.io` only for the kinds in `tenantRole.compositionResources` (default `selfservicekrateoes`; see [Which composition kinds a tenant may launch](#which-composition-kinds-a-tenant-may-launch)) |
 | RoleBinding `tenant-composition-rolebinding` | subject `User <exact username>` |
 | LimitRange `tenant-default-requests` | `limitRange.defaultRequest` |
-| ResourceQuota `tenant-quota` | `resourceQuota.hard` (requests only) |
+| ResourceQuota `tenant-quota` | `resourceQuota.hard` (requests only), plus the room for the control plane's rollout ([below](#quota-for-an-etcd-childs-rollout)) |
 
 `Bounded(u, 56)` behaves as follows:
 - It returns `u` itself when `u` is a DNS label of at most 56 characters with no `--`. This covers
@@ -199,9 +199,9 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
   without it every sign-in would fail). **To verify on a live cluster:** a real etcd child has a Secret
   of type `helm.sh/release.v1` named `sh.helm.release.v1.<child>.v<N>` in its namespace; if the
   composition controller stores releases elsewhere the surge never applies and the quota stays at the
-  base size (the safe direction).
+  reserve (one control plane).
 - **Per etcd child, not per tenant.** Children can roll at the same time, and each needs its own
-  surge pod. A tenant with N etcd children gets N surge pods.
+  surge pod. A tenant with N etcd children gets N surge pods, and every tenant at least the reserve.
 - **How much.** One pod per etcd child, sized by reading the control-plane Deployment's own pod
   template: the larger of the sum of its containers' requests and its largest init container, with a
   container that sets no request charged the LimitRange default. Each child then adds the smaller of
@@ -236,13 +236,15 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
   a StatefulSet `<x>-etcd` exist without one, they are not counted and get no surge. The annotation
   says so, as `<x>: not counted (no Helm release Secret)`, so a roll that stalls at a quota refusal
   can be traced to it instead of staying silent.
-- **A tenant with no etcd child** gets `resourceQuota.hard` character for character (tested against the
-  same generated objects as before). `resourceQuota.etcdSurge.enabled: false` turns the growth off.
+- **A tenant with no etcd child** (no platform yet, or one on SQLite) has the same room: 750m CPU, 3Gi of memory and 1 pod more
+  than `resourceQuota.hard`, which it does not need. An existing quota is never made smaller by this. `resourceQuota.etcdSurge.enabled: false` turns the growth
+  off, and the quota is `resourceQuota.hard` character for character.
 - **When the etcd child is deleted**, its Deployment and StatefulSet go, and the next sign-in or
-  background scan regenerates the quota at the base size. It shrinks at the next scan, not at the
+  background scan regenerates the quota at `resourceQuota.hard` plus the reserve. It shrinks at the next scan, not at the
   deletion (a deletion is not a trigger), and a quota below current usage evicts nothing.
-- **Lag at creation.** The quota grows on the first scan after the child's objects exist. The surge
-  matters only at the first upgrade, long after that.
+- **The room is there from the start.** It is there from the customer's creation (`resourceQuota.etcdSurge.reserve`, one control
+  plane's request, which CI holds equal to the selfservice chart's); an offer can need it within minutes. A second control plane is
+  counted at the next sign-in or hourly evaluation.
 - **It does not create CPU.** The surge pod also needs a node with room. A refusal by the quota is
   invisible to the node autoscaler, while a surge pod that passes the quota and finds no node is
   Pending and makes the autoscaler add one. The rollout then completes on capacity the platform

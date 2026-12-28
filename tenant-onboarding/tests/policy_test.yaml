@@ -150,7 +150,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
-          pattern: '"pods": variables.etcdChildren == 0 \? "150" : string\(int\("150"\) \+ variables.etcdChildren\)'
+          pattern: '"pods": string\(int\("150"\) \+ \[variables.etcdChildren, 1\].max\(\)\)'
 
   - it: grows requests.cpu, requests.memory and pods per etcd child, and nothing else
     set:
@@ -158,10 +158,10 @@ tests:
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
-          pattern: '"requests.cpu": variables.etcdChildren == 0 \? "16" : string\(int\(quantity\("16"\).asApproximateFloat\(\) \* 1000.0 \+ 0.5\) \+ variables.etcdSurgeCpu\) \+ "m"'
+          pattern: '"requests.cpu": string\(int\(quantity\("16"\).asApproximateFloat\(\) \* 1000.0 \+ 0.5\) \+ variables.etcdSurgeCpu\) \+ "m"'
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
-          pattern: '"requests.memory": variables.etcdChildren == 0 \? "24Gi" : string\(int\(quantity\("24Gi"\).asApproximateFloat\(\)\) \+ variables.etcdSurgeMemory\)'
+          pattern: '"requests.memory": string\(int\(quantity\("24Gi"\).asApproximateFloat\(\)\) \+ variables.etcdSurgeMemory\)'
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
           pattern: '"persistentvolumeclaims": "10"[,}]'
@@ -173,11 +173,11 @@ tests:
       - equal:
           path: spec.variables[?(@.name == "etcdSurgeCpu")].expression
           value: >-
-            variables.etcdControlPlanes.map(d, [int([d.spec.template.spec.containers.map(c, quantity(c.?resources.requests.?cpu.orValue("50m")).asApproximateFloat() * 1000.0).sum(), (d.spec.template.spec.?initContainers.orValue([]).map(c, quantity(c.?resources.requests.?cpu.orValue("50m")).asApproximateFloat() * 1000.0) + [0.0]).max()].max() + 0.5), int(quantity("2250m").asApproximateFloat() * 1000.0 + 0.5)].min()).sum()
+            size(variables.etcdControlPlanes) == 0 ? int(quantity("750m").asApproximateFloat() * 1000.0 + 0.5) : [variables.etcdControlPlanes.map(d, [int([d.spec.template.spec.containers.map(c, quantity(c.?resources.requests.?cpu.orValue("50m")).asApproximateFloat() * 1000.0).sum(), (d.spec.template.spec.?initContainers.orValue([]).map(c, quantity(c.?resources.requests.?cpu.orValue("50m")).asApproximateFloat() * 1000.0) + [0.0]).max()].max() + 0.5), int(quantity("2250m").asApproximateFloat() * 1000.0 + 0.5)].min()).sum(), int(quantity("750m").asApproximateFloat() * 1000.0 + 0.5)].max()
       - equal:
           path: spec.variables[?(@.name == "etcdSurgeMemory")].expression
           value: >-
-            variables.etcdControlPlanes.map(d, [int([d.spec.template.spec.containers.map(c, quantity(c.?resources.requests.?memory.orValue("64Mi")).asApproximateFloat() * 1.0).sum(), (d.spec.template.spec.?initContainers.orValue([]).map(c, quantity(c.?resources.requests.?memory.orValue("64Mi")).asApproximateFloat() * 1.0) + [0.0]).max()].max() + 0.5), int(quantity("3136Mi").asApproximateFloat() * 1.0 + 0.5)].min()).sum()
+            size(variables.etcdControlPlanes) == 0 ? int(quantity("3Gi").asApproximateFloat() * 1.0 + 0.5) : [variables.etcdControlPlanes.map(d, [int([d.spec.template.spec.containers.map(c, quantity(c.?resources.requests.?memory.orValue("64Mi")).asApproximateFloat() * 1.0).sum(), (d.spec.template.spec.?initContainers.orValue([]).map(c, quantity(c.?resources.requests.?memory.orValue("64Mi")).asApproximateFloat() * 1.0) + [0.0]).max()].max() + 0.5), int(quantity("3136Mi").asApproximateFloat() * 1.0 + 0.5)].min()).sum(), int(quantity("3Gi").asApproximateFloat() * 1.0 + 0.5)].max()
 
   - it: counts a child only when a Helm release Secret named for it backs the Deployment and StatefulSet pair
     set:
@@ -292,13 +292,13 @@ tests:
           pattern: "variables.ns\\]"
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
-          pattern: '"pods": variables.etcdChildren == 0 \? "120"'
+          pattern: '"pods": string\(int\("120"\) \+ \[variables.etcdChildren, 1\].max\(\)\)'
   - it: an override renders a lookup of the generated namespace for the resources it names, and only those
     set: {resourceQuota: {overrides: {tenant-example: {requests.memory: 32Gi, pods: "160"}, tenant-other: {pods: "200"}}}}
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
-          pattern: '"pods": variables.etcdChildren == 0 \? \{"tenant-example": "160", "tenant-other": "200"\}\[\?variables.ns\].orValue\("120"\)'
+          pattern: '"pods": string\(int\(\{"tenant-example": "160", "tenant-other": "200"\}\[\?variables.ns\].orValue\("120"\)\) \+ \[variables.etcdChildren, 1\].max\(\)\)'
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
           pattern: '\{"tenant-example": "32Gi"\}\[\?variables.ns\].orValue\("24Gi"\)'
@@ -319,3 +319,16 @@ tests:
       - matchRegex:
           path: spec.variables[14].expression
           pattern: 'in \["admins","ops"\]\)$'
+
+  - it: the room of one control plane is there from the start, from resourceQuota.etcdSurge.reserve
+    set:
+      enabled: true
+      resourceQuota.etcdSurge.reserve.cpu: 900m
+      resourceQuota.etcdSurge.reserve.memory: 4Gi
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "etcdSurgeCpu")].expression
+          pattern: '^size\(variables.etcdControlPlanes\) == 0 \? int\(quantity\("900m"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "etcdSurgeMemory")].expression
+          pattern: '^size\(variables.etcdControlPlanes\) == 0 \? int\(quantity\("4Gi"\)'

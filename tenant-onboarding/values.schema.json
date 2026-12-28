@@ -203,6 +203,7 @@
             "enabled": {
               "type": "boolean"
             },
+            "reserve": {"type": "object", "additionalProperties": false, "description": "The room every tenant has from the start: one control plane's request.", "required": ["cpu", "memory"], "properties": {"cpu": {"type": "string", "pattern": "^[0-9]+m?$"}, "memory": {"type": "string", "pattern": "^[0-9]+(Ki|Mi|Gi)?$"}}},
             "max": {
               "type": "object",
               "additionalProperties": false,

@@ -69,11 +69,12 @@ The result stands wherever the default literal stood, so the etcd surge is added
 {{- end -}}
 
 {{/*
-The quota's `hard` map, as a CEL map literal. With no etcd child in the namespace every entry is
-the literal from values, character for character, so a tenant without an etcd child gets the same
-quota it always did. With n etcd children, three keys grow by n surge pods (one per child, each the
-size of the control plane's own pod): requests.cpu, requests.memory and pods. Every other key is
-untouched, and a key that values do not set is not added.
+The quota's `hard` map, as a CEL map literal. While the surge is on, three keys carry room for the
+surge pod of a control plane's rollout on top of the value from values: requests.cpu, requests.memory
+and pods. The room is there from the start (resourceQuota.etcdSurge.reserve, one control plane), so it
+does not depend on the control plane existing yet; with etcd children it is what their pods ask for
+(one per child), never less than the reserve. Every other key is untouched, and a key that values do
+not set is not added. With the surge off every entry is the literal from values.
 */}}
 {{- define "tenant-onboarding.hard" -}}
 {{- $surge := include "tenant-onboarding.surge" . -}}
@@ -83,11 +84,11 @@ untouched, and a key that values do not set is not added.
 {{- if not $first }}, {{ end }}{{ $first = false }}
 {{- $lit := include "tenant-onboarding.perNamespace" (dict "overrides" ($.Values.resourceQuota.overrides | default dict) "key" $k "lit" ($v | toJson)) -}}
 {{- if and $surge (eq $k "requests.cpu") -}}
-{{ $k | quote }}: variables.etcdChildren == 0 ? {{ $lit }} : string(int(quantity({{ $lit }}).asApproximateFloat() * 1000.0 + 0.5) + variables.etcdSurgeCpu) + "m"
+{{ $k | quote }}: string(int(quantity({{ $lit }}).asApproximateFloat() * 1000.0 + 0.5) + variables.etcdSurgeCpu) + "m"
 {{- else if and $surge (eq $k "requests.memory") -}}
-{{ $k | quote }}: variables.etcdChildren == 0 ? {{ $lit }} : string(int(quantity({{ $lit }}).asApproximateFloat()) + variables.etcdSurgeMemory)
+{{ $k | quote }}: string(int(quantity({{ $lit }}).asApproximateFloat()) + variables.etcdSurgeMemory)
 {{- else if and $surge (eq $k "pods") -}}
-{{ $k | quote }}: variables.etcdChildren == 0 ? {{ $lit }} : string(int({{ $lit }}) + variables.etcdChildren)
+{{ $k | quote }}: string(int({{ $lit }}) + [variables.etcdChildren, 1].max())
 {{- else -}}
 {{ $k | quote }}: {{ $lit }}
 {{- end -}}
