@@ -108,9 +108,10 @@ resourceQuota:
   overrides: {}
   # A child on etcd runs its control plane as a Deployment that vcluster rolls with maxSurge 1 and
   # maxUnavailable 0, so an upgrade needs a second control-plane pod beside the old one. With this on,
-  # every etcd child in the namespace adds one such pod to requests.cpu, requests.memory and pods. The
-  # size is read from the control-plane Deployment's own pod template, never set here. A namespace with
-  # no etcd child gets exactly `hard` above.
+  # every tenant's requests.cpu, requests.memory and pods carry room for that pod from the start
+  # (`reserve`, one control plane), and every etcd child in the namespace counts one such pod, its size
+  # read from the control-plane Deployment's own pod template; the room is the larger of the two. A tenant
+  # with no etcd child has `reserve` and one pod more than `hard` above.
   etcdSurge:
     enabled: true
     # The most ONE etcd child can add (cpu, memory), whatever its Deployment asks for: each child adds
@@ -123,6 +124,11 @@ resourceQuota:
     max:
       cpu: 2250m
       memory: 3136Mi
+    # The room every tenant has from the start: the control plane's own request (the selfservice chart's
+    # vcluster.controlPlane.statefulSet.resources.requests). hack/kyverno-test.sh fails when the two differ.
+    reserve:
+      cpu: 750m
+      memory: 3Gi
 
 # The mark of a tenant namespace: the one label the policy writes on every namespace it creates (the ONE place its name is set; the
 # policy, the guard below and, later, the platform condition read it from here). Same name as before, so nothing changes at the default.

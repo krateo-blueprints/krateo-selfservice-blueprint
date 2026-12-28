@@ -38,6 +38,11 @@ assert c, "etcdSurge.max not found in tenant-onboarding/values.yaml"
 for i, name in ((1, "cpu"), (2, "memory")):
     assert q(c.group(i)) >= q(m.group(i)), f"etcdSurge.max.{name} {c.group(i)} is below the control plane's request {m.group(i)}"
 print("ok: etcdSurge.max covers the control plane's requests", m.group(1), m.group(2))
+r = re.search(r"reserve:\s*\n\s*cpu: (\S+)\s*\n\s*memory: (\S+)", vals)
+assert r, "etcdSurge.reserve not found in tenant-onboarding/values.yaml"
+for i, name in ((1, "cpu"), (2, "memory")):
+    assert q(r.group(i)) == q(m.group(i)), f"etcdSurge.reserve.{name} {r.group(i)} differs from the control plane's request {m.group(i)}: change them together"
+print("ok: etcdSurge.reserve equals the control plane's requests", r.group(1), r.group(2))
 PY
 helm template tenant-onboarding "$work/chart" --show-only templates/policy.yaml > "$work/policy.yaml"
 # Not `kyverno version | head -1`: head exits after one line and, under pipefail, kyverno's SIGPIPE
@@ -98,24 +103,24 @@ osuite(){ # <suite dir> <policy file> [pvc,pods,cpu,memory <expected file name>]
   if [ -n "${3:-}" ]; then
     IFS=, read -r pvc pods cpu mem <<<"$3"
     sed -e "s/persistentvolumeclaims: '10'/persistentvolumeclaims: '$pvc'/" -e "s/pods: '121'/pods: '$pods'/" \
-        -e "s/requests.cpu: 18050m/requests.cpu: $cpu/" -e "s/requests.memory: '26105348096'/requests.memory: '$mem'/" \
+        -e "s/requests.cpu: 18050m/requests.cpu: $cpu/" -e "s/requests.memory: '28991029248'/requests.memory: '$mem'/" \
         "$here/tests/kyverno/generated/etcdone.yaml" > "$work/$1/generated/$4"
   fi
   kyverno test "$work/$1" --detailed-results
 }
 helm template tenant-onboarding "$work/chart" -f "$here/tests/kyverno-overrides-a/overrides.yaml" --show-only templates/policy.yaml > "$work/policy-ov-a.yaml"
 helm template tenant-onboarding "$work/chart" -f "$here/tests/kyverno-overrides-b/overrides.yaml" --show-only templates/policy.yaml > "$work/policy-ov-b.yaml"
-# (a) override + etcd surge for tenant-etcdone (cpu 20000m + 2050m, memory 32Gi + 320Mi, pods 160 + 1, pvc 16);
-# the control tenant-example-user, named by no override, gets exactly the defaults.
-osuite kyverno-overrides-a policy-ov-a.yaml 16,161,22050m,34695282688 etcdone-override-a.yaml
+# (a) override + etcd surge for tenant-etcdone (cpu 20000m + 2050m, memory 32Gi + the reserve 3Gi, its child asking less; pods 160 + 1, pvc 16);
+# the control tenant-example-user, named by no override, gets exactly the defaults (with the reserve).
+osuite kyverno-overrides-a policy-ov-a.yaml 16,161,22050m,37580963840 etcdone-override-a.yaml
 # (c) the override is edited and the policy re-rendered: the same existing namespace now gets memory 40Gi
 # and the defaults for everything else.
-osuite kyverno-overrides-b policy-ov-b.yaml 10,121,18050m,43285217280 etcdone-override-b.yaml
+osuite kyverno-overrides-b policy-ov-b.yaml 10,121,18050m,46170898432 etcdone-override-b.yaml
 # (d) the override is removed (the default render): the same namespace is back at the defaults.
 osuite kyverno-overrides-removed policy.yaml
 # Planted control for (a): the policy as it renders WITHOUT overrides (main's behaviour: it has no such key)
 # must FAIL the (a) expectation, or the suite proves nothing about the override.
-if osuite kyverno-overrides-a policy.yaml 16,161,22050m,34695282688 etcdone-override-a.yaml >"$work/planted.out" 2>&1; then
+if osuite kyverno-overrides-a policy.yaml 16,161,22050m,37580963840 etcdone-override-a.yaml >"$work/planted.out" 2>&1; then
   cat "$work/planted.out"; echo "FAIL: the override expectation passed against a policy with no override, so the suite does not test overrides"; exit 1
 fi
 echo "ok: the override suite fails against a policy with no overrides (planted control), passes against the override render"

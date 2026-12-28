@@ -282,7 +282,7 @@ for u in zz-a zz-b; do
 done
 quota() { k -n "$1" get resourcequotas tenant-quota -o jsonpath='{.spec.hard.requests\.cpu}/{.spec.hard.requests\.memory}/{.spec.hard.pods}/{.spec.hard.persistentvolumeclaims}'; }
 # The chart's size is read from the chart's own values, not written here. tenant-zz-sa is still on the legacy policy, so its quota is the legacy size.
-chart_quota="$(helm show values "$WORK/chart" | python3 -c 'import sys,yaml; h=yaml.safe_load(sys.stdin)["resourceQuota"]["hard"]; print("/".join(str(h[k]) for k in ("requests.cpu","requests.memory","pods","persistentvolumeclaims")))')"
+chart_quota="$(helm show values "$WORK/chart" | python3 -c 'import sys,yaml; v=yaml.safe_load(sys.stdin)["resourceQuota"]; h=v["hard"]; r=v["etcdSurge"]["reserve"]; u={"Ki":1024,"Mi":1024**2,"Gi":1024**3}; b=lambda q: int(q[:-2])*u[q[-2:]]; m=lambda q: int(q[:-1]) if q.endswith("m") else int(q)*1000; print("/".join([str(m(h["requests.cpu"])+m(r["cpu"]))+"m", str(b(h["requests.memory"])+b(r["memory"])), str(int(h["pods"])+1), str(h["persistentvolumeclaims"])]))')"
 expect "$(quota tenant-zz-a)" "$chart_quota" "regenerated quota is the chart's values ($chart_quota)"
 expect "$(quota tenant-zz-sa)" "14/24Gi/100/10" "control: a tenant still on the legacy policy keeps the legacy quota"
 [ "$(quota tenant-zz-a)" != "$(quota tenant-zz-sa)" ] && pass "the migration RAISED the quota: legacy $(quota tenant-zz-sa) -> chart $(quota tenant-zz-a)" || fail "the regenerated quota is not different from the legacy one"

@@ -133,10 +133,12 @@ spec:
     - name: etcdChildren
       expression: size(variables.etcdControlPlanes)
 {{- $max := required "resourceQuota.etcdSurge.max is required while the surge is on" (.Values.resourceQuota.etcdSurge | default dict).max }}
+{{- $reserve := required "resourceQuota.etcdSurge.reserve is required while the surge is on" (.Values.resourceQuota.etcdSurge | default dict).reserve }}
+    # Never less than one control plane (resourceQuota.etcdSurge.reserve), so that the room is there before the control plane is.
 {{- range $key := list "cpu" "memory" }}
     - name: etcdSurge{{ title $key }}
       expression: >-
-        variables.etcdControlPlanes.map(d, {{ include "tenant-onboarding.podRequest" (dict "key" $key "default" (index $.Values.limitRange.defaultRequest $key) "max" (index $max $key)) }}).sum()
+        size(variables.etcdControlPlanes) == 0 ? {{ include "tenant-onboarding.capOf" (dict "key" $key "max" (index $reserve $key)) }} : [variables.etcdControlPlanes.map(d, {{ include "tenant-onboarding.podRequest" (dict "key" $key "default" (index $.Values.limitRange.defaultRequest $key) "max" (index $max $key)) }}).sum(), {{ include "tenant-onboarding.capOf" (dict "key" $key "max" (index $reserve $key)) }}].max()
 {{- end }}
     # What each counted child asked for and what the quota grants it, so an under-grant is visible:
     # when a live control plane asks for more than etcdSurge.max the quota grows by less than the pod
