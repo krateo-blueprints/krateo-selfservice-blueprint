@@ -125,6 +125,29 @@
             "chart": {
               "type": "string",
               "description": "Chart name."
+            },
+            "controlPlaneNodeLabel": {
+              "type": "object",
+              "description": "A node label the platform writes into a new Openstack order in a customer platform that names none (spec.scheduling.controlPlaneNodeLabel), for platforms whose nodes cannot be labelled, e.g. kubernetes.io/os=linux. An order that names another label keeps it; an order that already exists is not changed, and applying its file again does not take the platform's label away. Absent (the default): orders are left as they are. Setting or changing it restarts each customer control plane once.",
+              "additionalProperties": false,
+              "required": [
+                "key",
+                "value"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "maxLength": 317,
+                  "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$",
+                  "description": "Label key."
+                },
+                "value": {
+                  "type": "string",
+                  "maxLength": 63,
+                  "pattern": "^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$",
+                  "description": "Label value."
+                }
+              }
             }
           }
         },

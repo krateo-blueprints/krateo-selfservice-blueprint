@@ -1207,6 +1207,16 @@ metadata:
 {{- if (include "selfservice-krateo.childAccessConfig" . | fromJson).enabled -}}
 {{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.childAccessManifests" (list . $childNs)) -}}
 {{- end -}}
+{{/* An Openstack order created inside the platform gets the platform's node label (profile childKrateo.openstack.controlPlaneNodeLabel;
+     templates/_openstack-node-label.tpl). Absent (the default) => nothing added, so no platform changes. The policy kind is served from
+     Kubernetes 1.36: a control plane pinned lower would fail to apply its init manifests, so it is refused here. */}}
+{{- with $ck.openstack.controlPlaneNodeLabel -}}
+{{-   $k8sTag := dig "controlPlane" "distro" "k8s" "image" "tag" "" ($.Values.vcluster | default dict) | toString -}}
+{{-   if and $k8sTag (semverCompare "<1.36.0-0" (regexFind "^v?[0-9]+\\.[0-9]+\\.[0-9]+" $k8sTag)) -}}
+{{-     fail "childKrateo.openstack.controlPlaneNodeLabel needs a customer platform on Kubernetes 1.36 or later (MutatingAdmissionPolicy)" -}}
+{{-   end -}}
+{{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.openstackNodeLabel" (list (required "childKrateo.openstack.controlPlaneNodeLabel.key is required" .key) (required "childKrateo.openstack.controlPlaneNodeLabel.value is required" .value))) -}}
+{{- end -}}
 {{/* childKrateo.keycloak.source installer: the one-shot handover of the live Keycloak stack (docs/child-keycloak-one-source.md). The
      tools image is the settle image: kubectl, helm and jq, already in this chart's image set. With source profile and
      childKrateo.keycloak.revertHandover set, the same Job runs in revert mode (it refuses once the Keycloak server is migrated). */}}

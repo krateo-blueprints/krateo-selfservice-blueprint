@@ -405,6 +405,8 @@ childKrateo:
     version: "0.3.82"
     repo: oci://ghcr.io/krateo-blueprints/charts
     chart: openstack
+    # controlPlaneNodeLabel {key, value} is absent by default: see docs/configuration.md. Setting it restarts each existing
+    # customer platform's control plane once, so set it together with a change that restarts them anyway.
   # installer 0.2.310+ ships NO krateo-auth-basic CompositionDefinition; register
   # it as a registerOnly catalog component so the child serves its KrateoAuthBasic
   # CRD (carried from k3k BUG-3).
