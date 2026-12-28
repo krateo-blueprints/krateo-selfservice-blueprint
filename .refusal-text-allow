@@ -1,0 +1,26 @@
+# What a refusal message may hold besides fixed text: positions and words the chart itself chose, never anything
+# set or typed. <template file> :: <expression> :: <short reason>
+backup-copy/templates/validate.yaml :: (int $n) :: a position in a list, counted by the chart
+backup-copy/templates/validate.yaml :: (int $jn) :: a position in a list, counted by the chart
+break-glass/templates/_helpers.tpl :: (int $n) :: a position in a list, counted by the chart
+break-glass/templates/scope-guard.yaml :: (int $n) :: a position in a list, counted by the chart
+chart/templates/_helpers.tpl :: (int $n) :: a position in a list, counted by the chart
+tenant-onboarding/templates/validate.yaml :: (int $i) :: a position in a list, counted by the chart
+chart/templates/_helpers.tpl :: $key :: the name of a platform setting, written by the chart at each call
+chart/templates/_helpers.tpl :: $name :: the name of a setting, written by the chart at each call
+chart/templates/_profile.tpl :: $path :: a path from the chart's own list of profile fields
+chart/templates/vcluster.yaml :: (join " and " $caMissing) :: the words name and key, appended by the chart
+chart/templates/vcluster.yaml :: (join ", " $proKeys) :: key names from the chart's own list
+git-provider-token/templates/_helpers.tpl :: $p :: a permission name from the list the chart writes there
+github-property-definitions/templates/definitions.yaml :: $pos :: a position in the chart's own file, counted by the chart
+github-property-definitions/templates/definitions.yaml :: $npos :: a position in the chart's own file, counted by the chart
+restore-check/templates/validate.yaml :: $n :: audit or billing, the chart's own set names
+tenant-onboarding/templates/validate.yaml :: $k :: a key from the list the chart writes there
+tenant-onboarding/templates/validate.yaml :: include tenant-onboarding.say :: returns one of the two texts handed to it
+trial-reaper/templates/onboarding.yaml :: include trial-reaper.say :: returns one of the two texts handed to it
+user-layouts/templates/_helpers.tpl :: $k :: a key from the list the chart writes there
+backup-copy/templates/validate.yaml :: $p :: one of the fixed sentences backup-copy.cidrProblem returns
+backup-copy/templates/validate.yaml :: $side :: source or destination, the chart's own words
+break-glass/templates/scope-guard.yaml :: (join "; " $risks) :: fixed phrases from break-glass.roleRisks
+backup-copy/templates/validate.yaml :: (int $i) :: a position in a list, counted by the chart
+backup-copy/templates/validate.yaml :: (join " and " $set) :: the words cidrs and to, appended by the chart
