@@ -292,13 +292,13 @@ tests:
           pattern: "variables.ns\\]"
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
-          pattern: '"pods": variables.etcdChildren == 0 \? "120"'
+          pattern: '"pods": string\(int\("120"\) \+ \[variables.etcdChildren, 1\].max\(\)\)'
   - it: an override renders a lookup of the generated namespace for the resources it names, and only those
     set: {resourceQuota: {overrides: {tenant-example: {requests.memory: 32Gi, pods: "160"}, tenant-other: {pods: "200"}}}}
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
-          pattern: '"pods": variables.etcdChildren == 0 \? \{"tenant-example": "160", "tenant-other": "200"\}\[\?variables.ns\].orValue\("120"\)'
+          pattern: '"pods": string\(int\(\{"tenant-example": "160", "tenant-other": "200"\}\[\?variables.ns\].orValue\("120"\)\) \+ \[variables.etcdChildren, 1\].max\(\)\)'
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
           pattern: '\{"tenant-example": "32Gi"\}\[\?variables.ns\].orValue\("24Gi"\)'
