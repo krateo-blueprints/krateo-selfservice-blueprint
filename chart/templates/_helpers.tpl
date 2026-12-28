@@ -1970,3 +1970,15 @@ Called with (list <root> <the ConfigMap's data>).
 {{- else -}}{{- fail "selfservice-platform key git-provider-server-host must be exact host names separated by commas with no spaces, lower case, a port only when it is not the default, and no wildcard (for example github.com or git.example.org,git.example.org:8443); it is the Git server the token is for" -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+The first child installer tag that pins authn and authn-crds 0.83.0 (or later). ONE constant for every check that needs it
+(the critical actions need the delegated mark, the portal's readers need the group path): a check reads it with
+  {{- $minAuthn := include "selfservice-krateo.minInstallerAuthn" $ -}}
+and refuses a child installer below it. EMPTY UNTIL THAT TAG EXISTS: an empty value refuses nothing, and the tests that name it
+(chart/tests/child_gated_actions_test.yaml, "refuses a child installer older than the authn floor") are red while it is empty.
+*/}}
+{{- define "selfservice-krateo.minInstallerAuthn" -}}
+{{- "" -}}
+{{- end -}}
+

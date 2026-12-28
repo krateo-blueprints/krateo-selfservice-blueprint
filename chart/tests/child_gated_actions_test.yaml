@@ -176,3 +176,31 @@ tests:
       childKrateo.gatedActions.readerGroup: ""
     asserts:
       - failedTemplate: {}
+
+  - it: all 15 conditions are the same text, personal credentials of both kinds (a person and a credential acting for one)
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?s)(condition: request.userInfo.groups.exists\\(g, g in \\['krateo:principal:human', 'krateo:principal:delegated'\\]\\)\\n.*){15}"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "g == 'krateo:principal:human'"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?s)(condition: request.userInfo.groups.exists\\(g, g in \\['krateo:principal:human', 'krateo:principal:delegated'\\]\\)\\n.*){16}"
+
+  - it: refuses a child installer older than the authn floor (fails while the constant in chart/templates/vcluster.yaml is empty)
+    profile:
+      childKrateo.gatedActions.enabled: true
+      childKrateo.installer.version: "0.3.900"
+    asserts:
+      - failedTemplate:
+          errorPattern: "childKrateo.gatedActions needs childKrateo.installer.version >= "
+
+  - it: the authn floor does not apply while gating is off
+    profile:
+      childKrateo.gatedActions.enabled: false
+      childKrateo.installer.version: "0.3.900"
+    asserts:
+      - notFailedTemplate: {}

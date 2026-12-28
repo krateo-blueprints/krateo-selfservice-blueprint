@@ -1,0 +1,47 @@
+name: gated-principals-kind
+
+# hack/kind-gated-principals.sh: who a child's critical actions fire for, measured on a disposable kind cluster the script creates and
+# deletes itself, with the installer's own gated-actions template (pinned below) fed this repository's 15 entries. A separate
+# workflow rather than a lint job: it needs the network and an image.
+on:
+  pull_request:
+    paths:
+      - "child-platform-profile/values.yaml"
+      - "hack/kind-gated-principals.sh"
+      - ".github/workflows/gated-principals-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Pinned by commit: the template that turns the entries into policies.
+      - name: Checkout installer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: krateo-platformops/installer
+          ref: e2f9f6b5a1ba67537242a9625c8295a71810abb7
+          path: installer
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Critical actions by principal on kind (hack/kind-gated-principals.sh)
+        env:
+          INSTALLER_DIR: ${{ github.workspace }}/installer
+        run: bash hack/kind-gated-principals.sh
