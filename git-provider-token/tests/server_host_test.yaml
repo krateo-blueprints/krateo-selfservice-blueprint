@@ -1,0 +1,83 @@
+suite: git-provider-token names the server the token is for
+templates:
+  - templates/token.yaml
+release:
+  name: gpt
+  namespace: token-ns
+set:
+  privateKeyStore.name: gsm-store
+  privateKeyStore.remoteKey: gsm-key-placeholder
+  github.appID: "1000"
+  github.installID: "2000"
+  tokenSecretName: git-token
+  tokenStoreName: git-token-store
+tests:
+  - it: the token Secret carries the annotation, github.com by default, and the data stays exactly the token
+    documentSelector: {path: metadata.name, value: git-token}
+    asserts:
+      - equal: {path: spec.target.template.metadata.annotations, value: {git.krateo.io/server-host: github.com}}
+      - equal: {path: spec.target.template.data, value: {token: "{{ .token }}"}}
+      - equal: {path: 'spec.target.template.metadata.labels["git.krateo.io/credential"]', value: "true"}
+  - it: several exact hosts, a port only where it is not the default
+    set: {serverHost: "git.example.org,git.example.org:8443,github.com"}
+    documentSelector: {path: metadata.name, value: git-token}
+    asserts:
+      - equal: {path: 'spec.target.template.metadata.annotations["git.krateo.io/server-host"]', value: "git.example.org,git.example.org:8443,github.com"}
+  - it: the key ExternalSecret and the generator are not annotated
+    documentSelector: {path: metadata.name, value: git-token-app-key}
+    asserts:
+      - notExists: {path: spec.target.template.metadata.annotations}
+  - it: a wildcard is refused
+    set: {serverHost: "*.example.org"}
+    asserts:
+      - failedTemplate: {}
+  - it: a space after a comma is refused
+    set: {serverHost: "github.com, git.example.org"}
+    asserts:
+      - failedTemplate: {}
+  - it: a scheme, a path and a capital letter are refused
+    set: {serverHost: "https://github.com/org"}
+    asserts:
+      - failedTemplate: {}
+  - it: an upper-case host is refused
+    set: {serverHost: "GitHub.com"}
+    asserts:
+      - failedTemplate: {}
+  - it: an empty list entry is refused
+    set: {serverHost: "github.com,"}
+    asserts:
+      - failedTemplate: {}
+  - it: the platform key and serverHost agree (key absent means github.com)
+    kubernetesProvider:
+      scheme: {"v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test}}
+    documentSelector: {path: metadata.name, value: git-token}
+    asserts:
+      - equal: {path: 'spec.target.template.metadata.annotations["git.krateo.io/server-host"]', value: github.com}
+  - it: the platform key names another host than serverHost, the render stops with a fixed text that does not repeat either value
+    set: {serverHost: "git.example.org"}
+    kubernetesProvider:
+      scheme: {"v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {git-provider-server-host: "other.example.org"}}
+    asserts:
+      - failedTemplate:
+          errorMessage: "serverHost differs from the platform key git-provider-server-host of the ConfigMap selfservice-platform (an absent key means github.com): set both to the same value, because the customers' copies of the token are annotated from the key and this Secret from serverHost"
+  - it: the platform key is absent while serverHost is not github.com, the render stops
+    set: {serverHost: "git.example.org"}
+    kubernetesProvider:
+      scheme: {"v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test}}
+    asserts:
+      - failedTemplate: {}
+  - it: the platform key and serverHost name the same hosts
+    set: {serverHost: "git.example.org"}
+    kubernetesProvider:
+      scheme: {"v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {git-provider-server-host: "git.example.org"}}
+    documentSelector: {path: metadata.name, value: git-token}
+    asserts:
+      - equal: {path: 'spec.target.template.metadata.annotations["git.krateo.io/server-host"]', value: "git.example.org"}
