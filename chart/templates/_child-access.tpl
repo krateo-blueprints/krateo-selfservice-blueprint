@@ -129,7 +129,7 @@ whatever a MeterDefinition says; what the base rules already cover is not repeat
 {{- range $g := keys $byGroup | sortAlpha -}}
 {{-   $rules = append $rules (dict "apiGroups" (list $g) "resources" (index $byGroup $g) "verbs" (list "get" "list" "watch")) -}}
 {{- end -}}
-{{- $rules | toYaml -}}
+{{- $rules | include "selfservice-krateo.yaml" -}}
 {{- end -}}
 
 {{/*
@@ -139,7 +139,7 @@ The child's objects, YAML documents for the init manifests: (include "selfservic
 {{- $root := index . 0 -}}
 {{- $ns := index . 1 -}}
 {{- $st := include "selfservice-krateo.childAccessState" $root | fromJson -}}
-{{- $extra := include "selfservice-krateo.childAccessMeterRules" $root | fromYamlArray -}}
+{{- $extra := include "selfservice-krateo.childAccessMeterRules" $root | include "selfservice-krateo.parsed" | fromYamlArray -}}
 {{- $rules := concat (list
       (dict "apiGroups" (list "") "resources" (list "pods" "persistentvolumeclaims" "namespaces" "services") "verbs" (list "get" "list" "watch"))
       (dict "apiGroups" (list "composition.krateo.io") "resources" (list "*") "verbs" (list "get" "list" "watch"))
@@ -156,7 +156,7 @@ kind: ClusterRole
 metadata:
   name: showback-reader
 rules:
-{{ toYaml $rules }}
+{{ include "selfservice-krateo.yaml" $rules }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

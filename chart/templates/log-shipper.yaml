@@ -29,7 +29,7 @@ No hostPath appears in the tenant namespace (the tenant-admission policy refuses
 shipper's hostPaths live in krateo-tenant-logs), and nothing here is cluster-scoped.
 */}}
 {{- include "selfservice-krateo.applyPlatform" . -}}
-{{- $s := include "selfservice-krateo.logShipper" . | fromYaml -}}
+{{- $s := include "selfservice-krateo.logShipper" . | include "selfservice-krateo.parsed" | fromYaml -}}
 {{- if $s }}
 {{- $labels := include "selfservice-krateo.labels" . }}
 apiVersion: rbac.authorization.k8s.io/v1

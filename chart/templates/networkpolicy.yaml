@@ -120,7 +120,7 @@ spec:
   # The pods of this child's host namespace that are the platform's own (not a tenant's): {{ ternary "the control plane's, which carry no namespace label" "those whose namespace label is a platform namespace" (eq $variant "unlabelled") }}.
   podSelector:
     matchExpressions:
-      {{- toYaml (concat $splitExprs (ternary $tpj.unlabelled $tpj.platform (eq $variant "unlabelled"))) | nindent 6 }}
+      {{- include "selfservice-krateo.yaml" (concat $splitExprs (ternary $tpj.unlabelled $tpj.platform (eq $variant "unlabelled"))) | nindent 6 }}
   policyTypes:
     - Ingress
     {{- if not $split }}
@@ -171,7 +171,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      {{- toYaml $tpj.tenant | nindent 6 }}
+      {{- include "selfservice-krateo.yaml" $tpj.tenant | nindent 6 }}
   policyTypes:
     - Ingress
     - Egress
@@ -221,7 +221,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              {{- toYaml .podLabels | nindent 14 }}
+              {{- include "selfservice-krateo.yaml" .podLabels | nindent 14 }}
               {{ $nsLabel }}: {{ .namespace | default "krateo-system" | quote }}
               {{ $miLabel }}: {{ $name | quote }}
       ports:
@@ -244,7 +244,7 @@ spec:
         - ipBlock:
             cidr: 0.0.0.0/0
             except:
-              {{- toYaml (concat $outExcept ($tp.privateCIDRs | default list) | uniq) | nindent 14 }}
+              {{- include "selfservice-krateo.yaml" (concat $outExcept ($tp.privateCIDRs | default list) | uniq) | nindent 14 }}
       {{- with $ti.internetEgressTCPPorts }}
       ports:
         {{- range . }}
@@ -265,7 +265,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      {{- toYaml $tpj.tenant | nindent 6 }}
+      {{- include "selfservice-krateo.yaml" $tpj.tenant | nindent 6 }}
   policyTypes:
     - Egress
   egress:
@@ -486,7 +486,7 @@ spec:
        together mean the shipper's pods in that namespace, never every pod in it nor the shipper's
        pods in any other namespace. It is not allowedNamespaces, which would admit that namespace's
        every pod to every pod here. */}}
-{{- $ship := include "selfservice-krateo.logShipper" . | fromYaml }}
+{{- $ship := include "selfservice-krateo.logShipper" . | include "selfservice-krateo.parsed" | fromYaml }}
 {{- if $ship }}
 ---
 apiVersion: networking.k8s.io/v1

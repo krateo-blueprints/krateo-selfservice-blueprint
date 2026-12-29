@@ -29,7 +29,7 @@ inExcept, outExcept.
     - ipBlock:
         cidr: 0.0.0.0/0
         except:
-          {{- toYaml $inExcept | nindent 10 }}
+          {{- include "selfservice-krateo.yaml" $inExcept | nindent 10 }}
 {{- end }}
 {{- end -}}
 
@@ -80,7 +80,7 @@ inExcept, outExcept.
           kubernetes.io/metadata.name: {{ .namespace | quote }}
       podSelector:
         matchLabels:
-          {{- toYaml .podLabels | nindent 10 }}
+          {{- include "selfservice-krateo.yaml" .podLabels | nindent 10 }}
   ports:
     - protocol: TCP
       port: {{ .port }}
@@ -93,7 +93,7 @@ inExcept, outExcept.
     - ipBlock:
         cidr: 0.0.0.0/0
         except:
-          {{- toYaml $outExcept | nindent 10 }}
+          {{- include "selfservice-krateo.yaml" $outExcept | nindent 10 }}
   {{- with $ti.internetEgressTCPPorts }}
   ports:
     {{- range . }}
@@ -193,7 +193,7 @@ targets:
 {{- $names := list -}}
 {{- $groups := dict -}}
 {{- $agent := dict -}}
-{{- range (include "selfservice-krateo.assistantTargets" . | fromYaml).targets -}}
+{{- range (include "selfservice-krateo.assistantTargets" . | include "selfservice-krateo.parsed" | fromYaml).targets -}}
 {{-   $l := .podLabels -}}
 {{-   if hasKey $l "app.kubernetes.io/part-of" -}}
 {{-     if $agent -}}{{- fail "assistantTargets: more than one entry selects by app.kubernetes.io/part-of" -}}{{- end -}}
@@ -243,7 +243,7 @@ Refuses sync.toHost.networkPolicies of the customer platform when on.
 {{- $ti := .Values.tenantIsolation -}}
 {{- $tp := $ti.tenantPolicy | default dict -}}
 {{- $full := not (empty $ti.podCIDRs) -}}
-{{- $sso := include "selfservice-krateo.parentSSO" . | fromYaml -}}
+{{- $sso := include "selfservice-krateo.parentSSO" . | include "selfservice-krateo.parsed" | fromYaml -}}
 {{- $on := false -}}
 {{- if and $ti.enabled $full (eq ($sso.tenancy | default "" | toString) "true") -}}{{- $on = true -}}{{- end -}}
 {{- if $on -}}
@@ -253,7 +253,7 @@ Refuses sync.toHost.networkPolicies of the customer platform when on.
 {{-   end -}}
 {{- end -}}
 {{- $nsLabel := "vcluster.loft.sh/namespace" -}}
-{{- $platNs := concat ($tp.platformNamespaces | default list) (values (include "selfservice-krateo.incidentNamespaces" . | fromYaml) | sortAlpha) -}}
+{{- $platNs := concat ($tp.platformNamespaces | default list) (values (include "selfservice-krateo.incidentNamespaces" . | include "selfservice-krateo.parsed" | fromYaml) | sortAlpha) -}}
 {{- $sdc := (.Values.childKrateo.serviceDesk | default dict) -}}
 {{- if $sdc.enabled -}}{{- $platNs = append $platNs (printf "%s%s" (($sdc.platform | default dict).namespacePrefix | default "zendesk-") .Values.instanceName) -}}{{- end -}}
 {{- $platNs = $platNs | uniq | sortAlpha -}}

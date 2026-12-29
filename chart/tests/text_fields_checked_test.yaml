@@ -1,0 +1,49 @@
+# Text fields are checked before the platform is built: the schema refuses control characters, and a value that cannot be
+# written or read back stops the render instead of leaving a part out.
+suite: text fields are checked before the platform is built
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+tests:
+  - it: the schema refuses a control character in a free text field
+    set:
+      childAdmin.displayName: "a\x7Fb"
+    asserts:
+      - failedTemplate:
+          errorPattern: "displayName"
+
+  - it: the schema refuses an unusual line break in a free text field
+    set:
+      childKrateo.ingress.domain: "a\Nb.example.test"
+    asserts:
+      - failedTemplate:
+          errorPattern: "domain"
+
+  - it: a value that cannot be written stops the render
+    profile:
+      vcluster.telemetry.note: "a\x7Fb"
+    asserts:
+      - failedTemplate:
+          errorPattern: "a text field cannot be written into the platform objects as given"
+
+  - it: a line break the indentation does not follow stops the render
+    profile:
+      vcluster.telemetry.note: "a\Nb"
+    asserts:
+      - failedTemplate:
+          errorPattern: "a text field cannot be written into the platform objects as given"
+
+  - it: an ordinary text of several lines renders
+    profile:
+      vcluster.telemetry.note: "a\n\nb: c\n# d\n"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.telemetry.note
+          value: "a\n\nb: c\n# d\n"

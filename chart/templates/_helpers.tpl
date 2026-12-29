@@ -60,7 +60,7 @@ key that file does not list. Empty when the ConfigMap has no such key.
 {{- define "selfservice-krateo.platformKey" -}}
 {{- $root := index . 0 -}}
 {{- $key := index . 2 -}}
-{{- $decl := $root.Files.Get "files/platform-keys.yaml" | fromYaml -}}
+{{- $decl := $root.Files.Get "files/platform-keys.yaml" | include "selfservice-krateo.parsed" | fromYaml -}}
 {{- $declared := hasKey ($decl.keys | default dict) $key -}}
 {{- range ($decl.patterns | default list) -}}
 {{-   if hasPrefix .prefix $key -}}{{- $declared = true -}}{{- end -}}
@@ -368,7 +368,7 @@ leaves the manifests, so a synced Secret of any of those names would race that d
       JSON does not name (enabled, allowedNamespaces, ...) would stay the tenant's. A standalone
       install keeps the CR, a tenant-isolation key in its broker namespace still merged over it. */}}
 {{-   if $onPlatform -}}
-{{-     $ti := include "selfservice-krateo.tenantIsolationDefaults" . | fromYaml -}}
+{{-     $ti := include "selfservice-krateo.tenantIsolationDefaults" . | include "selfservice-krateo.parsed" | fromYaml -}}
 {{-     with (include "selfservice-krateo.platformKey" (list $ $p "tenant-isolation")) }}{{ $ti = mergeOverwrite $ti (fromJson .) }}{{ end -}}
 {{-     $_ := set $v "tenantIsolation" $ti -}}
 {{-   else -}}
@@ -620,7 +620,7 @@ it); with no live reference none is written, never an empty or partial one, the 
 {{- end -}}
 {{- with $ann -}}
 annotations:
-{{- toYaml . | nindent 2 }}
+{{- include "selfservice-krateo.yaml" . | nindent 2 }}
 {{- end -}}
 {{- if $uids }}
 ownerReferences:
@@ -742,7 +742,7 @@ break fails the render. Group strings, not object names: no object of this chart
      JSON list (read it with fromJsonArray). An empty result fails the render, so a consumer never receives an empty list. */}}
 {{- define "selfservice-krateo.customerAdminGroups" -}}
 {{- $groups := splitList "," (include "selfservice-krateo.adminGroups" $) -}}
-{{- $sso := include "selfservice-krateo.parentSSO" $ | fromYaml -}}
+{{- $sso := include "selfservice-krateo.parentSSO" $ | include "selfservice-krateo.parsed" | fromYaml -}}
 {{- if $sso -}}{{- $groups = concat $groups ($sso.claimGroups | default list) -}}{{- end -}}
 {{- if $sso -}}{{- $groups = concat $groups ($sso.adminClaimGroups | default list) -}}{{- end -}}
 {{- if not $groups -}}
@@ -823,7 +823,7 @@ While the namespace carries the mark identity.krateo.io/access=none no membershi
 still be read in the very render that leaves it out.
 */}}
 {{- define "selfservice-krateo.adminGroupState" -}}
-{{- $sso := include "selfservice-krateo.parentSSO" . | fromYaml -}}
+{{- $sso := include "selfservice-krateo.parentSSO" . | include "selfservice-krateo.parsed" | fromYaml -}}
 {{- if and $sso $sso.adminGroup -}}
 {{-   $live := lookup "identity.krateo.io/v1alpha1" "GroupMembership" .Release.Namespace (printf "%s-admin" $sso.objectName) -}}
 {{-   $want := "" -}}
@@ -1273,7 +1273,7 @@ openstack-sso-tenants). Emits the resolved settings as YAML (fromYaml it), or no
 {{-   if not (has $tn (include "selfservice-krateo.tenantList" (list . $p "openstack-sso-tenants") | fromJson).tenants) -}}
 {{-     fail "childKrateo.openstackSso.enabled is true, but this tenant is not listed in krateo-system/selfservice-platform openstack-sso-tenants: the platform decides which tenant has OpenStack sign-in through the platform's Keycloak" -}}
 {{-   end -}}
-{{-   $sso := include "selfservice-krateo.parentSSO" . | fromYaml -}}
+{{-   $sso := include "selfservice-krateo.parentSSO" . | include "selfservice-krateo.parsed" | fromYaml -}}
 {{-   if not $sso -}}
 {{-     fail "childKrateo.openstackSso.enabled needs parent SSO: set parent-sso-enabled to \"true\" in krateo-system/selfservice-platform" -}}
 {{-   end -}}
@@ -1837,7 +1837,7 @@ is on with features.agentGateway off, or when the kagent controller's auth mode 
 assistants' switch says: no other mode is right on a customer platform. Nothing is printed back from the values.
 */}}
 {{- define "selfservice-krateo.assistantsNeedGateway" -}}
-{{- $iv := . | fromYaml -}}
+{{- $iv := . | include "selfservice-krateo.parsed" | fromYaml -}}
 {{- if hasKey $iv "Error" -}}
 {{-   fail "the child installer values do not parse as YAML" -}}
 {{- end -}}

@@ -33,7 +33,7 @@ reaches without leaving the cluster; vcluster.yaml adds that host to the serving
 {{-   $kubeconfig = dict "apiVersion" "v1" "kind" "Config" "current-context" "showback-reader"
         "clusters" (list (dict "name" "child" "cluster" (dict "server" (printf "https://%s.%s.svc:443" $cluster $ns) "certificate-authority-data" (index $src.data "ca.crt"))))
         "users" (list (dict "name" "showback-reader" "user" (dict "token" (index $src.data "token" | b64dec))))
-        "contexts" (list (dict "name" "showback-reader" "context" (dict "cluster" "child" "user" "showback-reader"))) | toYaml | b64enc -}}
+        "contexts" (list (dict "name" "showback-reader" "context" (dict "cluster" "child" "user" "showback-reader"))) | include "selfservice-krateo.yaml" | b64enc -}}
 {{- else -}}
 {{-   with (lookup "v1" "Secret" $ns "").items -}}
 {{-     range . -}}

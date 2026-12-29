@@ -187,6 +187,11 @@ jobs:
           bash hack/check-kyverno-wait.sh --self-test
           bash hack/check-kyverno-wait.sh
 
+      - name: The order's chart writes and reads YAML only through the checked helpers (hack/check-checked-yaml.py)
+        run: |
+          python3 -I hack/check-checked-yaml.py --self-test
+          python3 -I hack/check-checked-yaml.py
+
       - name: Error messages are fixed text (hack/check-error-message-text.py)
         run: |
           python3 -I hack/check-error-message-text.py --self-test
