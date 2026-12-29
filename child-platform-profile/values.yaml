@@ -840,3 +840,6 @@ childAccess:
     namespace: krateo-system
   # Kind to resource plural for a metered kind whose plural is not the Kubernetes default, as "<group>/<Kind>": "<plural>".
   pluralOverrides: {}
+  # More kinds the identity may get and list, as [{group: <api group>, resource: <plural>}]. Refused: the core group, *.k8s.io, a wildcard,
+  # a subresource and a name that speaks of credentials.
+  readResources: []

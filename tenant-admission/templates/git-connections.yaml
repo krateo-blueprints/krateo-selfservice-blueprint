@@ -1,0 +1,33 @@
+{{- if .Values.gitConnections.enabled }}
+{{/*
+A Git connection (a release of the git-connection chart) is removed by its own check, never by hand. DELETE of a GitConnection is refused unless the
+requester is the account of such a check (git-connection-<customer>-disconnect in gitConnections.namespace, the names the git-connection chart gives) AND the
+stored object asks for the removal (spec.disconnect true). It holds for everybody, administrators included.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: git-connection-disconnect
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["composition.krateo.io"]
+        apiVersions: ["*"]
+        operations: ["DELETE"]
+        resources: ["gitconnections"]
+  validations:
+    - expression: >-
+        request.userInfo.username.startsWith({{ printf "system:serviceaccount:%s:git-connection-" .Values.gitConnections.namespace | squote }})
+        && request.userInfo.username.endsWith('-disconnect')
+        && has(oldObject.spec) && has(oldObject.spec.disconnect) && oldObject.spec.disconnect == true
+      message: "A Git connection is not deleted by hand. Set disconnect to true: it is removed once no repository object is left that uses it. An object with the annotation krateo.io/deletion-policy: orphan does not count."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: git-connection-disconnect
+spec:
+  policyName: git-connection-disconnect
+  validationActions: ["Deny"]
+{{- end }}

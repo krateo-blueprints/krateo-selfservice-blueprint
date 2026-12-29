@@ -23,7 +23,7 @@ The platform's child access settings, as JSON: (include "selfservice-krateo.chil
 the composition's: they come from the cluster-scoped ChildPlatformProfile named default (selfservice.krateo.io/v1alpha1),
 .spec.childAccess. With no profile, or no childAccess in it, or enabled not true, the feature is off. Only enabled and rotationDays are
 required of the profile; the others are optional and default as shown (rotationEpoch 0, collectorServiceAccount cmp-usage-collector in
-krateo-system, pluralOverrides empty).
+krateo-system, pluralOverrides empty, readResources empty).
 */}}
 {{- define "selfservice-krateo.childAccessConfig" -}}
 {{- /* A lookup of a kind the API server does not serve is an error in a real install, not an empty answer, so it is guarded by what the cluster serves. */ -}}
@@ -33,7 +33,7 @@ krateo-system, pluralOverrides empty).
 {{- end -}}
 {{- $ca := (($p.spec | default dict).childAccess | default dict) -}}
 {{- $sa := $ca.collectorServiceAccount | default dict -}}
-{{- dict "enabled" (eq (toString $ca.enabled) "true") "days" (int ($ca.rotationDays | default 90)) "epoch" (int ($ca.rotationEpoch | default 0)) "saName" ($sa.name | default "cmp-usage-collector") "saNamespace" ($sa.namespace | default "krateo-system") "pluralOverrides" ($ca.pluralOverrides | default dict) | toJson -}}
+{{- dict "enabled" (eq (toString $ca.enabled) "true") "days" (int ($ca.rotationDays | default 90)) "epoch" (int ($ca.rotationEpoch | default 0)) "saName" ($sa.name | default "cmp-usage-collector") "saNamespace" ($sa.namespace | default "krateo-system") "pluralOverrides" ($ca.pluralOverrides | default dict) "readResources" ($ca.readResources | default list) | toJson -}}
 {{- end -}}
 
 {{/*
@@ -133,13 +133,48 @@ whatever a MeterDefinition says; what the base rules already cover is not repeat
 {{- end -}}
 
 {{/*
+The platform's own extra read grants (profile childAccess.readResources, a list of {group, resource}, empty by default), as a YAML list of
+ClusterRole rules after the ones above: one rule per API group, the resources sorted, get and list only. Refused here as well as by the
+profile's schema, because a profile may be older than its schema or written past it: anything but these two fields; a group without a dot
+(the core group, apps, batch); any *.k8s.io group (RBAC, authentication, certificates); a wildcard or a subresource; and every group or
+resource whose name speaks of a credential. A name says little about what a kind holds, so the last rule is deliberately too strict.
+*/}}
+{{- define "selfservice-krateo.childAccessReadRules" -}}
+{{- $list := (include "selfservice-krateo.childAccessConfig" . | fromJson).readResources -}}
+{{- $credential := "secret|token|credential|passw|kubeconfig|vault|key|auth" -}}
+{{- $byGroup := dict -}}
+{{- if not (kindIs "slice" $list) -}}
+{{-   fail "childAccess.readResources of the ChildPlatformProfile must be a list of {group, resource}." -}}
+{{- end -}}
+{{- range $e := $list -}}
+{{-   if not (and (kindIs "map" $e) (eq (len $e) 2) (hasKey $e "group") (hasKey $e "resource")) -}}
+{{-     fail "childAccess.readResources of the ChildPlatformProfile: every entry has exactly the fields group and resource." -}}
+{{-   end -}}
+{{-   $g := toString $e.group -}}
+{{-   $r := toString $e.resource -}}
+{{-   if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)+$" $g)) (regexMatch "k8s[.]io$" $g) (regexMatch $credential $g) -}}
+{{-     fail "childAccess.readResources of the ChildPlatformProfile: a group must be a full API group name with a dot, not a Kubernetes group (*.k8s.io), and not one named after credentials." -}}
+{{-   end -}}
+{{-   if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $r)) (regexMatch $credential $r) -}}
+{{-     fail "childAccess.readResources of the ChildPlatformProfile: a resource must be one lower-case plural, without a wildcard or a subresource, and not one named after credentials." -}}
+{{-   end -}}
+{{-   $_ := set $byGroup $g (append (index $byGroup $g | default list) $r | uniq | sortAlpha) -}}
+{{- end -}}
+{{- $rules := list -}}
+{{- range $g := keys $byGroup | sortAlpha -}}
+{{-   $rules = append $rules (dict "apiGroups" (list $g) "resources" (index $byGroup $g) "verbs" (list "get" "list")) -}}
+{{- end -}}
+{{- $rules | include "selfservice-krateo.yaml" -}}
+{{- end -}}
+
+{{/*
 The child's objects, YAML documents for the init manifests: (include "selfservice-krateo.childAccessManifests" (list . <child namespace>)).
 */}}
 {{- define "selfservice-krateo.childAccessManifests" -}}
 {{- $root := index . 0 -}}
 {{- $ns := index . 1 -}}
 {{- $st := include "selfservice-krateo.childAccessState" $root | fromJson -}}
-{{- $extra := include "selfservice-krateo.childAccessMeterRules" $root | fromYamlArray -}}
+{{- $extra := concat (include "selfservice-krateo.childAccessMeterRules" $root | fromYamlArray) (include "selfservice-krateo.childAccessReadRules" $root | fromYamlArray) -}}
 {{- $rules := concat (list
       (dict "apiGroups" (list "") "resources" (list "pods" "persistentvolumeclaims" "namespaces" "services") "verbs" (list "get" "list" "watch"))
       (dict "apiGroups" (list "composition.krateo.io") "resources" (list "*") "verbs" (list "get" "list" "watch"))

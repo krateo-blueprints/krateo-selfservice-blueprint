@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "customerNamespace": {"type": "string", "title": "Customer namespace", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$"},
+    "confirmed": {"type": "boolean", "title": "Confirmed by the administrator", "default": false},
+    "disconnect": {"type": "boolean", "title": "Disconnect", "default": false},
+    "disconnectCheck": {"type": "object", "title": "Disconnect check"},
+    "github": {
+      "type": "object",
+      "properties": {
+        "organization": {"type": "string", "title": "Organization", "pattern": "^([A-Za-z0-9]([-A-Za-z0-9]{0,38}))?$"},
+        "installationID": {"type": "string", "title": "Installation ID", "pattern": "^[0-9]{0,20}$"},
+        "challenge": {"type": "string", "title": "One-time name", "pattern": "^(krateo-connect-[a-z0-9]{8,40})?$"},
+        "tagPrefix": {"type": "string", "title": "Tag prefix", "pattern": "^[a-zA-Z0-9_-]{0,20}$"}
+      }
+    },
+    "tokenRefreshInterval": {"type": "string", "default": "50m", "pattern": "^([1-5]?[0-9])m$"}
+  }
+}

@@ -132,12 +132,20 @@ GONE under vcluster's syncer.
      the child's namespace, where github-provider-kog-config's Configurations expect it (installer 0.3.806: Secret git-provider-credentials,
      key token, in the release namespace krateo-system). The App's private key never reaches a tenant namespace, and no token enters the
      Vcluster CR's spec. Unset: nothing below renders and the output is unchanged (which is why the comment on githubProviderKogConfig in
-     the installer values still says the tenant supplies the Secret: it describes the unset case, and a rendered comment cannot change). */}}
+     the installer values still says the tenant supplies the Secret: it describes the unset case, and a rendered comment cannot change).
+     The Git login itself is only handed to the customers named in the platform key git-provider-token-tenants (absent or empty:
+     nobody). The mapping and everything else follow the two keys above for every customer, so adding or removing a name never changes
+     the vcluster configuration. A customer's own Git connection does not depend on that list (below). */}}
 {{- $gitStore := "" -}}
 {{- $gitSecret := "" -}}
+{{- $gitListed := false -}}
 {{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "selfservice-platform") -}}
 {{-   $gitStore = include "selfservice-krateo.platformKey" (list $ .data "git-provider-token-store") | trim -}}
 {{-   $gitSecret = include "selfservice-krateo.platformKey" (list $ .data "git-provider-token-secret") | trim -}}
+{{-   if $gitStore -}}
+{{-     $gitTenants := include "selfservice-krateo.tenantList" (list $ .data "git-provider-token-tenants") | fromJson -}}
+{{-     $gitListed = has (include "selfservice-krateo.tenantName" $) $gitTenants.tenants -}}
+{{-   end -}}
 {{- end -}}
 {{- $gitServerHost := "github.com" -}}
 {{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "selfservice-platform") -}}
@@ -145,6 +153,19 @@ GONE under vcluster's syncer.
 {{- end -}}
 {{- if and (or $gitStore $gitSecret) (not (and $gitStore $gitSecret)) -}}
 {{-   fail "selfservice-platform keys git-provider-token-store (the ClusterSecretStore) and git-provider-token-secret (the Secret it serves) must be set together: one is set without the other" -}}
+{{- end -}}
+{{/* The customer's own Git connection comes first, and after it was removed the platform's token does not take its place by itself: see
+     selfservice-krateo.gitSource (_helpers.tpl). $gitMapped: the mapping into the child exists (below); $gitStore: a credential does. */}}
+{{- $gitMapped := ne $gitStore "" -}}
+{{- $gitSource := include "selfservice-krateo.gitSource" . | fromJson -}}
+{{- if $gitSource.offered -}}{{- $gitMapped = true -}}{{- end -}}
+{{- if eq $gitSource.source "connection" -}}
+{{-   $gitStore = printf "git-connection-%s" .Release.Namespace -}}
+{{-   $gitSecret = printf "%s-token" $gitStore -}}
+{{-   $gitServerHost = $gitSource.serverHost -}}
+{{- else if or (eq $gitSource.source "none") (not $gitListed) -}}
+{{-   $gitStore = "" -}}
+{{-   $gitSecret = "" -}}
 {{- end -}}
 {{/* Tags as GitHub custom properties. The parent's github-property-definitions chart can keep ConfigMap cmp-tag-properties (key `keys`: the
      tag keys the platform mirrors, one source with the tag policy) in the broker namespace. The child side has two halves with
@@ -1660,12 +1681,12 @@ adminTokenSecret:
      read-only; the mapping names one object, so nothing else in the host namespace is exposed.
      loft/vcluster 0.36 sync.fromHost.secrets (values.schema.json: EnableSwitchWithResourcesMappings,
      FromHostMappings.byName "/my-object": "ns/my-object"). Own-namespace mappings need no extra RBAC. */}}
-{{- if or $pullToken $gitStore $coreAgents $adminPw.name -}}
+{{- if or $pullToken $gitMapped $coreAgents $adminPw.name -}}
 {{-   $sync := $spec.sync | default dict -}}
 {{-   $fromHost := $sync.fromHost | default dict -}}
 {{-   $byName := dict -}}
 {{-   if $pullToken -}}{{- $_ := set $byName (printf "/%s" $pullHostSecret) (printf "%s/%s" $childNs $pullSecret) -}}{{- end -}}
-{{-   if $gitStore -}}{{- $_ := set $byName (printf "/%s" $gitHostSecret) (printf "%s/%s" $childNs $gitChildSecret) -}}{{- end -}}
+{{-   if $gitMapped -}}{{- $_ := set $byName (printf "/%s" $gitHostSecret) (printf "%s/%s" $childNs $gitChildSecret) -}}{{- end -}}
 {{-   if $coreAgents -}}{{- $_ := set $byName (printf "/%s" $keyHostSecret) (printf "%s/%s" $childNs $keySecret) -}}{{- end -}}
 {{-   if $adminPw.name -}}{{- $_ := set $byName (printf "/%s" $adminPw.name) (printf "%s/admin-password" $childNs) -}}{{- end -}}
 {{-   $_ := set $fromHost "secrets" (dict "enabled" true "mappings" (dict "byName" $byName)) -}}
@@ -1972,7 +1993,9 @@ data:
   token: {{ $pullToken | quote }}
 {{- end }}
 {{/* The GitHub token's host copy (see $gitHostSecret above): an ExternalSecret reading the parent's token Secret through the
-     tenant-only ClusterSecretStore. The Secret it makes is key `token` only. A tenant has no Secret verbs here. */}}
+     tenant-only ClusterSecretStore, or the customer's own connection's token through the store only this namespace may use
+     (selfservice-krateo.gitSource). The Secret it makes is key `token` only. A tenant has no Secret verbs here.
+     No source: no ExternalSecret; its Secret goes with it (creationPolicy Owner), and with that the copy vcluster synced into the child. */}}
 {{- if $gitStore }}
 ---
 apiVersion: external-secrets.io/v1

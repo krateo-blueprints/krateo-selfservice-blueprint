@@ -1966,7 +1966,97 @@ Called with (list <root> <the ConfigMap's data>).
 {{- define "selfservice-krateo.gitServerHost" -}}
 {{- $v := include "selfservice-krateo.platformKey" (list (index . 0) (index . 1) "git-provider-server-host") | trim -}}
 {{- if not $v -}}github.com
-{{- else if regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]{1,5})?(,[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]{1,5})?)*$" $v -}}{{ $v }}
+{{- else if include "selfservice-krateo.isGitHostList" $v -}}{{ $v }}
 {{- else -}}{{- fail "selfservice-platform key git-provider-server-host must be exact host names separated by commas with no spaces, lower case, a port only when it is not the default, and no wildcard (for example github.com or git.example.org,git.example.org:8443); it is the Git server the token is for" -}}
 {{- end -}}
+{{- end -}}
+
+{{/* "true" when the text is one or more exact Git host names in the form selfservice-krateo.gitServerHost describes, else empty. */}}
+{{- define "selfservice-krateo.isGitHostList" -}}
+{{- if regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]{1,5})?(,[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]{1,5})?)*$" . -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+Where this customer's Git credential comes from. A customer has ONE source at any time. Returns JSON {source, offered, serverHost}:
+  source "connection"  the customer's own connection (a release of the git-connection chart in krateo-system): the ClusterSecretStore
+                       git-connection-<host namespace> and the Secret git-connection-<host namespace>-token, always these two names.
+         "platform"    no connection now or before: the platform keys git-provider-token-store and git-provider-token-secret, when set.
+         "none"        there was a connection and it was removed: no credential, unless the customer is named in the platform key
+                       git-provider-token-after-disconnect (then "platform").
+  offered              the platform offers connections, or this customer has or had one: the mapping into the customer's platform is then
+                       always there, so connecting and disconnecting never change the vcluster configuration.
+What is read, all of it ConfigMaps of krateo-system, which no customer can write:
+  git-connection-<host namespace>               the connection. It is there as long as the connection is, whatever its state (also Lost and
+                                                Unverified), and goes with it. Its keys store and secret must be exactly the two names above
+                                                (or both empty, before the first token): anything else stops the render. So one customer's
+                                                object can never name another customer's store, whoever wrote it.
+  git-connection-record-<host namespace>-<uid>  written when a connection is proven, before its first token, and kept when it is removed
+                                                (helm.sh/resource-policy: keep). It is how a removed connection differs from none ever. The
+                                                first 8 characters of the namespace's UID are part of the name: a namespace made again under
+                                                the same name is another customer.
+  git-connection-platform                       the platform offers connections; key serverHost (absent = github.com).
+With a record the connection's names are used even while its store is empty: a proven connection waits for its token, it does not fall back.
+
+What `lookup` can tell apart: a refused read (403) and any other API error stop the render by themselves. A missing object and a render without a
+cluster (helm template) both answer nothing. So:
+  - without a cluster there is no platform either (selfservice-krateo.onPlatform): the source is "platform" with no keys, and nothing is rendered;
+  - on a platform the ConfigMaps are read as ONE list, and that list must hold the ConfigMap that made this a platform. If it does not, the
+    list did not answer and the render stops; "removed" and "never there" are only ever concluded from a list that did;
+  - a record exists but the namespace's UID cannot be read: the render stops, it is not known whose record it is.
+A render that stops changes nothing: the last release stays as it is. The list is a collection read on purpose, a collection read is read-only.
+*/}}
+{{- define "selfservice-krateo.gitSource" -}}
+{{- $out := dict "source" "platform" "offered" false "serverHost" "github.com" -}}
+{{- if include "selfservice-krateo.onPlatform" . -}}
+{{-   $ns := .Release.Namespace -}}
+{{-   $base := printf "git-connection-%s" $ns -}}
+{{-   $recordForm := printf "^git-connection-record-%s-[^-]{8}$" (regexQuoteMeta $ns) -}}
+{{-   $answered := false -}}
+{{-   $platform := dict -}}
+{{-   $offer := dict -}}
+{{-   $conn := dict -}}
+{{-   $records := list -}}
+{{-   range (lookup "v1" "ConfigMap" "krateo-system" "").items | default list -}}
+{{-     $name := .metadata.name -}}
+{{-     if has $name (list "selfservice-platform" "tenant-onboarding") -}}{{- $answered = true -}}{{- end -}}
+{{-     if eq $name "selfservice-platform" -}}{{- $platform = .data | default dict -}}{{- end -}}
+{{-     if eq $name "git-connection-platform" -}}{{- $offer = dict "data" (.data | default dict) -}}{{- end -}}
+{{-     if eq $name $base -}}{{- $conn = dict "data" (.data | default dict) -}}{{- end -}}
+{{-     if regexMatch $recordForm $name -}}{{- $records = append $records $name -}}{{- end -}}
+{{-   end -}}
+{{-   if not $answered -}}
+{{-     fail "the customer's Git connection cannot be read: the list of ConfigMaps in krateo-system does not hold the platform's own ConfigMap, so it did not answer and a missing connection proves nothing. Nothing is changed; the next pass renders again." -}}
+{{-   end -}}
+{{-   $had := false -}}
+{{-   if $records -}}
+{{-     $uid := dig "metadata" "uid" "" (lookup "v1" "Namespace" "" $ns) -}}
+{{-     if not $uid -}}
+{{-       fail "the customer's Git connection cannot be read: there is a record of a connection, but this customer's namespace cannot be read, so it is not known whether the record is theirs. Nothing is changed; the next pass renders again." -}}
+{{-     end -}}
+{{-     $had = has (printf "git-connection-record-%s-%s" $ns (trunc 8 $uid)) $records -}}
+{{-   end -}}
+{{-   $_ := set $out "offered" (or (not (empty $offer)) (not (empty $conn)) $had) -}}
+{{-   $excepted := has (include "selfservice-krateo.tenantName" .) (include "selfservice-krateo.tenantList" (list . $platform "git-provider-token-after-disconnect") | fromJson).tenants -}}
+{{-   if $conn -}}
+{{-     $store := $conn.data.store | default "" | toString -}}
+{{-     $secret := $conn.data.secret | default "" | toString -}}
+{{-     if and (or $store $secret) (not (and (eq $store $base) (eq $secret (printf "%s-token" $base)))) -}}
+{{-       fail "the ConfigMap of this customer's Git connection names a store or a Secret that is not the one of this customer: both names must be those the git-connection chart writes for this namespace, or both empty. Nothing is changed until it is corrected." -}}
+{{-     end -}}
+{{-     if or $store $had -}}{{- $_ := set $out "source" "connection" -}}{{- end -}}
+{{-   else if and $had (not $excepted) -}}
+{{-     $_ := set $out "source" "none" -}}
+{{-   end -}}
+{{-   if eq $out.source "connection" -}}
+{{-     if not $offer -}}
+{{-       fail "this customer has a Git connection, but the ConfigMap git-connection-platform in krateo-system is missing, so the Git server the credential is for is not known. Nothing is changed until it is there again." -}}
+{{-     end -}}
+{{-     $host := $offer.data.serverHost | default "github.com" | toString -}}
+{{-     if not (include "selfservice-krateo.isGitHostList" $host) -}}
+{{-       fail "key serverHost of the ConfigMap git-connection-platform must be exact host names separated by commas with no spaces, lower case, a port only when it is not the default, and no wildcard; it is the Git server the credential is for" -}}
+{{-     end -}}
+{{-     $_ := set $out "serverHost" $host -}}
+{{-   end -}}
+{{- end -}}
+{{- $out | toJson -}}
 {{- end -}}

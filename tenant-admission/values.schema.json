@@ -55,6 +55,25 @@
         }
       }
     },
+    "gitConnections": {
+      "type": "object",
+      "title": "Git connections",
+      "description": "Refuse to delete a customer's Git connection by hand: only its own disconnect check removes it. Off by default; switch it on together with the git-connection chart.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled",
+          "default": false
+        },
+        "namespace": {
+          "type": "string",
+          "title": "Namespace of the git-connection releases",
+          "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$",
+          "default": "krateo-system"
+        }
+      }
+    },
     "platformConfig": {
       "type": "object",
       "title": "Platform settings ConfigMap",

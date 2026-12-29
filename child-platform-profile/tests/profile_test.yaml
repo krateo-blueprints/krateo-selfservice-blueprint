@@ -69,6 +69,7 @@ tests:
       - equal: {path: spec.childAccess.collectorServiceAccount.name, value: cmp-usage-collector}
       - equal: {path: spec.childAccess.collectorServiceAccount.namespace, value: krateo-system}
       - equal: {path: spec.childAccess.pluralOverrides, value: {}}
+      - equal: {path: spec.childAccess.readResources, value: []}
 
   - it: leaves out global, which Helm and the Composition Dynamic Controller inject
     set:

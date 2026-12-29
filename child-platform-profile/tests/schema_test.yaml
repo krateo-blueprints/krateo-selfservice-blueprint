@@ -208,3 +208,75 @@ tests:
       childKrateo.keycloak.installerSource.storageSize: big
     asserts:
       - failedTemplate: {errorPattern: "storageSize"}
+
+  - it: accepts more kinds for the read-only identity
+    set:
+      childAccess.readResources: [{group: things.example.test, resource: widgets}]
+    asserts:
+      - equal: {path: spec.childAccess.readResources, value: [{group: things.example.test, resource: widgets}]}
+
+  - it: refuses, for the read-only identity, the core group
+    set:
+      childAccess.readResources: [{group: "", resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "readResources[./]0[./]group"}
+
+  - it: refuses, for the read-only identity, a group without a dot
+    set:
+      childAccess.readResources: [{group: apps, resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "readResources[./]0[./]group"}
+
+  - it: refuses, for the read-only identity, a wildcard group
+    set:
+      childAccess.readResources: [{group: "*", resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "readResources[./]0[./]group"}
+
+  - it: refuses, for the read-only identity, RBAC
+    set:
+      childAccess.readResources: [{group: rbac.authorization.k8s.io, resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "readResources[./]0[./]group"}
+
+  - it: refuses, for the read-only identity, any of Kubernetes' own groups
+    set:
+      childAccess.readResources: [{group: storage.k8s.io, resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "readResources[./]0[./]group"}
+
+  - it: refuses, for the read-only identity, a group named after credentials
+    set:
+      childAccess.readResources: [{group: external-secrets.io, resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "readResources[./]0[./]group"}
+
+  - it: refuses, for the read-only identity, a wildcard resource
+    set:
+      childAccess.readResources: [{group: things.example.test, resource: "*"}]
+    asserts:
+      - failedTemplate: {errorPattern: "readResources[./]0[./]resource"}
+
+  - it: refuses, for the read-only identity, a subresource
+    set:
+      childAccess.readResources: [{group: things.example.test, resource: widgets/status}]
+    asserts:
+      - failedTemplate: {errorPattern: "readResources[./]0[./]resource"}
+
+  - it: refuses, for the read-only identity, a resource named after credentials
+    set:
+      childAccess.readResources: [{group: things.example.test, resource: accesstokens}]
+    asserts:
+      - failedTemplate: {errorPattern: "readResources[./]0[./]resource"}
+
+  - it: refuses, for the read-only identity, a verb
+    set:
+      childAccess.readResources: [{group: things.example.test, resource: widgets, verbs: [delete]}]
+    asserts:
+      - failedTemplate: {errorPattern: "readResources[./]0"}
+
+  - it: refuses, for the read-only identity, an entry without its group
+    set:
+      childAccess.readResources: [{resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "readResources[./]0"}

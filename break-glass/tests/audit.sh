@@ -404,5 +404,17 @@ no "off: no full list of the grants (the records' read), no send" grep -q "^curl
 no "off: the summary has no audit count" grep -q "audit" "$OUT"
 AUDIT_ENDPOINT=$SAVED_ENDPOINT
 
+echo "== the table of steps (names file, steps): what the controller marks, and what the grant policy asks for before a deletion"
+# marks <phase> <approvedBy>: the steps the controller has marked on a grant in that state once the collector took everything
+marks() { reset; jq -nc --arg p "$1" --arg b "$2" '{phase:$p} + (if $b != "" then {approvedBy:$b} else {} end)' > "$T/st"; grant gs us 5 "$(cat "$T/st")" | setlist; run_audit; recorded gs; }
+ok "Requested: requested" eq "$(marks Requested "")" '["requested"]'
+ok "Active: requested, approved" eq "$(marks Active bob)" '["approved","requested"]'
+ok "Denied: requested, denied" eq "$(marks Denied "")" '["denied","requested"]'
+ok "Revoked: requested, approved, revoked" eq "$(marks Revoked bob)" '["approved","requested","revoked"]'
+ok "Expired: requested, approved, expired" eq "$(marks Expired bob)" '["approved","expired","requested"]'
+crd_list() { sed -n "s/^ *enum: \\[\\($1.*\\)\\]\$/\\1/p" "$HERE/templates/crd.yaml" | tr -d ' ' | tr ',' '\n' | sort; }
+ok "every step of the table is one the Grant's definition lets the controller mark" eq "$(jq -r '.steps | (.always + [.byField[]] + [.byPhase[]])[]' "$NAMES" | sort)" "$(crd_list requested)"
+ok "every phase but Requested, Approved and Active ends a grant" eq "$(jq -r '.steps.byPhase | keys[]' "$NAMES" | sort)" "$(crd_list Requested | grep -vxE 'Requested|Approved|Active')"
+
 [ ! -f "$T/unexpected" ] || { echo "unexpected kubectl calls:"; sed 's/^/      /' "$T/unexpected"; FAILS=$((FAILS+1)); }
 echo; echo "$N checks, $FAILS failed"; [ "$FAILS" = 0 ]

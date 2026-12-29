@@ -1,10 +1,15 @@
 {
-  "_comment": "THE one place for every name an audit record of the break-glass controller carries: the instrumentation scope, the service name, the writer class it is checked as, the action of each step, the body text of each step and every attribute key. The audit schema (github.com/krateo-platformops/audit) owns these names; the actions grant.* and the keys krateo.audit.acted_by.*, krateo.audit.time_source and krateo.audit.grant.* are agreed for audit v0.32.0; acted_by.program is from v0.35.0. Change a name here and nowhere else: files/audit-records.jq reads every key from this file, and tests/audit.sh and hack/kind-audit-test.sh read it too. A key set to null is left off every record (keys.scopeName, for example).",
+  "_comment": "THE one place for every name an audit record of the break-glass controller carries: the instrumentation scope, the service name, the writer class it is checked as, the action of each step, the body text of each step and every attribute key; and, in steps, which steps a grant went through, read from its stored state. The audit schema (github.com/krateo-platformops/audit) owns these names; the actions grant.* and the keys krateo.audit.acted_by.*, krateo.audit.time_source and krateo.audit.grant.* are agreed for audit v0.32.0; acted_by.program is from v0.35.0. Change a name here and nowhere else: files/audit-records.jq reads every key from this file, templates/grant-policy.yaml reads steps (a grant is deleted only when all of them are recorded), and tests/audit.sh and hack/kind-audit-test.sh read it too. A key set to null is left off every record (keys.scopeName, for example).",
   "scope": "github.com/krateo-blueprints/krateo-selfservice-blueprint/break-glass/audit",
   "serviceName": "break-glass-controller",
   "writer": "controller",
   "eventName": "audit",
   "schemaVersion": "1",
+  "steps": {
+    "always": ["requested"],
+    "byField": {"approvedBy": "approved"},
+    "byPhase": {"Denied": "denied", "Expired": "expired", "Revoked": "revoked"}
+  },
   "actions": {
     "requested": "grant.request",
     "approved": "grant.approve",
