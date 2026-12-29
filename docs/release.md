@@ -41,9 +41,9 @@ and the feed are generated from the tag's commits), so it needs nothing from thi
 
 1. **preflight.** The tagged commit must have a successful `lint` run (rule 10; `lint.yaml` also
    runs on pushes to `main` for this reason). If not, nothing is packaged or pushed.
-2. **image.** The two images the charts here reference, `ghcr.io/krateo-blueprints/blueprint-sandbox-runner`
-   (`blueprint-sandbox-runner/`, the runner `blueprint-sandbox` runs) and `ghcr.io/krateo-blueprints/backup-copier`
-   (`backup-copier/`, the copier `backup-copy` runs), are built for `linux/amd64` and `linux/arm64` by
+2. **image.** The three images the charts here reference, `ghcr.io/krateo-blueprints/blueprint-sandbox-runner`
+   (`blueprint-sandbox-runner/`, the runner `blueprint-sandbox` runs), `ghcr.io/krateo-blueprints/backup-copier`
+   (`backup-copier/`, the copier `backup-copy` runs) and `ghcr.io/krateo-blueprints/platform-writers` (`platform-writers/`, the program `gate-writer` runs), are built for `linux/amd64` and `linux/arm64` by
    the organisation's shared `component-image-build` workflow and pushed with the tag as their tag. They run before
    `release-oci`, which refuses a chart that references an image that does not exist yet. `blueprint-sandbox` and `backup-copy` render
    their Job's image from `.Chart.Version`, so the chart and its image always have the same version. The first push of each creates the
@@ -56,7 +56,7 @@ and the feed are generated from the tag's commits), so it needs nothing from thi
    `oci://ghcr.io/krateo-blueprints/charts/<name>:<tag>` (a published version is never replaced with
    different contents), the charts are resolved anonymously, and the indexed ones are pulled back from
    GHCR and published to the Marketplace index with the same bytes (rules 1 and 8), once per channel.
-4. **packages-are-our-charts.** The packages release-oci built are exactly the thirty-three charts below at
+4. **packages-are-our-charts.** The packages release-oci built are exactly the thirty-four charts below at
    the tag's version.
 5. **release-assets.** The stamped CompositionDefinition (`chart/compositiondefinition.yaml`) is
    attached to this repository's release as `compositiondefinition.yaml`, after the charts are
@@ -79,11 +79,11 @@ directory is a `blueprints` chart, one without is an `operators` chart.
 | `fixture-valid-blueprint`, `fixture-invalid-defaults` (test fixtures for the portal's blueprint onboarding pages; top-level because the release prunes any directory named `test`) | yes | not indexed (channel none) |
 | `fixture-sandbox-values-oversize`, `fixture-sandbox-values-not-a-map` (test fixtures for the blueprint sandbox's sandbox-values preflight: a root `sandbox-values.yaml` over the runner's size cap, and one that is a list) | yes | not indexed (channel none) |
 | `contract-fixture-conforming`, `contract-fixture-bad-contract`, `contract-fixture-not-ready`, `contract-fixture-metered` (test fixtures for blueprint-contract and blueprint-sandbox conformance; a sandbox run pulls its chart anonymously, so these packages must be public) | yes, public (see below) | not indexed (channel none) |
-| `announcements`, `backup-copy`, `blueprint-close`, `blueprint-contract`, `blueprint-rollout`, `blueprint-sandbox`, `break-glass`, `child-platform-profile`, `child-platform-profile-crd`, `git-provider-token`, `github-property-definitions`, `restore-check`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
+| `announcements`, `backup-copy`, `blueprint-close`, `blueprint-contract`, `blueprint-rollout`, `blueprint-sandbox`, `break-glass`, `child-platform-profile`, `child-platform-profile-crd`, `clean-up-check`, `gate-writer`, `git-provider-token`, `github-property-definitions`, `restore-check`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
 
 The release log names the channel and the evidence for every chart (`derive: chart=... channel=...`).
 A chart added to the repository is pushed to GHCR automatically but is not indexed until it is added
-to `index_charts`; add it to the list in `packages-are-our-charts` too. The first release that carries a new chart
+to `index_charts`; add it to the list in `packages-are-our-charts` too (`hack/check-release-list.sh`, run by lint, refuses a missing one). The first release that carries a new chart
 publishes its GHCR package private (GHCR creates every package private), and the release's anonymous-resolve check then
 fails for that package until a maintainer makes it public in the package settings and re-runs the release; the push is
 idempotent. This applies to the four `contract-fixture-*` charts. Test fixtures live under
