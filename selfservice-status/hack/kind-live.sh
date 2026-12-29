@@ -32,6 +32,9 @@
 #      schema or a type removed must be reported.
 #   6. In the ready phase the composition's status carries every one of the twelve fields with the value the fixture implies
 #      (the route's hostname and annotations, the labelled pods, a child-access state ConfigMap); none goes unchecked.
+#   7'. (tenancy rows) Without the host rule of tenancy: ApiResolved=True, no status.tenantIsolation, Ready. With the rule: the field is filled.
+#      With the rule removed again: ApiResolved stays True; what becomes of the field is printed.
+# TENANT_STAGE_TEMPLATE=<file> installs that file as templates/restaction.yaml instead (to show that a changed stage turns a row red).
 #
 # Needs kind, kubectl, helm, docker, jq, yq (mikefarah v4), curl and openssl on PATH.
 # Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5, pinned by digest).
@@ -41,9 +44,9 @@ node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56c
 cluster="child-ready-e2e-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
 pids=()
-SNOWPLOW_VERSION=1.12.87
+SNOWPLOW_VERSION=${SNOWPLOW_VERSION:-1.12.87}
 AUTHN_VERSION=0.59.0
-CORE_PROVIDER_VERSION=2.13.144
+CORE_PROVIDER_VERSION=${CORE_PROVIDER_VERSION:-2.13.192}   # the first six rows about tenancy read the condition ApiResolved
 VCLUSTER_VERSION=0.37.9
 GATEWAY_API_VERSION=v1.3.0
 ocirepo=oci://ghcr.io/krateo-platformops/charts
@@ -157,6 +160,7 @@ K get crd vclusters.composition.krateo.io -o jsonpath='{.spec.versions[*].name}{
 
 log "selfservice-status (the chart under test)"
 cp -R "$here" "$work/selfservice-status"; rm -rf "$work/selfservice-status/hack"
+[ -z "${TENANT_STAGE_TEMPLATE:-}" ] || cp "$TENANT_STAGE_TEMPLATE" "$work/selfservice-status/templates/restaction.yaml"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/selfservice-status/Chart.yaml"
 H install selfservice-status "$work/selfservice-status" -n "$ns" --set childAccess.enabled=true
 
@@ -569,7 +573,7 @@ metadata:
   labels: {krateo.io/child-access: "true", krateo.io/composition-id: "$uid"}
 data: {version: v1, identity: showback-reader, secretName: ci-child-access, secretKey: kubeconfig, observedAt: "2026-12-22T00:00:00Z"}
 EOF
-# The host rule selfservice-krateo renders when tenancy is on (<instance>-tenant-isolation-tenants): the platform's namespaces in a NotIn list, and the host
+# For the tenancy rows below (not created yet: the composition first runs with tenancy off). The host rule selfservice-krateo renders when tenancy is on (<instance>-tenant-isolation-tenants): the platform's namespaces in a NotIn list, and the host
 # key of the tenant label as an annotation. Like the real rule it selects only pods whose namespace carries that label, so the platform's own pods are
 # untouched. And the rule tenant-onboarding generates for the tenant's own namespace (selected by the label Kyverno writes).
 # The host key is computed here independently (vcluster's SafeConcatName rule), the same arithmetic as selfservice-status/tests/tenant-isolation.sh.
@@ -580,30 +584,6 @@ full = "-".join(["vcluster.loft.sh/ns-label", name, "x", hashlib.sha256(key.enco
 if len(full) > 63:
     full = (full[:52] + "-" + hashlib.sha256(full.encode()).hexdigest()[:10]).replace(".-", "-")
 print(full)' "$vc" krateo.io/tenant)"
-K apply -f - <<EOF >/dev/null
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: $vc-tenant-isolation-tenants
-  namespace: $tenant
-  annotations: {krateo.io/mark-label-key: "$hostkey", krateo.io/mark-label-value: "true"}
-spec:
-  podSelector:
-    matchExpressions:
-      - {key: $hostkey, operator: Exists}
-      - {key: vcluster.loft.sh/namespace, operator: NotIn, values: [krateo-system, kube-system]}
-  policyTypes: [Ingress]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: tenant-ns-$vc.shop
-  namespace: $tenant
-  labels: {generate.kyverno.io/policy-name: krateo-tenant-network-isolation}
-spec:
-  podSelector: {matchLabels: {vcluster.loft.sh/namespace: shop}}
-  policyTypes: [Ingress]
-EOF
 extras="$(jq -nc --arg ns "$tenant" --arg id "$uid" '{compositionNamespace: $ns, compositionId: $id}')"
 api_call() { sp -fsG --data-urlencode 'apiVersion=templates.krateo.io/v1' --data-urlencode 'resource=restactions' \
   --data-urlencode 'name=selfservice-status' --data-urlencode "namespace=$ns" --data-urlencode "extras=$extras" http://127.0.0.1:18081/call; }
@@ -693,6 +673,51 @@ poll "4c. composition status.health is {} and the composition is Ready=True" 600
 ready_cond
 
 # ---------------------------------------------------------------------------------------------------------------
+# ---------------------------------------------------------------------------------------------------------------
+log "tenancy rows: the composition has run without the host rule until here"
+rows_red=0
+row() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "     want: $3"; echo "     got:  $2"; rows_red=$((rows_red + 1)); fi; }
+api_resolved() { comp | jq -r '[.status.conditions[]? | select(.type == "ApiResolved")] | first | if . == null then "absent" else .status end'; }
+api_why() { comp | jq -c '[.status.conditions[]? | select(.type == "ApiResolved") | {status, reason, message}] | first'; }
+settle() { sleep 90; }   # three resyncs (30 s): a condition or a field that is about to change has changed
+settle
+api_why
+row "T1. without the host rule: ApiResolved=True" "$(api_resolved)" True
+row "T1. without the host rule: no status.tenantIsolation" "$(comp | jq -r '.status | has("tenantIsolation")')" false
+row "T1. without the host rule: the composition is Ready" "$(comp | jq -r '[.status.conditions[]? | select(.type == "Ready")] | first | .status')" True
+rules_on() {
+K apply -f - <<EOF >/dev/null
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: $vc-tenant-isolation-tenants
+  namespace: $tenant
+  labels: {krateo.io/composition-id: "$uid"}   # as core-provider puts it on everything a composition renders
+  annotations: {krateo.io/mark-label-key: "$hostkey", krateo.io/mark-label-value: "true"}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: $hostkey, operator: Exists}
+      - {key: vcluster.loft.sh/namespace, operator: NotIn, values: [krateo-system, kube-system]}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tenant-ns-$vc.shop
+  namespace: $tenant
+  labels: {generate.kyverno.io/policy-name: krateo-tenant-network-isolation}
+spec:
+  podSelector: {matchLabels: {vcluster.loft.sh/namespace: shop}}
+  policyTypes: [Ingress]
+EOF
+}
+rules_on
+isolation_filled() { comp | jq -e '.status.tenantIsolation | .ok == true and (.unknown == []) and (.missingRule == [])' >/dev/null; }
+if poll "T2. with the host rule: status.tenantIsolation is filled, ok" 300 isolation_filled; then :; else rows_red=$((rows_red + 1)); fi
+settle
+row "T2. with the host rule: ApiResolved=True" "$(api_resolved)" True
+
 log "6. all twelve status fields of the component entry file, in the ready phase"
 all_filled() { comp | jq -e '.status | (.url // "") != "" and (.plan // "") != "" and (.expiresAt // "") != "" and (.assistant // "") != "" and (.assistantReason // "") != ""
   and ((.runningImages // []) | length) > 0 and ((.runningImagesByComposition // []) | length) > 0 and (.childPlatform | type) == "object" and (.childAccess | type) == "object" and (.tenantIsolation | type) == "object"' >/dev/null; }
@@ -725,6 +750,14 @@ check "6. control for it: the real status passes the same test" \
 check "6. planted control: the status without tenantIsolation is not all filled" \
   "$(comp | jq 'del(.status.tenantIsolation)' | jq -e '.status | (.childAccess | type) == "object" and (.tenantIsolation | type) == "object"' >/dev/null && echo filled || echo missing)" missing
 check "6. planted control: a wrong expectation is refused (status.plan is not standard)" "$(st '.plan == "standard"')" false
+
+log "tenancy rows: the host rule is removed"
+K -n "$tenant" delete networkpolicy "$vc-tenant-isolation-tenants" >/dev/null
+settle; settle
+api_why
+row "T3. host rule removed: ApiResolved=True" "$(api_resolved)" True
+echo "OBSERVED T3. status.tenantIsolation after the rule was removed: $(comp | jq -c '.status.tenantIsolation // "gone"')"
+echo "OBSERVED T3. status.unrefreshedFields: $(comp | jq -c '.status.unrefreshedFields // []')"
 
 mk_unready "$(pod_of snowplow)"
 one_down() { live_equal && child_is '.ready == false and .components.snowplow == "NotReady" and .components.frontend == "Ready" and .components.authn == "Ready" and .message == "child portal not ready: snowplow is not Ready"'; }
@@ -770,4 +803,5 @@ check "2. planted control: ... nor secrets in the composition's namespace"      
 check "2. the same group reads the RESTAction (the cluster-scoped grant is observable, so the pods answers above are not blind)" \
   "$(can get restactions.templates.krateo.io/selfservice-status -n "$ns")" yes
 
+[ "$rows_red" = 0 ] || fail "$rows_red tenancy row(s) red"
 log "all checks passed"

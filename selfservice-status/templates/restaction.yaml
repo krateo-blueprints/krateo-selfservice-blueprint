@@ -151,19 +151,26 @@ spec:
       errorKey: childFleetError
     # tenantPolicy (docs/tenant-network-isolation.md): the host rule <instance>-tenant-isolation-tenants that selfservice-krateo renders when tenancy is
     # on. Its selector holds the list of the platform's own namespaces (vcluster.loft.sh/namespace NotIn [...]), so this stage reads the list from the
-    # object that ENFORCES it: there is no third copy to drift. {on:false} when the object is absent (tenancy off: nothing to check).
-    # Namespaced like every stage, the namespace from the composition's extras; the instance name comes from the vcluster stage.
+    # object that ENFORCES it: there is no third copy to drift. With tenancy off the rule does not exist, which is a normal state: the stage therefore
+    # reads a LIST (this composition's NetworkPolicies, by the composition id core-provider puts on every object it renders) and takes the rule by the
+    # end of its name. A read of the one object by name would be an error for as long as the rule is absent. {on:false} when it is absent.
+    # A composition renders one such rule. Should the list ever hold several, a namespace counts as the platform's only when EVERY one of them says so,
+    # and a tenant is recognised only when they agree on the label: the status then reports more as unknown, never less.
+    # Namespaced like every stage, the namespace and the id from the composition's extras.
     - name: tenantPolicy
       dependsOn:
         name: vcluster
-      path: '${ "/apis/networking.k8s.io/v1/namespaces/" + (.compositionNamespace // "") + "/networkpolicies/" + (.vcluster.name // "") + "-tenant-isolation-tenants" }'
+      path: '${ "/apis/networking.k8s.io/v1/namespaces/" + (.compositionNamespace // "") + "/networkpolicies?labelSelector=krateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
       filter: |
-        if (.tenantPolicy.metadata.name // "") == "" then { on: false, list: [], labelKey: "", labelValue: "" }
-        else { on: true,
-               labelKey: (.tenantPolicy.metadata.annotations["krateo.io/mark-label-key"] // ""),
-               labelValue: (.tenantPolicy.metadata.annotations["krateo.io/mark-label-value"] // ""),
-               list: ([.tenantPolicy.spec.podSelector.matchExpressions[]? | select(.key == "vcluster.loft.sh/namespace" and .operator == "NotIn") | .values[]?] | unique) }
-        end
+        def agreed($a): ([.[] | .metadata.annotations[$a] // ""] | unique) | if length == 1 then .[0] else "" end;
+        ([.tenantPolicy.items[]? | select((.metadata.name // "") | endswith("-tenant-isolation-tenants"))]) as $rules
+        | if ($rules | length) == 0 then { on: false, list: [], labelKey: "", labelValue: "" }
+          else { on: true,
+                 labelKey: ($rules | agreed("krateo.io/mark-label-key")),
+                 labelValue: ($rules | agreed("krateo.io/mark-label-value")),
+                 list: ([$rules[] | [.spec.podSelector.matchExpressions[]? | select(.key == "vcluster.loft.sh/namespace" and .operator == "NotIn") | .values[]?] | unique]
+                        | .[0] as $first | reduce .[1:][] as $next ($first; . - (. - $next))) }
+          end
       continueOnError: true
       errorKey: tenantPolicyError
     # tenantRules: the per-tenant rules the main cluster generates for the tenants' OWN namespaces (tenant-onboarding, tenantNetworkIsolation), as the

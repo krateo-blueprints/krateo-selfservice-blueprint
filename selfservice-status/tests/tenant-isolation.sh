@@ -4,7 +4,7 @@
 # the syncer copies from its virtual namespace onto EVERY host pod of it, never by the namespace's name. The host key of that label contains the
 # platform's name and is cut and hashed above 63 characters (SafeConcatName), which a RESTAction cannot do, so selfservice-krateo computes it at
 # render and writes it as the annotation krateo.io/mark-label-key on the host rule <instance>-tenant-isolation-tenants, which the stage
-# tenantPolicy reads. No annotation = nobody is recognised = everything off the list shows as unknown: reported as unknown, never as fine.
+# tenantPolicy finds in the list of the composition's NetworkPolicies. No annotation = nobody is recognised = everything off the list shows as unknown: reported as unknown, never as fine.
 # The test computes the host key INDEPENDENTLY (python3 hashlib, the rule of vcluster v0.37.9 translate.go SafeConcatName), for a short and a
 # 40-character platform name. Needs helm, jq, yq (mikefarah v4), python3. No cluster.
 set -euo pipefail
@@ -33,8 +33,14 @@ print(full)' "$1" "$2"
 short=c1; long=aaaaaaaaaabbbbbbbbbbccccccccccdddddddddd   # 40 characters
 check "the short name's host key is the one measured on a real platform" "$(hostkey $short krateo.io/tenant)" "vcluster.loft.sh/ns-label-c1-x-c7cb23e091"
 check "the 40-character name's host key is cut and hashed to 63 characters" "$(hostkey $long krateo.io/tenant | awk '{print length($0)}')" "63"
-policy() { # <host key>: a host rule as the API returns it
-  jq -cn --arg k "$1" '{tenantPolicy:{metadata:{name:"x-tenant-isolation-tenants",annotations:{"krateo.io/mark-label-key":$k,"krateo.io/mark-label-value":"true"}},spec:{podSelector:{matchExpressions:[{key:"vcluster.loft.sh/namespace",operator:"Exists"},{key:"vcluster.loft.sh/namespace",operator:"NotIn",values:["krateo-system","kube-system","kyverno"]}]}}}}'
+rule() { # <name> <host key> <NotIn values json>: one NetworkPolicy as the API lists it
+  jq -cn --arg n "$1" --arg k "$2" --argjson v "$3" '{metadata:{name:$n,annotations:{"krateo.io/mark-label-key":$k,"krateo.io/mark-label-value":"true"}},spec:{podSelector:{matchExpressions:[{key:"vcluster.loft.sh/namespace",operator:"Exists"},{key:"vcluster.loft.sh/namespace",operator:"NotIn",values:$v}]}}}'
+}
+listed() { jq -cs '{tenantPolicy:{items:.}}'; }
+# the composition's other NetworkPolicies are in the same list; one of them has a NotIn list of its own and must not be read
+other() { rule x-tenant-isolation "not-the-key" '["other-list"]'; }
+policy() { # <host key>: the list with the host rule among the composition's other policies
+  { other; rule x-tenant-isolation-tenants "$1" '["krateo-system","kube-system","kyverno"]'; } | listed
 }
 pod() { # <inner namespace> [<extra labels json>]
   jq -cn --arg n "$1" --argjson x "${2:-{\}}" '{metadata:({labels:({"vcluster.loft.sh/managed-by":"p","vcluster.loft.sh/namespace":$n} + $x)}),status:{phase:"Running"}}'
@@ -57,7 +63,7 @@ for name in "$short" "$long"; do
   check "[$name] a forgotten namespace stays unknown although ONE of its pods sets the key itself" "$(run "$(mk '["unlisted-x"]')" | jq -c '.unknown')" '["unlisted-x"]'
   check "[$name] the name tenant-* is not trusted: tenant-extra without the label is unknown" "$(run "$(mk '["tenant-extra","alice"]')" | jq -c '.unknown')" '["tenant-extra"]'
   check "[$name] closed is always empty and never changes ok" "$(run "$(mk '["unlisted-x"]')" | jq -c '[.ok,.closed]')" '[false,[]]'
-  noann=$(jq -c "$policy_filter" <<<"$(policy "" | jq -c 'del(.tenantPolicy.metadata.annotations)')")
+  noann=$(jq -c "$policy_filter" <<<"$(policy "" | jq -c 'del(.tenantPolicy.items[1].metadata.annotations)')")
   check "[$name] stage tenantPolicy without the annotation: empty key" "$(jq -c '[.on,.labelKey]' <<<"$noann")" '[true,""]'
   check "[$name] no annotation = nobody recognised: alice shows as unknown too (reported as unknown, never as fine)" \
     "$(run "$(jq -cn --argjson p "$noann" --argjson nl "$nsl" '{api:{vcluster:{name:"c1"},tenantPolicy:$p,childFleet:{innerNamespaces:["krateo-system","alice"],nsLabels:$nl}}}')" | jq -c '.unknown')" '["alice"]'
@@ -69,7 +75,12 @@ for name in "$short" "$long"; do
   check "[$name] the rule stage failed (null): nothing is said about missing rules" "$(run "$(mk2 '["alice"]' 'null')" | jq -c '[.ok,.missingRule]')" '[true,[]]'
   check "[$name] an unknown namespace and a missing rule are both named" "$(run "$(mk2 '["alice","unlisted-x"]' '{"covered":[]}')" | jq -c '[.ok,.unknown,.missingRule]')" '[false,["unlisted-x"],["alice"]]'
 done
-check "stage tenantPolicy: no object (a 404 leaves the stage empty) -> tenancy off" "$(jq -c "$policy_filter" <<<'{}')" '{"on":false,"list":[],"labelKey":"","labelValue":""}'
+off='{"on":false,"list":[],"labelKey":"","labelValue":""}'
+check "stage tenantPolicy: an empty list (no rule: tenancy off) -> tenancy off" "$(jq -c "$policy_filter" <<<'{"tenantPolicy":{"items":[]}}')" "$off"
+check "stage tenantPolicy: only the composition's other policies -> tenancy off" "$(jq -c "$policy_filter" <<<"$(other | listed)")" "$off"
+check "stage tenantPolicy: a read that failed leaves the stage empty -> as before" "$(jq -c "$policy_filter" <<<'{}')" "$off"
+two=$( { rule a-tenant-isolation-tenants k1 '["krateo-system","kube-system","only-a"]'; rule b-tenant-isolation-tenants k2 '["kube-system","krateo-system","only-b"]'; } | listed)
+check "stage tenantPolicy, two rules: only what both call the platform's, and no label they disagree on" "$(jq -c "$policy_filter" <<<"$two")" '{"on":true,"labelKey":"","labelValue":"true","list":["krateo-system","kube-system"]}'
 check "tenancy off (no host rule): nothing is published" "$(run '{"api":{"tenantPolicy":{"on":false,"list":[]},"childFleet":{"innerNamespaces":["unlisted-x"]}}}')" ''
 check "the tenantPolicy stage failed (null): nothing is published" "$(run '{"api":{"tenantPolicy":null,"childFleet":{"innerNamespaces":["unlisted-x"]}}}')" ''
 check "the fleet is unreadable: nothing is published" "$(run '{"api":{"tenantPolicy":{"on":true,"list":["krateo-system"]},"childFleet":null}}')" ''
@@ -78,6 +89,9 @@ check "the fleet is unreadable: nothing is published" "$(run '{"api":{"tenantPol
 # (Kyverno 1.19.2: it writes app.kubernetes.io/managed-by=kyverno itself and generate.kyverno.io/policy-name=<policy>) and a planted one that carries only the label of the
 # template, as it was before. The selector is taken from the rendered stage and applied to the fixture, so it cannot drift from the stage.
 rules_path=$(yq '.spec.api[] | select(.name == "tenantRules") | .path' "$work/rendered.yaml")
+policy_path=$(yq '.spec.api[] | select(.name == "tenantPolicy") | .path' "$work/rendered.yaml")
+case "$policy_path" in *'/networkpolicies?labelSelector=krateo.io%2Fcomposition-id%3D" + (.compositionId'*) r=list ;; *) r=$policy_path ;; esac
+check "stage tenantPolicy reads a list by the composition id, never one object by name" "$r" list
 selector=$(python3 -I -c 'import sys,urllib.parse as u; print(u.unquote(sys.argv[1].split("labelSelector=")[1].rstrip("\" }'"'"'")))' "$rules_path")
 selected() { # <key=value>: the namespaces of the fixture objects that carry that label
   jq -c --arg s "$1" '($s | split("=")) as $kv | {tenantRules:{items:[.items[] | select(.metadata.labels[$kv[0]] == $kv[1])]}}' "$here/fixtures/tenant-rules-generated-by-kyverno.json" | jq -c "$rules_filter"
