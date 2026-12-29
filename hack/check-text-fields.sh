@@ -24,14 +24,20 @@ import json, sys
 c, w = chr(int(sys.argv[1], 16)), sys.argv[2]
 json.dump({"childAdmin": {"displayName": "a" + c + "b"}}, open(w + "/field.json", "w"))
 json.dump({"childKrateo": {"sleep": {"auto": {"exclude": {"selector": {"labels": {"a" + c + "b": "v"}}}}}}}, open(w + "/label.json", "w"))
-json.dump({"vcluster": {"telemetry": {"note": "a" + c + "b"}}}, open(w + "/profile.json", "w"))
 P
-  for case in field:displayName label:labels; do
+  for case in field:displayName label:propertyName; do
     if render "$work/plain" -f "$work/${case%:*}.json" >/dev/null 2>"$work/err"; then echo "FAIL  U+$code in a ${case%:*} of the order renders"; red=1
     elif ! grep -q "values don't meet the specifications" "$work/err" || ! grep -q "${case#*:}" "$work/err"; then echo "FAIL  U+$code in a ${case%:*}: refused, but not by the schema"; tail -3 "$work/err"; red=1
     else echo "PASS  U+$code in a ${case%:*} of the order: refused by the schema"; fi
   done
-  stub profiled "$work/profiled" -f "$work/profile.json"
+  # written into the stubbed profile itself: the profile chart would not carry every one of these characters through
+  stub profiled "$work/profiled"
+  python3 -I - "$code" "$work/profiled/profile-stub.json" <<'P'
+import json, sys
+s = json.load(open(sys.argv[2]))
+s["spec"]["vcluster"].setdefault("telemetry", {})["note"] = "a" + chr(int(sys.argv[1], 16)) + "b"
+json.dump(s, open(sys.argv[2], "w"))
+P
   if render "$work/profiled" >"$work/out.yaml" 2>"$work/err"; then
     case "$code" in
       007F|0080|0085|FFFE) echo "FAIL  U+$code in a profile value renders"; red=1 ;;
