@@ -46,7 +46,7 @@ work="$(mktemp -d)"; kc="$work/kubeconfig"
 pids=()
 SNOWPLOW_VERSION=${SNOWPLOW_VERSION:-1.12.87}
 AUTHN_VERSION=0.59.0
-CORE_PROVIDER_VERSION=${CORE_PROVIDER_VERSION:-2.13.192}   # the first six rows about tenancy read the condition ApiResolved
+CORE_PROVIDER_VERSION=${CORE_PROVIDER_VERSION:-2.13.192}   # the tenancy rows read the condition ApiResolved
 VCLUSTER_VERSION=0.37.9
 GATEWAY_API_VERSION=v1.3.0
 ocirepo=oci://ghcr.io/krateo-platformops/charts
@@ -672,7 +672,6 @@ health_clear() { [ "$(comp | jq -c '.status.health // {}')" = '{}' ] && ready_co
 poll "4c. composition status.health is {} and the composition is Ready=True" 600 health_clear
 ready_cond
 
-# ---------------------------------------------------------------------------------------------------------------
 # ---------------------------------------------------------------------------------------------------------------
 log "tenancy rows: the composition has run without the host rule until here"
 rows_red=0

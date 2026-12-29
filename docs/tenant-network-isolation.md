@@ -40,7 +40,8 @@ The platform never starts a connection to a tenant: no rule admits a platform po
 
 - `status.tenantIsolation {ok, unknown[], closed[], message}`, its own field, not part of "ready": namespaces that are neither on the list nor carry the tenant label.
   The status reads the list of platform namespaces from the rule `<name>-tenant-isolation-tenants`, found among the composition's NetworkPolicies
-  (label `krateo.io/composition-id`). With tenancy off the rule doesn't exist: the field is not filled, and that is no error.
+  (label `krateo.io/composition-id`). With tenancy off the rule doesn't exist, and that is no error: before the first rule the field is absent. After tenancy is
+  switched off, the field keeps its last value and is listed in `status.unrefreshedFields`.
 - `hack/check-platform-namespaces.sh <host-namespace>` names them on a running platform.
 - `hack/check-platform-namespaces-drift.sh` fails when the two lists (this chart and tenant-onboarding) differ.
 
