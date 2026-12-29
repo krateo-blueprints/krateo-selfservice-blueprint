@@ -72,7 +72,7 @@
           "title": "Username",
           "description": "Login username; retained for records (the child portal admin login is always 'admin'). Required unless parent SSO is on.",
           "maxLength": 255,
-          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$"
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"
         },
         "password": {
           "type": "string",
@@ -508,14 +508,14 @@
               "title": "Child admin group",
               "description": "The Keycloak group whose members may delete Compositions in the child after a step-up. Empty = the parent SSO instance group, else <instanceName>-admins.",
               "maxLength": 255,
-              "pattern": "^([^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*[^ \\x00-\\x1f\\x7f-\\x9f\u2028\u2029][^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*)?$"
+              "pattern": "^([^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*[^ \\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff][^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*)?$"
             },
             "openstackProject": {
               "type": "string",
               "title": "OpenStack project",
               "description": "The Keystone project federated users of this tenant are provisioned into. Empty = instanceName.",
               "maxLength": 64,
-              "pattern": "^([^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*[^ \\x00-\\x1f\\x7f-\\x9f\u2028\u2029][^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*)?$"
+              "pattern": "^([^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*[^ \\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff][^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*)?$"
             },
             "enabled": {
               "type": "boolean",
@@ -527,7 +527,7 @@
               "title": "Tenant username",
               "description": "The tenant's login username: the portal (basic-auth) user and the step-up (mfa) user. Empty = the krateo.io/tenant-username annotation on the composition's namespace, then childAdmin.username; if none resolves the render fails.",
               "maxLength": 255,
-              "pattern": "^[^<>&\"'$%!#?§,;:*~/\\\\|^=\\[\\]{}()`\\x00-\\x20\\x7f-\\x9f\u00a0\u1680\u180e\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$"
+              "pattern": "^[^<>&\"'$%!#?§,;:*~/\\\\|^=\\[\\]{}()`\\x00-\\x20\\x7f-\\x9f\u00a0\u1680\u180e\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff\ufffe\uffff]*$"
             },
             "openstack": {
               "type": "object",
