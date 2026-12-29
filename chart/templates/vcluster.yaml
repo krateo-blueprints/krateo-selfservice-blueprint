@@ -1940,7 +1940,7 @@ spec:
 {{- /* The settings are complete, or nothing is rendered. */}}
 {{- range $part := list "controlPlane" "sync" "policies" "experimental" }}
 {{-   if not (get $spec $part) }}
-{{-     fail (printf "the virtual cluster's settings are incomplete: spec.%s is missing" $part) }}
+{{-     fail "the virtual cluster's settings are incomplete: spec.controlPlane, spec.sync, spec.policies or spec.experimental is missing" }}
 {{-   end }}
 {{- end }}
 {{- if not (has (get $spec.policies "podSecurityStandard") (list "baseline" "restricted" "privileged")) }}
