@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+## 0.2.176
+
+### Changed
+
+- **incident-provider's pod-security labels are left to the customer platform.** For a child installer from 0.3.1087, the first whose schema declares them, `incident-provider.checks.namespacePodSecurity` and `incident-provider.apply.recordsNamespacePodSecurity` are written as empty strings in the child installer values, so the component writes no label. Below 0.3.1087 both are named in `componentValuesUnset`.
+- **Text fields are checked before the platform is built.** A text field or a label of an order that holds a control character or an unusual line break is refused by the schema. The chart writes and reads YAML only through helpers that stop the render when a value cannot be written or read back, and it renders no virtual cluster settings that lack one of their main parts.
+
 ## 0.2.175
 
 - **The status of a customer platform without tenancy no longer reports an unresolved read.** selfservice-status read the host rule of tenancy as one object by name; with tenancy off the rule does not exist, so the composition showed `ApiResolved=False` / `ApiPartiallyResolved` (stage `tenantPolicy`) for good. The stage now lists the composition's NetworkPolicies and takes the rule from the list. Nothing to set.
