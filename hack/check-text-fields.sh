@@ -54,6 +54,19 @@ P
   elif grep -q "cannot be written into the platform objects" "$work/err"; then echo "PASS  U+$code in a profile value: the render stops"
   else echo "FAIL  U+$code in a profile value: stopped for another reason"; tail -3 "$work/err"; red=1; fi
 done
+# Two characters no pattern can name (the generator of the definition cannot carry them): a field of the order that reaches the
+# virtual cluster's settings stops the render. The sleep labels are such a field where the profile names the image that has sleep.
+for code in FFFE FFFF; do
+  python3 -I - "$code" "$work" <<'P'
+import json, sys
+c, w = chr(int(sys.argv[1], 16)), sys.argv[2]
+json.dump({"childKrateo": {"sleep": {"auto": {"exclude": {"selector": {"labels": {"a": "a" + c + "b"}}}}}}}, open(w + "/order.json", "w"))
+P
+  stub pro "$work/pro" --set vcluster.controlPlane.statefulSet.image.repository=loft-sh/vcluster-pro
+  if render "$work/pro" -f "$work/order.json" >/dev/null 2>"$work/err"; then echo "FAIL  U+$code in a field of the order renders"; red=1
+  elif grep -q "cannot be written into the platform objects" "$work/err"; then echo "PASS  U+$code in a field of the order: the render stops"
+  else echo "FAIL  U+$code in a field of the order: stopped for another reason"; tail -3 "$work/err"; red=1; fi
+done
 if [ "${1:-}" = --self-test ]; then
   if [ $red = 1 ]; then echo "PASS  self-test: a field without its rule is found"; exit 0; fi
   echo "FAIL  self-test: a field without its rule is not found"; exit 1
