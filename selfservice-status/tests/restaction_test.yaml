@@ -22,6 +22,14 @@ tests:
       - equal: {path: 'spec.api[4].name', value: tenantPolicy}
       - equal: {path: 'spec.api[5].name', value: tenantRules}
 
+  - it: lists the composition's NetworkPolicies for the host rule, so that no rule is no error
+    asserts:
+      - equal:
+          path: 'spec.api[4].path'
+          value: '${ "/apis/networking.k8s.io/v1/namespaces/" + (.compositionNamespace // "") + "/networkpolicies?labelSelector=krateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
+      - equal: {path: 'spec.api[4].dependsOn.name', value: vcluster}
+      - equal: {path: 'spec.api[5].dependsOn.name', value: tenantPolicy}
+
   - it: leaves the portal stage exactly as it was
     asserts:
       - equal:

@@ -422,6 +422,9 @@ jobs:
       - name: The changelog check refuses an edit of Unreleased and accepts a release assembly (hack/test-changelog-check.sh)
         run: bash hack/test-changelog-check.sh
 
+      - name: The release list names every chart of this repository (hack/check-release-list.sh)
+        run: bash hack/check-release-list.sh --self-test && bash hack/check-release-list.sh
+
       - name: Edge-exposure live check passes and fails where it should (hack/test-live-check-child-exposure.sh)
         run: bash hack/test-live-check-child-exposure.sh
 

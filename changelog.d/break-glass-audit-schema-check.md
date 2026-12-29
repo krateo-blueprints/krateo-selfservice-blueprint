@@ -1,2 +1,0 @@
-### Added
-- **The break-glass audit records are checked against the audit library's own check.** The audit suite's records go through `auditschema check -writer controller` (the library version the script names) in CI: every record must pass, all five steps (request, approval, denial, revoke, end) must have been checked, and planted broken records must fail. A denial or revoke whose person is not known and says so is the one finding let through.
