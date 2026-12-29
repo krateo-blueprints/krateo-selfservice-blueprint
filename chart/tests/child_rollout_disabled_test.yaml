@@ -169,7 +169,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "    chart: \"krateo-auth-basic\"\\nfeatures:"
+          pattern: "    chart: \"krateo-auth-basic\"\\n  - name: \"git-provider\"\\n    version: \"0\\.19\\.0\"\\n  - name: \"git-provider-crd\"\\n    version: \"0\\.19\\.0\"\\nfeatures:"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "name: (web|api)\\n"
