@@ -139,7 +139,7 @@ The child's objects, YAML documents for the init manifests: (include "selfservic
 {{- $root := index . 0 -}}
 {{- $ns := index . 1 -}}
 {{- $st := include "selfservice-krateo.childAccessState" $root | fromJson -}}
-{{- $extra := include "selfservice-krateo.childAccessMeterRules" $root | include "selfservice-krateo.parsed" | fromYamlArray -}}
+{{- $extra := include "selfservice-krateo.childAccessMeterRules" $root | fromYamlArray -}}
 {{- $rules := concat (list
       (dict "apiGroups" (list "") "resources" (list "pods" "persistentvolumeclaims" "namespaces" "services") "verbs" (list "get" "list" "watch"))
       (dict "apiGroups" (list "composition.krateo.io") "resources" (list "*") "verbs" (list "get" "list" "watch"))

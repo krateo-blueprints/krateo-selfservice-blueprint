@@ -1837,7 +1837,7 @@ is on with features.agentGateway off, or when the kagent controller's auth mode 
 assistants' switch says: no other mode is right on a customer platform. Nothing is printed back from the values.
 */}}
 {{- define "selfservice-krateo.assistantsNeedGateway" -}}
-{{- $iv := . | include "selfservice-krateo.parsed" | fromYaml -}}
+{{- $iv := . | fromYaml -}}
 {{- if hasKey $iv "Error" -}}
 {{-   fail "the child installer values do not parse as YAML" -}}
 {{- end -}}

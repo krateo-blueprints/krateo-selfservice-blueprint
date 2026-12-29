@@ -3,7 +3,7 @@
 
 toYaml returns an empty text and fromYaml a map with the key Error when they fail, and a template goes on with either. Flagged in
 chart/templates, outside that file and outside comments: any toYaml, and a fromYaml that is not fed through
-selfservice-krateo.parsed. Usage: check-checked-yaml.py [--self-test] [TEMPLATES-DIR]   (exit 1 on any finding)
+selfservice-krateo.parsed or tested with hasKey $var "Error". Usage: check-checked-yaml.py [--self-test] [TEMPLATES-DIR]   (exit 1 on any finding)
 """
 import pathlib, re, sys, tempfile
 
@@ -24,7 +24,9 @@ def findings(root):
             action, line = a.group(0), text.count("\n", 0, a.start()) + 1
             if TO.search(action):
                 out.append(f'{f}:{line}: plain toYaml; use include "selfservice-krateo.yaml"')
-            if len(FROM.findall(action)) > len(CHECKED.findall(action)):
+            own = re.match(r"\{\{-?\s*(\$\w+)\s*:?=", action)   # read and then tested for the key Error by the caller itself
+            tested = own and re.search(r'hasKey %s "Error"' % re.escape(own.group(1)), text[a.end():])
+            if len(FROM.findall(action)) > len(CHECKED.findall(action)) and not tested:
                 out.append(f'{f}:{line}: fromYaml without include "selfservice-krateo.parsed" in front of it')
     return out
 
@@ -33,7 +35,8 @@ def self_test():
     planted = {"to.yaml": "a:\n{{ toYaml .Values.x | indent 2 }}\n", "pipe.yaml": "{{- $v := .Values.x | toYaml -}}\n",
                "from.yaml": '{{- $v := include "a" . | fromYaml -}}\n'}
     clean = {"ok.yaml": '{{/* toYaml is named in a comment */}}\n{{ include "selfservice-krateo.yaml" .Values.x }}\n'
-             '{{- $v := include "a" . | include "selfservice-krateo.parsed" | fromYaml -}}\n'}
+             '{{- $v := include "a" . | include "selfservice-krateo.parsed" | fromYaml -}}\n'
+             '{{- $w := . | fromYaml -}}{{- if hasKey $w "Error" -}}{{- fail "x" -}}{{- end -}}\n'}
     bad = 0
     for name, body in list(planted.items()) + list(clean.items()):
         with tempfile.TemporaryDirectory() as d:
