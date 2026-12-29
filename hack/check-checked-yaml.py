@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """The order's chart writes and reads YAML only through the checked helpers (chart/templates/_checked-yaml.tpl).
 
-toYaml returns an empty text and fromYaml a map with the key Error when they fail, and a template goes on with either. Flagged in
-chart/templates, outside that file and outside comments: any toYaml, and a fromYaml that is not fed through
-selfservice-krateo.parsed or tested with hasKey $var "Error". Usage: check-checked-yaml.py [--self-test] [TEMPLATES-DIR]   (exit 1 on any finding)
+Flagged in chart/templates, outside that file and outside comments: any toYaml, and a fromYaml that is not fed
+through selfservice-krateo.parsed or tested with hasKey $var "Error". Usage: check-checked-yaml.py [--self-test] [TEMPLATES-DIR]   (exit 1 on any finding)
 """
 import pathlib, re, sys, tempfile
 

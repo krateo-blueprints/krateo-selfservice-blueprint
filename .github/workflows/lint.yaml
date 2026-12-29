@@ -192,6 +192,11 @@ jobs:
           python3 -I hack/check-checked-yaml.py --self-test
           python3 -I hack/check-checked-yaml.py
 
+      - name: Text fields are refused or written back unchanged, with a planted control (hack/check-text-fields.sh)
+        run: |
+          bash hack/check-text-fields.sh --self-test
+          bash hack/check-text-fields.sh
+
       - name: Error messages are fixed text (hack/check-error-message-text.py)
         run: |
           python3 -I hack/check-error-message-text.py --self-test

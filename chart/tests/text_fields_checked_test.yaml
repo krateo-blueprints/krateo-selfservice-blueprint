@@ -1,5 +1,4 @@
-# Text fields are checked before the platform is built: the schema refuses control characters, and a value that cannot be
-# written or read back stops the render instead of leaving a part out.
+# Text fields are checked before the platform is built.
 suite: text fields are checked before the platform is built
 templates:
   - templates/vcluster.yaml

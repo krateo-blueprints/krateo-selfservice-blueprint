@@ -1937,7 +1937,7 @@ metadata:
     # selectors (templates/ingress.yaml) resolve — otherwise they'd chase an unpredictable hash.
     krateo.io/release-name: {{ include "selfservice-krateo.clusterName" . }}
 spec:
-{{- /* The platform is never built from a part of its settings: the parts that separate one customer from another are there, or nothing is rendered. */}}
+{{- /* The settings are complete, or nothing is rendered. */}}
 {{- range $part := list "controlPlane" "sync" "policies" "experimental" }}
 {{-   if not (get $spec $part) }}
 {{-     fail (printf "the virtual cluster's settings are incomplete: spec.%s is missing" $part) }}
