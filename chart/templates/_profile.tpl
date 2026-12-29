@@ -33,7 +33,7 @@ into .Values (childAccess), without a second lookup contract.
      render-values.yaml alone; the CRD refuses it in a composition). A real profile always wins, and a render without the flag
      fails below exactly as before. */}}
 {{- if and (not (and (kindIs "map" $spec) $spec)) (eq (.Values.renderPreview | default false) true) -}}
-{{-   $spec = get (.Files.Get "files/render-profile.yaml" | fromYaml) "spec" -}}
+{{-   $spec = get (.Files.Get "files/render-profile.yaml" | include "selfservice-krateo.parsed" | fromYaml) "spec" -}}
 {{- end -}}
 {{- if not (and (kindIs "map" $spec) $spec) -}}
 {{-   fail "the ChildPlatformProfile named \"default\" (selfservice.krateo.io/v1alpha1, cluster-scoped) is absent or empty. The platform-wide settings of a child Krateo come from it and this chart has no defaults for them: install the child-platform-profile chart (an installer component) before creating a SelfserviceKrateo." -}}

@@ -93,4 +93,21 @@ for v in ${CLOSED_REASON_VERSIONS:-0.3.979 0.3.980}; do
   [ "$unset" != "$want" ] || { echo "::error::installer $v: closedReason unset=$unset, want the opposite of rendered=$want"; exit 1; }
   echo "installer $v: closedReason rendered=$has, unset=$unset (as expected)"
 done
+# incident-provider's two pod-security labels, the same way: empty strings from 0.3.1087, the first whose schema declares them, taken out below.
+mkdir -p "$tmp/ps"
+for v in ${POD_SECURITY_VERSIONS:-0.3.1086 0.3.1087}; do
+  profile_chart "$tmp/chart-ps-$v" --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com --set "childKrateo.installer.version=$v"
+  helm template ci "$tmp/chart-ps-$v" "${base[@]}" > "$tmp/ps/$v.yaml"
+  python3 -I "$(dirname "$0")/check-child-installer-schema.py" "$(schema_of "$v")" "$tmp/ps/$v.yaml"
+  if python3 -I -c 'import sys;a=sys.argv[1].split(".");sys.exit(0 if tuple(map(int,a))>=(0,3,1087) else 1)' "$v"; then want=yes; else want=no; fi
+  for key in checks:namespacePodSecurity apply:recordsNamespacePodSecurity; do
+    node="${key%:*}"; name="${key#*:}"
+    # written means written as the empty string; a key that is there with anything else is its own error
+    if grep -Eq "^ *$name: \"\" *$" "$tmp/ps/$v.yaml"; then has=yes; elif grep -Eq "^ *$name:" "$tmp/ps/$v.yaml"; then has=not-empty-string; else has=no; fi
+    if grep -q "incident-provider[.]$node[.]$name\$" "$tmp/ps/$v.yaml"; then unset=yes; else unset=no; fi
+    [ "$has" = "$want" ] || { echo "::error::installer $v: $node.$name rendered=$has, want $want"; exit 1; }
+    [ "$unset" != "$want" ] || { echo "::error::installer $v: $node.$name unset=$unset, want the opposite of rendered=$want"; exit 1; }
+    echo "installer $v: $node.$name rendered=$has, unset=$unset (as expected)"
+  done
+done
 python3 -I "$(dirname "$0")/check-child-eso-pin.py" "$tmp/installer/installer" child-platform-profile/values.yaml

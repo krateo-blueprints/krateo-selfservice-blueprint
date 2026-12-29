@@ -15,7 +15,7 @@ and copies out ONLY these values; no other field of any client is ever put in th
              metadata.generation, and Ready is True. Otherwise "not confirmed". "" unless found is "yes".
 */}}
 {{- define "selfservice-krateo.consoleState" -}}
-{{- $sso := include "selfservice-krateo.openstackSso" . | fromYaml -}}
+{{- $sso := include "selfservice-krateo.openstackSso" . | include "selfservice-krateo.parsed" | fromYaml -}}
 {{- if $sso -}}
 {{-   $labelled := list -}}
 {{-   if .Capabilities.APIVersions.Has "keycloak.ogen.krateo.io/v1/KeycloakClient" -}}

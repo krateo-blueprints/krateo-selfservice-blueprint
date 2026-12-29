@@ -129,7 +129,7 @@ whatever a MeterDefinition says; what the base rules already cover is not repeat
 {{- range $g := keys $byGroup | sortAlpha -}}
 {{-   $rules = append $rules (dict "apiGroups" (list $g) "resources" (index $byGroup $g) "verbs" (list "get" "list" "watch")) -}}
 {{- end -}}
-{{- $rules | toYaml -}}
+{{- $rules | include "selfservice-krateo.yaml" -}}
 {{- end -}}
 
 {{/*
@@ -156,7 +156,7 @@ kind: ClusterRole
 metadata:
   name: showback-reader
 rules:
-{{ toYaml $rules }}
+{{ include "selfservice-krateo.yaml" $rules }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

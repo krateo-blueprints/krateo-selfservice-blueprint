@@ -28,8 +28,8 @@ At no point is a pod selected by no ingress policy, and at no point does a targe
 {{- $iso := dict "ctx" $ "ti" $ti "full" $full "edge" $edge "inExcept" $inExcept "outExcept" $outExcept }}
 {{- $cluster := include "selfservice-krateo.clusterName" . }}
 {{- $childNs := required "childKrateo.namespace is required" .Values.childKrateo.namespace }}
-{{- $callers := include "selfservice-krateo.assistantCallers" . | fromYaml }}
-{{- $targets := (include "selfservice-krateo.assistantTargets" . | fromYaml).targets }}
+{{- $callers := include "selfservice-krateo.assistantCallers" . | include "selfservice-krateo.parsed" | fromYaml }}
+{{- $targets := (include "selfservice-krateo.assistantTargets" . | include "selfservice-krateo.parsed" | fromYaml).targets }}
 {{- $tpj := include "selfservice-krateo.tenantPolicy" . | fromJson }}
 {{- if $full }}
 {{- /* With tenancy on (the platform key child-tenancy-tenants) the egress copy must not select tenant pods: its own-namespace rule (podSelector {})
@@ -51,7 +51,7 @@ spec:
   # The platform's own pods: the egress half of <cluster>-tenant-isolation, which no longer selects the assistants' targets.
   podSelector:
     matchExpressions:
-      {{- toYaml (ternary $tpj.unlabelled $tpj.platform (eq $variant "unlabelled")) | nindent 6 }}
+      {{- include "selfservice-krateo.yaml" (ternary $tpj.unlabelled $tpj.platform (eq $variant "unlabelled")) | nindent 6 }}
   {{- else }}
   # Every pod: the egress half of <cluster>-tenant-isolation, which no longer selects the assistants' targets.
   podSelector: {}
@@ -95,7 +95,7 @@ spec:
         operator: NotIn
         values: [{{ $cl.agent.managedBy | quote }}]
       {{- if $tpj.on }}
-      {{- toYaml $tpj.platform | nindent 6 }}
+      {{- include "selfservice-krateo.yaml" $tpj.platform | nindent 6 }}
       {{- end }}
   policyTypes:
     - Ingress
@@ -126,7 +126,7 @@ spec:
         operator: NotIn
         values: [{{ $cl.agent.partOf | quote }}]
       {{- if $tpj.on }}
-      {{- toYaml $tpj.platform | nindent 6 }}
+      {{- include "selfservice-krateo.yaml" $tpj.platform | nindent 6 }}
       {{- end }}
   policyTypes:
     - Ingress
@@ -158,7 +158,7 @@ spec:
         operator: NotIn
         values: [{{ $cl.agent.managedBy | quote }}]
       {{- if $tpj.on }}
-      {{- toYaml $tpj.platform | nindent 6 }}
+      {{- include "selfservice-krateo.yaml" $tpj.platform | nindent 6 }}
       {{- end }}
   policyTypes:
     - Ingress
@@ -184,10 +184,10 @@ spec:
 {{- end }}
   podSelector:
     matchLabels:
-      {{- toYaml $t.podLabels | nindent 6 }}
+      {{- include "selfservice-krateo.yaml" $t.podLabels | nindent 6 }}
     {{- if $tpj.on }}
     matchExpressions:
-      {{- toYaml $tpj.platform | nindent 6 }}
+      {{- include "selfservice-krateo.yaml" $tpj.platform | nindent 6 }}
     {{- end }}
   policyTypes:
     - Ingress
@@ -197,7 +197,7 @@ spec:
         {{- range $t.from }}
         - podSelector:
             matchLabels:
-              {{- toYaml (index $callers .) | nindent 14 }}
+              {{- include "selfservice-krateo.yaml" (index $callers .) | nindent 14 }}
               vcluster.loft.sh/managed-by: {{ $cluster | quote }}
               vcluster.loft.sh/namespace: {{ $childNs | quote }}
         {{- end }}

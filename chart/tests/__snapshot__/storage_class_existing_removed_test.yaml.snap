@@ -529,6 +529,9 @@
                   # NOTE: the child installer must be >= 0.3.25 for this to take effect — that is the
                   # release where .Values.components began honouring registerOnly and tier for a PINNED
                   # component (before it, only version was read and this block was silently ignored).
+                componentValuesUnset:
+                  - incident-provider.checks.namespacePodSecurity
+                  - incident-provider.apply.recordsNamespacePodSecurity
             - chart:
                 name: child-sso-federation
                 repo: oci://ghcr.io/krateo-blueprints/charts

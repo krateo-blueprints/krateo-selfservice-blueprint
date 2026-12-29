@@ -1,0 +1,34 @@
+# Text fields are checked before the platform is built.
+suite: text fields are checked before the platform is built
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+tests:
+  - it: the schema refuses a control character in a free text field
+    set:
+      childAdmin.displayName: "a\tb"
+    asserts:
+      - failedTemplate:
+          errorPattern: "displayName"
+
+  - it: a value that cannot be written stops the render
+    profile:
+      vcluster.telemetry.note: "a\x7Fb"
+    asserts:
+      - failedTemplate:
+          errorPattern: "a text field cannot be written into the platform objects as given"
+
+  - it: an ordinary text of several lines renders
+    profile:
+      vcluster.telemetry.note: "a\n\nb: c\n# d\n"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.telemetry.note
+          value: "a\n\nb: c\n# d\n"

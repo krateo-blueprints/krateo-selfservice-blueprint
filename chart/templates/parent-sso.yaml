@@ -31,7 +31,7 @@ SelfserviceKrateo removes the client, the group and the membership with the chil
                    deactivating the user in identity-lifecycle removes the membership.
 */}}
 {{- include "selfservice-krateo.applyPlatform" . -}}
-{{- $sso := include "selfservice-krateo.parentSSO" . | fromYaml -}}
+{{- $sso := include "selfservice-krateo.parentSSO" . | include "selfservice-krateo.parsed" | fromYaml -}}
 {{- if $sso }}
 {{- $labels := include "selfservice-krateo.labels" . }}
 {{- /* keycloak-config-kog (0.4.4+) serves its resource kinds (KeycloakGroup, KeycloakClient, …) at v1;
@@ -204,7 +204,7 @@ spec:
     type: keycloak
     realm: {{ $sso.hookRealm | quote }}
 {{- end }}
-{{- $os := include "selfservice-krateo.openstackSso" . | fromYaml }}
+{{- $os := include "selfservice-krateo.openstackSso" . | include "selfservice-krateo.parsed" | fromYaml }}
 {{- if $os }}
 {{- $pair := include "selfservice-krateo.osClientPair" (list . $os $sso) | fromJson }}
 ---
