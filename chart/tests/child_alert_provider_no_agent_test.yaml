@@ -106,9 +106,9 @@ tests:
           pattern: '\n  alert-provider:'
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: '\ncomponentValuesUnset:\n  - alert-provider\.config\.autopilotA2aUrl\n'
+          pattern: '\ncomponentValuesUnset:\n(  - [^\n]+\n)*  - alert-provider\.config\.autopilotA2aUrl\n'
 
-  - it: assistants on at installer 0.3.854 - the unset is written once, with no other entry
+  - it: assistants on at installer 0.3.854 - the unset is written once, beside the incident-provider entries only
     set:
       childKrateo.agents.enabled: true
       childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
@@ -120,4 +120,4 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: '\ncomponentValuesUnset:\n  - incident-provider\.closedReason\n  - alert-provider\.config\.autopilotA2aUrl\n'
+          pattern: '\ncomponentValuesUnset:\n  - incident-provider\.checks\.namespacePodSecurity\n  - incident-provider\.apply\.recordsNamespacePodSecurity\n  - incident-provider\.closedReason\n  - alert-provider\.config\.autopilotA2aUrl\n'

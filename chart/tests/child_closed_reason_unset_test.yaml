@@ -18,14 +18,14 @@ tests:
     profile:
       childKrateo.installer.version: "0.3.973"
     asserts:
-      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\ncomponentValuesUnset:\\n  - incident-provider.closedReason\\n"}
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\ncomponentValuesUnset:\\n(  - [^\\n]+\\n)*  - incident-provider.closedReason\\n"}
       - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "closedReason:\\n      writers"}
   - it: "installer 0.3.979: the unset is written and the value is not"
     documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.installer.version: "0.3.979"
     asserts:
-      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\ncomponentValuesUnset:\\n  - incident-provider.closedReason\\n"}
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\ncomponentValuesUnset:\\n(  - [^\\n]+\\n)*  - incident-provider.closedReason\\n"}
       - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "closedReason:\\n      writers"}
   - it: "installer 0.3.980: the value is written and no unset"
     documentSelector: {path: kind, value: Vcluster}
@@ -33,17 +33,19 @@ tests:
       childKrateo.installer.version: "0.3.980"
     asserts:
       - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\n    closedReason:\\n      writers:\\n        - system:serviceaccount:krateo-system:krateo-alert-provider\\n"}
-      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "componentValuesUnset"}
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "incident-provider.closedReason"}
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\ncomponentValuesUnset:\\n  - incident-provider.checks.namespacePodSecurity\\n  - incident-provider.apply.recordsNamespacePodSecurity\\n$"}
   - it: "installer 0.3.984: the value is written and no unset"
     documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.installer.version: "0.3.984"
     asserts:
       - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\n    closedReason:\\n      writers:\\n        - system:serviceaccount:krateo-system:krateo-alert-provider\\n"}
-      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "componentValuesUnset"}
-  - it: "installer 0.3.979: the unset list is the last top-level key and names nothing else"
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "incident-provider.closedReason"}
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\ncomponentValuesUnset:\\n  - incident-provider.checks.namespacePodSecurity\\n  - incident-provider.apply.recordsNamespacePodSecurity\\n$"}
+  - it: "installer 0.3.979: the unset list is the last top-level key and names these paths only"
     documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.installer.version: "0.3.979"
     asserts:
-      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\ncomponentValuesUnset:\\n  - incident-provider.closedReason\\n$"}
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\ncomponentValuesUnset:\\n  - incident-provider.checks.namespacePodSecurity\\n  - incident-provider.apply.recordsNamespacePodSecurity\\n  - incident-provider.closedReason\\n$"}

@@ -1,0 +1,28 @@
+# incident-provider's pod-security labels (checks.namespacePodSecurity, apply.recordsNamespacePodSecurity): written as empty strings for a child
+# installer at or above 0.3.1087, the first whose schema declares them; below it neither is written and both are named in componentValuesUnset.
+suite: incident-provider pod-security labels, empty from 0.3.1087 and unset below it
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ssoFederation.enabled: false
+tests:
+  - it: "installer 0.3.1086: neither key is written, both are unset"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.1086"
+    asserts:
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "namespacePodSecurity:|recordsNamespacePodSecurity:"}
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\ncomponentValuesUnset:\\n  - incident-provider.checks.namespacePodSecurity\\n  - incident-provider.apply.recordsNamespacePodSecurity\\n$"}
+  - it: "installer 0.3.1087: both are empty strings, closedReason is kept and nothing is unset"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.1087"
+    asserts:
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "\\n  incident-provider:\\n    checks:\\n      createNamespace: false\\n      namespacePodSecurity: \"\"\\n    apply:\\n      recordsNamespacePodSecurity: \"\"\\n    closedReason:\\n      writers:\\n        - system:serviceaccount:krateo-system:krateo-alert-provider\\n"}
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[0].values", pattern: "componentValuesUnset"}

@@ -1,0 +1,2 @@
+### Changed
+- **incident-provider's pod-security labels are left to the customer platform.** For a child installer from 0.3.1087, the first whose schema declares them, `incident-provider.checks.namespacePodSecurity` and `incident-provider.apply.recordsNamespacePodSecurity` are written as empty strings in the child installer values, so the component writes no label. Below 0.3.1087 both are named in `componentValuesUnset`.

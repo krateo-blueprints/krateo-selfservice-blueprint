@@ -880,6 +880,16 @@ componentValues:
       absent is a no-op there, so a customer that never had the key is not touched in any way that matters. */}}
 {{-   $installerValues = include "selfservice-krateo.addUnsetPath" (list $installerValues "incident-provider.closedReason") -}}
 {{- end -}}
+{{/* incident-provider's two pod-security labels, written EMPTY (empty = the component writes no label): the customer's platform already sets the
+     enforce label on every namespace, and two writers of one label upgrade the release over and over. The child installer's schema declares both
+     keys from 0.3.1087 (componentValues.incident-provider.apply.recordsNamespacePodSecurity and .checks.namespacePodSecurity) and refuses them
+     below; there they are taken OUT, for the same reason as closedReason above. */}}
+{{- if not (semverCompare "<0.3.1087" $ck.installer.version) -}}
+{{-   $installerValues = replace "      createNamespace: false" "      createNamespace: false\n      namespacePodSecurity: \"\"\n    apply:\n      recordsNamespacePodSecurity: \"\"" $installerValues -}}
+{{- else -}}
+{{-   $installerValues = include "selfservice-krateo.addUnsetPath" (list $installerValues "incident-provider.apply.recordsNamespacePodSecurity") -}}
+{{-   $installerValues = include "selfservice-krateo.addUnsetPath" (list $installerValues "incident-provider.checks.namespacePodSecurity") -}}
+{{- end -}}
 {{/* How long a sign-in in the customer's platform lasts (platform key child-session-lifetime, never the CR): authn's requested lifetime of the
      certificate and of the session token. It goes INTO the authn: node when one is already written (a second authn: key would replace it), else
      it makes one. Unset writes nothing, so authn's own default applies. A customer's installer applies componentValues as a merge patch: a key
