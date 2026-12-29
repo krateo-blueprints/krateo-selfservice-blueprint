@@ -72,17 +72,17 @@
           "title": "Username",
           "description": "Login username; retained for records (the child portal admin login is always 'admin'). Required unless parent SSO is on.",
           "maxLength": 255,
-          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
         },
         "password": {
           "type": "string",
-          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
           "title": "Password (deprecated, refused)",
           "description": "Deprecated and refused on a new composition. A password in a composition is readable by anyone who can read the composition. The child admin's password is now generated into the Secret <instance>-admin-password in the tenant's namespace and synced into the child. A composition created before this change may still carry a value: it is read once, to carry that password over to the generated Secret so the current admin keeps signing in, and is never rendered again. Remove it from the composition afterwards."
         },
         "displayName": {
           "type": "string",
-          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
           "title": "Display name",
           "description": "Human-friendly name for the admin user (defaults to the username)."
         }
@@ -184,13 +184,13 @@
             },
             "llmGatewayUrl": {
               "type": "string",
-              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
               "title": "Parent broker URL",
               "description": "The parent platform's OpenAI-compatible LLM broker base URL, e.g. https://llm.example.com/v1. REQUIRED when enabled. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
             },
             "clientKey": {
               "type": "string",
-              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
               "title": "Per-tenant client key",
               "description": "The API key the child presents to the parent broker as the OpenAI Bearer token. Leave empty to have one generated and kept for the life of the tenant. Stored raw only inside the child; the parent keeps only its sha256 hash. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
             },
@@ -216,13 +216,13 @@
             },
             "keySecretName": {
               "type": "string",
-              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
               "title": "Child key Secret name (deprecated, ignored)",
               "description": "DEPRECATED and ignored, kept so existing compositions still validate. The child-side Secret holding the raw client key is always named llm-client-credential (data key `apiKey`) and is synced from the host Secret <instanceName>-llm-client, so the key is never written into the Vcluster spec."
             },
             "parentBrokerNamespace": {
               "type": "string",
-              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
               "title": "Parent broker namespace",
               "description": "Standalone installs only: namespace on the parent where the gateway's client-key Secret is created and platform ConfigMaps are read. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) it is ignored and the broker namespace is krateo-system. Default krateo-system."
             },
@@ -240,19 +240,19 @@
               "properties": {
                 "secretName": {
                   "type": "string",
-                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
                   "title": "Parent Secret name",
                   "description": "Name of the parent Secret holding the token. Empty disables the credential."
                 },
                 "secretNamespace": {
                   "type": "string",
-                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
                   "title": "Parent Secret namespace",
                   "description": "Namespace of the parent Secret. Empty = parentBrokerNamespace."
                 },
                 "secretKey": {
                   "type": "string",
-                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
                   "title": "Token key",
                   "description": "Data key in the parent Secret holding the token. Default token."
                 }
@@ -409,12 +409,12 @@
               "properties": {
                 "afterInactivity": {
                   "type": "string",
-                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
                   "description": "How long the child can be idle before its workloads are put to sleep, as a Go duration, for example 30m or 2h."
                 },
                 "schedule": {
                   "type": "string",
-                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
                   "description": "Cron schedule for when to put the child to sleep."
                 },
                 "wakeup": {
@@ -423,14 +423,14 @@
                   "properties": {
                     "schedule": {
                       "type": "string",
-                      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+                      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
                       "description": "Cron schedule for when to wake the child up."
                     }
                   }
                 },
                 "timezone": {
                   "type": "string",
-                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
                   "description": "IANA time zone for the schedules, for example Europe/Rome. Defaults to UTC."
                 },
                 "exclude": {
@@ -443,10 +443,10 @@
                       "properties": {
                         "labels": {
                           "type": "object",
-                          "propertyNames": {"pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"},
+                          "propertyNames": {"pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"},
                           "additionalProperties": {
                             "type": "string",
-                            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"
+                            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
                           },
                           "description": "Workloads carrying these labels are not put to sleep."
                         }
@@ -465,17 +465,17 @@
           "properties": {
             "domain": {
               "type": "string",
-              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
               "description": "External DNS domain for this child's per-tenant hostnames (<tenant>.<domain>). When set, the blueprint renders the Gateway/HTTPRoutes/Certificate and pins the frontend config.json to these hostnames. Empty = LB-IP auto-compute. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
             },
             "gatewayClassName": {
               "type": "string",
-              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
               "description": "Gateway API GatewayClass for the per-tenant browser edge. Default agentgateway. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
             },
             "clusterIssuer": {
               "type": "string",
-              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
               "description": "cert-manager ClusterIssuer for the per-tenant wildcard cert (ACME DNS-01). Required when domain is set. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
             }
           }
@@ -508,14 +508,14 @@
               "title": "Child admin group",
               "description": "The Keycloak group whose members may delete Compositions in the child after a step-up. Empty = the parent SSO instance group, else <instanceName>-admins.",
               "maxLength": 255,
-              "pattern": "^([^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*[^ \\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff][^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*)?$"
+              "pattern": "^([^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*[^ \\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff][^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*)?$"
             },
             "openstackProject": {
               "type": "string",
               "title": "OpenStack project",
               "description": "The Keystone project federated users of this tenant are provisioned into. Empty = instanceName.",
               "maxLength": 64,
-              "pattern": "^([^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*[^ \\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff][^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*)?$"
+              "pattern": "^([^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*[^ \\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff][^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*)?$"
             },
             "enabled": {
               "type": "boolean",
@@ -527,7 +527,7 @@
               "title": "Tenant username",
               "description": "The tenant's login username: the portal (basic-auth) user and the step-up (mfa) user. Empty = the krateo.io/tenant-username annotation on the composition's namespace, then childAdmin.username; if none resolves the render fails.",
               "maxLength": 255,
-              "pattern": "^[^<>&\"'$%!#?§,;:*~/\\\\|^=\\[\\]{}()`\\x00-\\x20\\x7f-\\x9f\u00a0\u1680\u180e\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff\ufffe\uffff]*$"
+              "pattern": "^[^<>&\"'$%!#?§,;:*~/\\\\|^=\\[\\]{}()`\\x00-\\x20\\x7f-\\x9f\u00a0\u1680\u180e\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*$"
             },
             "openstack": {
               "type": "object",
@@ -556,7 +556,7 @@
                     },
                     "networksNamespace": {
                       "type": "string",
-                      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+                      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
                       "title": "Networks namespace",
                       "description": "Namespace in the child that holds the platform networks, where readerGroups get read access. Empty = the federation chart's default (krateo-system)."
                     },
@@ -566,7 +566,7 @@
                       "description": "Groups that may read the platform networks. Empty = the tenant's own group, the one the step-up gate uses.",
                       "items": {
                         "type": "string",
-                        "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"
+                        "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
                       }
                     }
                   }
@@ -607,7 +607,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
           }
         },
         "podCIDRs": {
@@ -661,20 +661,20 @@
           "description": "Tenancy rules of the host namespace. No switch here: the platform key child-tenancy-tenants turns them on (with full isolation). Tenants are every namespace of the customer platform that is not one of the platform's own (platformNamespaces, the incident-provider namespaces and the service desk's); the label is for display and status only.",
           "additionalProperties": false,
           "properties": {
-            "tenantNamespaceLabel": {"type": "object", "additionalProperties": false, "properties": {"key": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"}, "value": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"}}},
-            "platformNamespaces": {"type": "array", "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"}},
-            "privateCIDRs": {"type": "array", "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"}},
+            "tenantNamespaceLabel": {"type": "object", "additionalProperties": false, "properties": {"key": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}, "value": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}}},
+            "platformNamespaces": {"type": "array", "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}},
+            "privateCIDRs": {"type": "array", "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}},
             "allowedCIDRs": {
               "type": "array",
-              "items": {"type": "object", "additionalProperties": false, "required": ["cidr", "ports"], "properties": {"cidr": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"}, "ports": {"type": "array", "minItems": 1, "items": {"type": "integer"}}}}
+              "items": {"type": "object", "additionalProperties": false, "required": ["cidr", "ports"], "properties": {"cidr": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}, "ports": {"type": "array", "minItems": 1, "items": {"type": "integer"}}}}
             },
             "telemetryCollector": {
               "type": "object", "additionalProperties": false,
-              "properties": {"namespace": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"}, "podLabels": {"type": "object", "propertyNames": {"pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"}, "additionalProperties": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"}}, "ports": {"type": "array", "items": {"type": "integer"}}}
+              "properties": {"namespace": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}, "podLabels": {"type": "object", "propertyNames": {"pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}, "additionalProperties": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}}, "ports": {"type": "array", "items": {"type": "integer"}}}
             },
             "modelGateway": {
               "type": "object", "additionalProperties": false,
-              "properties": {"enabled": {"type": "boolean"}, "names": {"type": "array", "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"}}, "port": {"type": "integer"}}
+              "properties": {"enabled": {"type": "boolean"}, "names": {"type": "array", "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}}, "port": {"type": "integer"}}
             }
           }
         },
@@ -684,7 +684,7 @@
           "properties": {
             "namespace": {
               "type": "string",
-              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
             },
             "name": {
               "type": "array",
@@ -692,7 +692,7 @@
               "description": "Gateway names: a list of the values of the pod label gateway.networking.k8s.io/gateway-name that tenant pods may reach. A one-gateway setup is a one-item list.",
               "items": {
                 "type": "string",
-                "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$",
+                "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
                 "minLength": 1
               }
             }
@@ -721,14 +721,14 @@
           "properties": {
             "namespace": {
               "type": "string",
-              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
             },
             "podLabels": {
               "type": "object",
-              "propertyNames": {"pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"},
+              "propertyNames": {"pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"},
               "additionalProperties": {
                 "type": "string",
-                "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff\ufffe\uffff]*$"
+                "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
               }
             },
             "port": {
