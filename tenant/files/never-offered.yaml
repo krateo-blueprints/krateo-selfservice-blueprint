@@ -17,6 +17,8 @@
 
 # OpenStack and its components
 - openstacks
+- openstacknetworks
+- openstackvolumes
 - aodhs
 - barbicans
 - blazars

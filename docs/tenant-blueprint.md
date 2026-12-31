@@ -36,6 +36,7 @@ platform that shows reports puts it in the record's `status.reports`; on any oth
 
 Register the blueprints meant for teams in the namespace `krateo-catalog`; what is registered elsewhere can't be given. If a blueprint leaves it later, its
 teams go on without it: they stop creating and changing orders of that kind, and the ConfigMap `team-members` names it under `notOffered`.
+If the definition is created again, its teams can read but not order that kind for a short time, until the platform has read it and the team is reconciled.
 
 Give a team blueprints whose resources all stay inside the order's namespace: those are the ones its quota counts. The blueprint's
 `krateo.io/creates` annotation and a render of its chart show what it creates.
@@ -48,6 +49,8 @@ names the kind under `noLongerGiven`. What runs keeps running until an administr
 
 Some services can only be ordered by the platform's administrators: the platform's own kinds, account blueprints, and OpenStack with its components. The form
 refuses them, and a team that already has one loses every right on it, reading too. The list is `files/never-offered.yaml` in the chart; no order can change it.
+The list also holds general names, such as `redis`, `mariadbs`, `memcacheds` and `rabbitmqs`. These names are reserved for OpenStack's components; a blueprint of your own with the same kind name can't be
+given to a team.
 
 ## Removing a person
 

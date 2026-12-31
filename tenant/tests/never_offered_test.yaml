@@ -46,6 +46,14 @@ tests:
     set: {team: red, services: [openstacks]}
     template: report.yaml
     asserts: [{failedTemplate: {errorPattern: "openstacks: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses openstacknetworks
+    set: {team: red, services: [openstacknetworks]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "openstacknetworks: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses openstackvolumes
+    set: {team: red, services: [openstackvolumes]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "openstackvolumes: This service can only be ordered by the platform's administrators"}}]
   - it: refuses aodhs
     set: {team: red, services: [aodhs]}
     template: report.yaml
