@@ -60,7 +60,7 @@ tests:
     set: {enabled: true, releaseLevel: "urn:none"}
     template: templates/validate.yaml
     asserts:
-      - failedTemplate: {errorPattern: 'is not a key of levels'}
+      - failedTemplate: {errorPattern: 'releaseLevel must be one of the keys of levels'}
   - it: the namespace of the records is refused as the program's own
     set: {enabled: true, recordNamespace: gate-writer}
     template: templates/validate.yaml

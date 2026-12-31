@@ -29,7 +29,7 @@ app.kubernetes.io/part-of: krateo-blueprint-rollout
 {{- $k := .Values.releaseLevel -}}
 {{- if and (not $k) (eq (len .Values.levels) 1) -}}{{- $k = first (keys .Values.levels) -}}{{- end -}}
 {{- if not $k -}}{{- fail "gate-writer: levels has more than one entry: name in releaseLevel the one a person needs to write a release" -}}{{- end -}}
-{{- if not (hasKey .Values.levels $k) -}}{{- fail (printf "gate-writer: releaseLevel %q is not a key of levels" $k) -}}{{- end -}}
+{{- if not (hasKey .Values.levels $k) -}}{{- fail "gate-writer: releaseLevel must be one of the keys of levels" -}}{{- end -}}
 {{- get .Values.levels $k | toJson -}}
 {{- end -}}
 
