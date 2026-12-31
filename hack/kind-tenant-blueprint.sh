@@ -88,6 +88,7 @@ spec:
     spec:
       terminationGracePeriodSeconds: 0
       containers: [{name: c, image: \"$busybox\", command: [sleep, \"36000\"], resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 50m, memory: 32Mi}}}]"
+sed 's/^version: .*/version: 0.0.2/' "$work/src/webshop/Chart.yaml" > "$work/v2" && cp "$work/v2" "$work/src/webshop/Chart.yaml" && helm package "$work/src/webshop" -d "$srv" >/dev/null || die "webshop 0.0.2"
 small notepad 'apiVersion: v1
 kind: ConfigMap
 metadata: {name: {{ .Release.Name }}-note}'
@@ -238,26 +239,22 @@ poll 300 K -n team-red get deployment -l app --no-headers || true
 K -n team-red wait webshops.composition.krateo.io shop --for=condition=Ready --timeout=300s >/dev/null 2>&1 || echo "note: the webshop is not Ready (its quota allows 1 of 3 pods)"
 
 step "only blueprints of krateo-catalog can be given"
-message() { K -n krateo-system get tenants.composition.krateo.io "$1" -o jsonpath='{.status.conditions[*].message}'; }
-says() { case "$(message "$1")" in *"$2"*) return 0;; *) return 1;; esac; }
 [ "$(can list compositiondefinitions.core.krateo.io -n krateo-catalog)" = yes ] && [ "$(can create compositiondefinitions.core.krateo.io -n krateo-catalog)" = no ] && ok "the Tenant's operator may read the definitions of krateo-catalog and may not create one" || bad "rights on definitions: list $(can list compositiondefinitions.core.krateo.io -n krateo-catalog), create $(can create compositiondefinitions.core.krateo.io -n krateo-catalog)"
-tenant plain plain '[{"name":"ann"}]' '["ledgers","notepads"]' | K apply -f - >/dev/null || bad "team plain"
-poll 300 says plain "isn't registered in the namespace krateo-catalog" && ! K get namespace team-plain >/dev/null 2>&1 && ok "a team whose form names a blueprint registered elsewhere isn't created, and its status says why" || bad "plain says: $(message plain)"
-tenant plain plain '[{"name":"ann"}]' '["notepads","scraps"]' | K apply -f - >/dev/null || bad "team plain"
-poll 600 is_subjects plain ann && ready plain && ok "with the form corrected the team is created" || { bad "plain is not Ready"; cdiag plain; }
+notoffered() { [ "$(K -n team-plain get configmap team-members -o jsonpath='{.data.notOffered}' | tr '\n' ,)" = "$1" ]; }
+tenant plain plain '[{"name":"ann"}]' '["ledgers","notepads","scraps"]' | K apply -f - >/dev/null || bad "team plain"
+poll 600 is_subjects plain ann && ready plain && notoffered ledgers && ok "a name registered elsewhere is shown as not offered; the team is Ready with the rest of its form" || { bad "plain: $(K -n team-plain get configmap team-members -o jsonpath='{.data}')"; cdiag plain; }
 refused "ann is refused a ledger in team-plain" ann Ledger ledgers team-plain
 allowed "control: ann creates a notepad in team-plain" ann Notepad pad team-plain
 allowed "control: ann creates a scrap in team-plain" ann Scrap one team-plain
 K -n krateo-catalog delete compositiondefinitions.core.krateo.io scrap --timeout=300s >/dev/null || bad "definition scrap not deleted"
-gone_scrap() { [ "$(K -n team-plain get configmap team-members -o jsonpath='{.data.notOffered}')" = scraps ]; }
-poll 900 gone_scrap && ready plain && [ "$(K -n team-plain get role team-member -o jsonpath='{.rules[0].resources}')" = '["notepads"]' ] && ok "a blueprint that leaves krateo-catalog is named as not offered; the team stays Ready" || { bad "after scrap left: $(K -n team-plain get configmap team-members -o jsonpath='{.data}')"; cdiag plain; }
+poll 900 notoffered ledgers,scraps && ready plain && [ "$(K -n team-plain get role team-member -o jsonpath='{.rules[0].resources}')" = '["notepads"]' ] && ok "a blueprint that leaves krateo-catalog is named as not offered; the team stays Ready" || { bad "after scrap left: $(K -n team-plain get configmap team-members -o jsonpath='{.data}')"; cdiag plain; }
 allowed "and ann goes on with what is still offered" ann Notepad pad-after team-plain
 K -n team-plain create service loadbalancer lb --tcp=80 >"$work/lb.txt" 2>&1 && bad "a load balancer was accepted" || case "$(cat "$work/lb.txt")" in *"exceeded quota: team"*loadbalancers*) ok "no load balancer: exceeded quota";; *) bad "load balancer: $(cat "$work/lb.txt")";; esac
 K -n team-plain create service nodeport np --tcp=80 >"$work/np.txt" 2>&1 && bad "a node port was accepted" || case "$(cat "$work/np.txt")" in *"exceeded quota: team"*nodeports*) ok "no node port: exceeded quota";; *) bad "node port: $(cat "$work/np.txt")";; esac
 printf '{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"name":"big","namespace":"team-plain"},"spec":{"accessModes":["ReadWriteOnce"],"resources":{"requests":{"storage":"21Gi"}}}}' | K create -f - >"$work/pvc.txt" 2>&1 && bad "21 Gi of storage were accepted" || case "$(cat "$work/pvc.txt")" in *"exceeded quota: team"*requests.storage*) ok "no more storage than the quota: exceeded quota";; *) bad "storage: $(cat "$work/pvc.txt")";; esac
 K -n team-plain create service clusterip plain --tcp=80 >/dev/null && ok "control: an ordinary Service is accepted" || bad "an ordinary Service was refused"
 printf '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"tenant-ann-old","labels":{"identity.krateo.io/access":"none"},"annotations":{"krateo.io/tenant-username":"ann"}}}' | K create -f - >/dev/null || bad "the closed namespace"
-poll 900 is_subjects plain "" && [ "$(K -n team-plain get configmap team-members -o jsonpath='{.data.accessClosed}')" = ann ] && ok "one closed namespace of a person closes the name, although another one is open" || bad "plain subjects: '$(subjects plain)'"
+poll 900 is_subjects plain "" && [ "$(K -n team-plain get configmap team-members -o jsonpath='{.data.accessClosed}')" = ann ] && ok "one closed namespace of a person closes the name, although another one is open and the form still holds a wrong service name" || bad "plain subjects: '$(subjects plain)'"
 K delete namespace tenant-ann-old --wait=true --timeout=300s >/dev/null; poll 900 is_subjects red ann || bad "ann did not come back in red"
 K -n krateo-system delete tenants.composition.krateo.io plain --timeout=400s >/dev/null || bad "team plain not deleted"
 
@@ -308,6 +305,44 @@ print(" ".join(sorted(i["metadata"].get("namespace","-")+"/"+i["metadata"]["name
 [ "$left" = "tenant-ann/tenant-composition-rolebinding tenant-dee/tenant-composition-rolebinding" ] && ok "ann and dee keep only their personal bindings" || bad "bindings naming ann or dee: $left"
 [ "$(K -n team-blue get namespace/team-blue role/team-member rolebinding/team-member resourcequota/team -o jsonpath='{.items[*].metadata.uid}')" = "$bluebefore" ] && [ -n "$bluebefore" ] && ok "team blue's objects are the same ones" || bad "team blue changed"
 allowed "bob still creates in team-blue" bob Notepad pad2 team-blue
+
+step "the blueprint's own record changes under a team with a running order: a new version, then a status that is empty for a moment"
+tenant late late '[{"name":"bob"}]' '["webshops"]' | K apply -f - >/dev/null || bad "team late"
+poll 600 is_subjects late bob && ready late || { bad "team late is not Ready"; cdiag late; }
+allowed "bob creates a webshop in team-late" bob Webshop shop-l team-late
+poll 300 K -n team-late wait --for=condition=Available deployment --all --timeout=5s || bad "the webshop of team-late does not run"
+running() { K -n team-late get webshops.composition.krateo.io/shop-l -o jsonpath='{.metadata.uid} '; K -n team-late get deployment,pods -o jsonpath='{.items[*].metadata.uid} {.items[*].status.containerStatuses[*].restartCount}'; }
+right() { K -n team-late get role team-member -o json | python3 -I -c 'import sys,json
+print("yes" if any("webshops" in r["resources"] and "create" in r["verbs"] for r in json.load(sys.stdin)["rules"]) else "no")'; }
+watch_right() { while [ ! -f "$work/watch.end" ]; do echo "$(date +%s) $(right 2>/dev/null)"; sleep 1; done > "$1"; }
+lost() { python3 -I -c 'import sys
+rows=[l.split() for l in open(sys.argv[1])]; rows=[(int(r[0]),r[1]) for r in rows if len(r)==2]
+away=[t for t,s in rows if s=="no"]; back=[t for t,s in rows if s=="yes" and away and t>away[-1]]
+print("%d readings, right away in %d of them%s" % (len(rows), len(away), "" if not away else ", for about %d s" % ((back[0] if back else rows[-1][0])-away[0])))' "$1"; }
+watching() { rm -f "$work/watch.end"; watch_right "$1" & watcher=$!; }
+watched() { touch "$work/watch.end"; wait "$watcher"; [ "$(grep -c yes "$1")" -ge 20 ] || bad "the right was not watched: $(wc -l < "$1") readings"; }
+touched() { K -n krateo-system patch tenants.composition.krateo.io late --type merge -p "{\"spec\":{\"quota\":{\"pods\":$1}}}" >/dev/null || bad "edit of team late"; poll 600 sh -c "[ \"\$(kubectl --kubeconfig $vkc -n team-late get resourcequota team -o jsonpath='{.spec.hard.pods}')\" = $1 ]" || bad "team late was not reconciled"; }
+before="$(running)"; [ "$(echo "$before" | wc -w)" -ge 3 ] || bad "the running order was not read: $before"
+watching "$work/watch1"
+K -n krateo-catalog patch compositiondefinitions.core.krateo.io webshop --type merge -p "{\"spec\":{\"chart\":{\"url\":\"http://$gw:8099/webshop-0.0.2.tgz\",\"version\":\"0.0.2\"}}}" >/dev/null || bad "webshop 0.0.2"
+touched 11   # the team is reconciled while the definition changes
+new_version() { [ "$(K -n krateo-catalog get compositiondefinitions.core.krateo.io webshop -o jsonpath='{.status.apiVersion}')" = composition.krateo.io/v0-0-2 ] && K -n krateo-catalog wait compositiondefinitions.core.krateo.io webshop --for=condition=Ready --timeout=5s; }
+poll 600 new_version || bad "the definition did not reach 0.0.2"
+touched 12; sleep 60; watched "$work/watch1"; echo "  new version: $(lost "$work/watch1")"
+[ "$(right)" = yes ] && ! grep -q ' no$' "$work/watch1" && ok "a new version of the blueprint: the team's right was there in every reading" || bad "a new version: $(lost "$work/watch1")"
+[ "$(running)" = "$before" ] && ok "the running order is the same: object, deployment, pod, no restart" || bad "the running order changed: before $before, after $(running)"
+APIV=composition.krateo.io/v0-0-2
+allowed "bob creates a webshop of the new version" bob Webshop shop-l2 team-late
+APIV=composition.krateo.io/v0-0-1
+poll 300 sh -c "[ \"\$(kubectl --kubeconfig $vkc -n team-late get deployment --no-headers | wc -l | tr -d ' ')\" = 2 ] && kubectl --kubeconfig $vkc -n team-late wait --for=condition=Available deployment --all --timeout=5s" || bad "the two webshops of team-late do not run"
+before="$(running)"; watching "$work/watch2"; sleep 25
+K -n krateo-catalog patch compositiondefinitions.core.krateo.io webshop --subresource=status --type merge -p '{"status":{"apiVersion":null,"resource":null}}' >/dev/null && ok "the definition's status is emptied" || bad "the status could not be emptied"
+touched 13
+poll 1200 sh -c "[ -n \"\$(kubectl --kubeconfig $vkc -n krateo-catalog get compositiondefinitions.core.krateo.io webshop -o jsonpath='{.status.resource}')\" ]" || bad "the platform did not fill the status again"
+back() { [ "$(right)" = yes ]; }
+poll 1200 back && ok "after an empty status the team has its right again, without an edit" || bad "the right did not come back"
+sleep 5; watched "$work/watch2"; echo "  empty status: $(lost "$work/watch2")"
+[ "$(running)" = "$before" ] && ok "and the running orders are the same" || bad "a running order changed: before $before, after $(running)"
 
 echo; echo "versions: vcluster $vcv, core-provider $cpv (cdcRBACPolicy Deny), kyverno chart 3.9.2"
 rows_check "$0"

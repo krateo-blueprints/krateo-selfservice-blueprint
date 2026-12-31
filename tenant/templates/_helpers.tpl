@@ -34,22 +34,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{/*
 The services. "offered" may be given: the kind's CompositionDefinition is in the namespace krateo-catalog, where an administrator registers the
-blueprints meant for teams, and has been read by the platform (status). A name that is not there is refused, with one exception: a kind this team already
-had, whose definition has left the namespace since, is "notOffered". It gives no right to create, and the rest of the team goes on. Without a cluster
-(helm template) nothing can be looked up: every name is "notOffered". A name that is no kind is refused, and so are kinds that are never given, wherever
-they are registered (the same list as in values.schema.json: tests/check_refused_kinds.py).
+blueprints meant for teams, and has been read by the platform (status). Every other name is "notOffered" and gives no right. A name that is no kind is
+refused, and so are kinds that are never given, wherever they are registered (the same list as in values.schema.json: tests/check_refused_kinds.py).
 */}}
 {{- define "tenant.services" -}}
 {{- $catalog := dict -}}
-{{- $had := dict -}}
-{{- range $rule := ((lookup "rbac.authorization.k8s.io/v1" "Role" (include "tenant.namespace" .) "team-member") | default dict).rules | default list -}}
-{{- range $r := $rule.resources -}}
-{{- $_ := set $had $r true -}}
-{{- end -}}
-{{- end -}}
-{{- $cluster := false -}}
 {{- range $ns := ((lookup "v1" "Namespace" "" "") | default dict).items | default list -}}
-{{- $cluster = true -}}
 {{- if eq $ns.metadata.name "krateo-catalog" -}}
 {{- range $d := ((lookup "core.krateo.io/v1alpha1" "CompositionDefinition" "krateo-catalog" "") | default dict).items | default list -}}
 {{- $status := $d.status | default dict -}}
@@ -70,8 +60,6 @@ they are registered (the same list as in values.schema.json: tests/check_refused
 {{- end -}}
 {{- if hasKey $catalog $s -}}
 {{- $offered = append $offered $s -}}
-{{- else if and $cluster (not (hasKey $had $s)) -}}
-{{- fail "services names a blueprint that isn't registered in the namespace krateo-catalog, so it can't be given to a team: register it there, or correct the name in the form" -}}
 {{- else -}}
 {{- $notOffered = append $notOffered $s -}}
 {{- end -}}

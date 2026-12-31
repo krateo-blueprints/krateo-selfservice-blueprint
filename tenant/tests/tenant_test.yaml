@@ -98,7 +98,7 @@ tests:
     template: quota.yaml
     asserts:
       - failedTemplate: {errorPattern: "reserved by the platform"}
-  - it: gives a blueprint registered in the catalogue namespace
+  - it: gives only a blueprint registered in the catalogue namespace
     kubernetesProvider:
       scheme:
         "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
@@ -111,14 +111,14 @@ tests:
         - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: other, namespace: krateo-catalog}, status: {apiVersion: other.example/v1, resource: others}}
     set:
       team: red
-      services: [webapps]
+      services: [authns, webapps, pendings, others]
     template: access.yaml
     asserts:
-      - equal: {path: data.notOffered, value: ""}
+      - equal: {path: data.notOffered, value: "authns\nothers\npendings"}
         documentIndex: 0
       - equal: {path: "rules", value: [{apiGroups: [composition.krateo.io], resources: [webapps], verbs: [get, list, watch, create, update, patch, delete]}]}
         documentIndex: 1
-  - it: refuses a kind registered elsewhere
+  - it: a wrong service name does not keep a closed person's access
     kubernetesProvider:
       scheme:
         "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
@@ -126,49 +126,25 @@ tests:
       objects:
         - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
         - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
-        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: authn, namespace: krateo-system}, status: {apiVersion: composition.krateo.io/v0-81-0, resource: authns}}
-        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: pending, namespace: krateo-catalog}}
-        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: other, namespace: krateo-catalog}, status: {apiVersion: other.example/v1, resource: others}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-ann, annotations: {krateo.io/tenant-username: ann}}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-bo, labels: {identity.krateo.io/access: none}, annotations: {krateo.io/tenant-username: bo}}}
     set:
       team: red
-      services: [authns, webapps]
+      members: [{name: ann}, {name: bo}]
+      services: [webapps, webappz]
     template: access.yaml
     asserts:
-      - failedTemplate: {errorPattern: "isn't registered in the namespace krateo-catalog"}
-  - it: refuses a definition the platform has not read yet
-    kubernetesProvider:
-      scheme:
-        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
-        "core.krateo.io/v1alpha1/CompositionDefinition": {gvr: {group: core.krateo.io, version: v1alpha1, resource: compositiondefinitions}, namespaced: true}
-      objects:
-        - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
-        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
-        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: authn, namespace: krateo-system}, status: {apiVersion: composition.krateo.io/v0-81-0, resource: authns}}
-        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: pending, namespace: krateo-catalog}}
-        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: other, namespace: krateo-catalog}, status: {apiVersion: other.example/v1, resource: others}}
-    set:
-      team: red
-      services: [pendings]
-    template: access.yaml
-    asserts:
-      - failedTemplate: {errorPattern: "isn't registered in the namespace krateo-catalog"}
-  - it: refuses a definition of another group
-    kubernetesProvider:
-      scheme:
-        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
-        "core.krateo.io/v1alpha1/CompositionDefinition": {gvr: {group: core.krateo.io, version: v1alpha1, resource: compositiondefinitions}, namespaced: true}
-      objects:
-        - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
-        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
-        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: authn, namespace: krateo-system}, status: {apiVersion: composition.krateo.io/v0-81-0, resource: authns}}
-        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: pending, namespace: krateo-catalog}}
-        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: other, namespace: krateo-catalog}, status: {apiVersion: other.example/v1, resource: others}}
-    set:
-      team: red
-      services: [others]
-    template: access.yaml
-    asserts:
-      - failedTemplate: {errorPattern: "isn't registered in the namespace krateo-catalog"}
+      - hasDocuments: {count: 3}
+      - equal: {path: data.notOffered, value: webappz}
+        documentIndex: 0
+      - equal: {path: data.accessClosed, value: bo}
+        documentIndex: 0
+      - equal: {path: "rules[0].resources", value: [webapps]}
+        documentIndex: 1
+      - equal:
+          path: subjects
+          value: [{kind: User, apiGroup: rbac.authorization.k8s.io, name: ann}]
+        documentIndex: 2
   - it: goes on when the blueprint of a team that had it leaves the catalogue namespace
     kubernetesProvider:
       scheme:
@@ -196,7 +172,7 @@ tests:
         documentIndex: 1
       - equal: {path: "rules[1]", value: {apiGroups: [composition.krateo.io], resources: [databases], verbs: [get, list, watch]}}
         documentIndex: 1
-  - it: renders without a cluster and gives nothing
+  - it: gives nothing when there is no catalogue namespace
     set:
       team: red
       services: [webapps]

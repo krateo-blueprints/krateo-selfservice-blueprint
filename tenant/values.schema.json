@@ -57,7 +57,7 @@
       "title": "Services",
       "default": [],
       "maxItems": 50,
-      "description": "Blueprints the members may create in the team's namespace, named by the plural of their kind (for example webapps). Only blueprints registered in the namespace krateo-catalog can be given; another name is refused. Empty: they can create none. Removing one stops new and changed requests; what runs stays until it is deleted.",
+      "description": "Blueprints the members may create in the team's namespace, named by the plural of their kind (for example webapps). Only blueprints registered in the namespace krateo-catalog can be given; another name gives nothing and is listed under notOffered in the ConfigMap team-members. Empty: they can create none. Removing one stops new and changed requests; what runs stays until it is deleted.",
       "items": {
         "type": "string",
         "minLength": 1,

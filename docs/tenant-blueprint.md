@@ -9,7 +9,7 @@ team's own namespace, and nothing else. The limit is a Kubernetes Role, so it ho
 |---|---|
 | `team` | The team's name. Its namespace is `team-<team>`. It can't be changed, can't start with `x-` or contain `-x-`, and the namespace must not exist yet. |
 | `members` | `[{name: <user name>}]`. May be empty. |
-| `services` | Resource plurals of composition kinds (group `composition.krateo.io`), for example `webapps`. Only a blueprint whose CompositionDefinition is in the namespace `krateo-catalog` can be given; the team isn't created or changed while the form names another one, and its status says why. May be empty: nothing can be created. Never `*`. |
+| `services` | Resource plurals of composition kinds (group `composition.krateo.io`), for example `webapps`. Only a blueprint whose CompositionDefinition is in the namespace `krateo-catalog` is given; any other name gives nothing and stands under `notOffered` in the ConfigMap `team-members`, while the rest of the form still applies. May be empty: nothing can be created. Never `*`. |
 | `quota` | The namespace's ResourceQuota: pods, CPU and memory requests and limits, volume claims and their total size, Services, and how many of them may be load balancers or use node ports (none by default). |
 
 ## What it creates
@@ -32,6 +32,9 @@ teams go on without it: they stop creating and changing orders of that kind, and
 
 Give a team blueprints whose resources all stay inside the order's namespace: those are the ones its quota counts. The blueprint's
 `krateo.io/creates` annotation and a render of its chart show what it creates.
+
+A service whose form lets people choose the program lets the team run programs of its own, within its quota and the namespace's Pod Security level. Give it
+only to teams that may do that.
 
 Taking a service away stops the members from creating, changing and deleting orders of that kind; they can still read them, and the ConfigMap
 names the kind under `noLongerGiven`. What runs keeps running until an administrator deletes it. Deleting the team deletes its namespace and everything in it.
