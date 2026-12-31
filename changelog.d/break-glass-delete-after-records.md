@@ -1,2 +1,0 @@
-### Changed
-- **While the break-glass audit records are on, a grant is deleted only after it has ended and its records are accepted.** The grant policy now also judges a deletion when `controller.audit.endpoint` is set: the grant must be `Denied`, `Revoked` or `Expired`, and every step it went through must be in `status.audit.recorded`. To end an access, revoke the grant: that works at any time, also while the collector cannot be reached. Removing the package is not held up. With no endpoint nothing changes.

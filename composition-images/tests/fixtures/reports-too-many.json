@@ -1,0 +1,105 @@
+{
+ "reports": {
+  "kind": "ConfigMapList",
+  "items": [
+   {
+    "metadata": {
+     "name": "r7",
+     "labels": {
+      "krateo.io/composition-report": "k7",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": {
+     "state": "none",
+     "message": "",
+     "notHeld": ""
+    }
+   },
+   {
+    "metadata": {
+     "name": "r3",
+     "labels": {
+      "krateo.io/composition-report": "k3",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": {
+     "state": "none",
+     "message": "",
+     "notHeld": ""
+    }
+   },
+   {
+    "metadata": {
+     "name": "r1",
+     "labels": {
+      "krateo.io/composition-report": "k1",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": {
+     "state": "none",
+     "message": "",
+     "notHeld": ""
+    }
+   },
+   {
+    "metadata": {
+     "name": "r6",
+     "labels": {
+      "krateo.io/composition-report": "k6",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": {
+     "state": "none",
+     "message": "",
+     "notHeld": ""
+    }
+   },
+   {
+    "metadata": {
+     "name": "r2",
+     "labels": {
+      "krateo.io/composition-report": "k2",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": {
+     "state": "none",
+     "message": "",
+     "notHeld": ""
+    }
+   },
+   {
+    "metadata": {
+     "name": "r5",
+     "labels": {
+      "krateo.io/composition-report": "k5",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": {
+     "state": "none",
+     "message": "",
+     "notHeld": ""
+    }
+   },
+   {
+    "metadata": {
+     "name": "r4",
+     "labels": {
+      "krateo.io/composition-report": "k4",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": {
+     "state": "none",
+     "message": "",
+     "notHeld": ""
+    }
+   }
+  ]
+ }
+}

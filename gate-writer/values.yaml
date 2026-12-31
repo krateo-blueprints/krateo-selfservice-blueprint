@@ -26,6 +26,10 @@ levels:
     acr: gold
     group: krateo:loa:2
 
+# The level (a key of levels) a person needs to write the ConfigMap gate-writer-releases, where one entry lifts a gate or every gate. Empty: the only
+# entry of levels; with more than one the chart refuses to render until it is named.
+releaseLevel: ""
+
 # The groups whose members the gate lets through WITHOUT the confirmation (the level group), besides every user whose name starts with "system:"
 # (machines). Every group listed here passes every gate unconfirmed. Default: system:masters. An explicit empty list ([]) exempts no group: only the
 # "system:" users pass. This is a different list from the ones that decide who owns or administers something. No quote, backslash, space or * in a name.

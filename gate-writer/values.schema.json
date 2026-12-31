@@ -72,6 +72,10 @@
         }
       }
     },
+    "releaseLevel": {
+      "type": "string",
+      "maxLength": 253
+    },
     "exemptGroups": {
       "type": "array",
       "maxItems": 50,

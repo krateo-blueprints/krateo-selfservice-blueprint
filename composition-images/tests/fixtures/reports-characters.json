@@ -1,0 +1,21 @@
+{
+ "reports": {
+  "kind": "ConfigMapList",
+  "items": [
+   {
+    "metadata": {
+     "name": "a",
+     "labels": {
+      "krateo.io/composition-report": "tags",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": {
+     "state": "requested\n",
+     "message": "a\tb\u0000\u001b[31mred\u007f\u0085 \u202egnp\u2066x\u2069 \u2028<b>${ .spec }</b> caff\u00e8 \ud83d\ude00\n",
+     "notHeld": "k\u0007ey: re\u202eason\r\n\u0001\u0002\nfoo: \"{}\\"
+    }
+   }
+  ]
+ }
+}

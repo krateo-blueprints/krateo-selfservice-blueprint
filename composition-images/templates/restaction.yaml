@@ -1,8 +1,9 @@
 {{- /*
-Lists the images the pods of ONE composition are running, so the composition's status can carry them
-(status.runningImages, declared by the CompositionDefinition's statusDataTemplate).
+Reads, for ONE composition, what its status should say that the chart alone cannot (declared by the CompositionDefinition's
+statusDataTemplate, docs/composition-images.md): stage `images`, the images its pods are running (status.runningImages), and stage
+`reports`, the small reports its blueprint wrote (status.reports). A definition has one apiRef, so both live here.
 
-Which pods: those whose pod template carries krateo.io/composition-id equal to the composition's UID. The blueprint
+STAGE images. Which pods: those whose pod template carries krateo.io/composition-id equal to the composition's UID. The blueprint
 contract requires that label on every pod template, with the value of global.compositionId (the UID Krateo injects into
 the values of every composition), because the label Krateo's post-renderer stamps goes on the rendered objects only,
 not on their pod templates. The release name is not usable: it is the composition name plus a hash of the UID.
@@ -20,7 +21,21 @@ The filter:
     byte-identical for equal input: core-provider projects the apiRef on every reconcile, and an unordered list would
     write the status each time.
 The value is a JSON array of strings under `images`; the statusDataTemplate expression is ${ .api.images }.
-continueOnError: a failed read leaves the previous value in place and lists the field in status.unrefreshedFields.
+continueOnError, on both stages: a failed read leaves the previous value in place and lists the field in
+status.unrefreshedFields (the expressions end in `// empty`: without it a missing stage would write null and drop the
+value). The stages do not depend on each other, so one failing leaves the other's field refreshed.
+
+STAGE reports. Which ConfigMaps: those in the composition's namespace that carry BOTH krateo.io/composition-id with its
+UID (Krateo's post-renderer stamps it on every rendered object) and krateo.io/composition-report, whose value is the
+kind of the report. Keys read: state, message, notHeld (one `<key>: <reason>` a line, split on the first ": "). Every other key
+is ignored. The text comes from a namespace the platform does not control, so:
+  - control characters, line separators and bidirectional overrides are dropped (a tab or a line break inside a text
+    becomes a space); the result is plain strings, never markup and never an expression;
+  - everything is bounded, and cut before it is processed, so a 1 MiB ConfigMap costs no more than a small one: 5
+    reports, 20 entries each, 40/300/100/200 characters for state/message/key/reason. A report that lost something says
+    truncated: true and a cut text ends in "…"; reports beyond the fifth are counted in `omitted`.
+The bounds are only here, not in the field's schema: a schema bound the filter outgrew would make the API server refuse
+the WHOLE status write. Sorted by kind, then by ConfigMap name, for byte-identical output.
 */}}
 apiVersion: templates.krateo.io/v1
 kind: RESTAction
@@ -40,3 +55,38 @@ spec:
         | .[:{{ .Values.maxImages }}]
       continueOnError: true
       errorKey: imagesError
+    - name: reports
+      path: '${ "/api/v1/namespaces/" + (.compositionNamespace // "") + "/configmaps?labelSelector=krateo.io%2Fcomposition-id%3D" + (.compositionId // "") + "%2Ckrateo.io%2Fcomposition-report" }'
+      filter: |
+        def clean:
+          explode
+          | map(if . == 9 or . == 10 then 32 else . end)
+          | map(select((. < 32 or (. >= 127 and . <= 159) or (. >= 8232 and . <= 8238) or (. >= 8294 and . <= 8297)) | not))
+          | implode | sub("^ +"; "") | sub(" +$"; "");
+        def text($max):
+          {cut: (length > 4 * $max), value: (.[:4 * $max] | clean)}
+          | if .cut or (.value | length) > $max then {cut: true, value: (.value[:$max - 1] + "…")} else . end;
+        def entry:
+          split(": ") as $p
+          | (if ($p | length) > 1 then {key: $p[0], reason: ($p[1:] | join(": "))} else {key: "", reason: .} end)
+          | {key: (.key | text(100)), reason: (.reason | text(200))};
+        def report:
+          (.data // {}) as $d
+          | ($d.state // "" | text(40)) as $state
+          | ($d.message // "" | text(300)) as $message
+          | ($d.notHeld // "") as $held
+          | [$held[:16000] | split("\n")[] | clean | select(. != "")] as $lines
+          | ($lines[:20] | map(entry)) as $entries
+          | {
+              kind: .metadata.labels["krateo.io/composition-report"],
+              state: $state.value,
+              message: $message.value,
+              notHeld: ($entries | map({key: .key.value, reason: .reason.value})),
+              truncated: ($state.cut or $message.cut or ($held | length) > 16000 or ($lines | length) > 20 or ($entries | any(.key.cut or .reason.cut)))
+            };
+        [(.reports.items // [])[]
+          | select(.metadata.deletionTimestamp == null and (.metadata.labels["krateo.io/composition-report"] // "") != "")]
+        | sort_by([.metadata.labels["krateo.io/composition-report"], .metadata.name])
+        | {items: (.[:5] | map(report)), omitted: ([length - 5, 0] | max)}
+      continueOnError: true
+      errorKey: reportsError

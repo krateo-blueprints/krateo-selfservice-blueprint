@@ -14,6 +14,9 @@
 {{- if lt $rd $ct }}
 {{- fail "gate-writer: roundDeadline must be at least clientTimeout: a round has to be able to outlast one call" }}
 {{- end }}
+{{- if eq .Release.Namespace .Values.recordNamespace }}
+{{- fail "gate-writer: install it in a namespace of its own, not in recordNamespace: the approvers write the ConfigMaps there" }}
+{{- end }}
 {{- if not .Values.levels }}
 {{- fail "gate-writer: levels is empty; set the platform's step-up levels (the same map as blueprint-rollout's gatedActions.levels)" }}
 {{- end }}
@@ -22,6 +25,7 @@
 {{- fail "gate-writer: every entry of levels needs an acr and a group, written without quotes, backslash, semicolon or space" }}
 {{- end }}
 {{- end }}
+{{- $_ := include "gate-writer.releaseLevel" . }}
 {{- range .Values.exemptGroups }}
 {{- if or (not (kindIs "string" .)) (eq . "") (regexMatch "['\"\\\\*\\s]" .) }}
 {{- fail "gate-writer: every entry of exemptGroups needs at least one character and no quote, backslash, space or *" }}

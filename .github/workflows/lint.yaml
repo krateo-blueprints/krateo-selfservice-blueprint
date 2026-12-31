@@ -957,10 +957,15 @@ jobs:
                   for r in d["rules"]:
                       assert "*" not in r.get("verbs", []) and "*" not in r.get("resources", []), r
                       assert not (set(r["verbs"]) & {"create", "delete", "deletecollection", "patch"}) or r["resources"] == ["events"], r
-          slots = [d["metadata"]["name"] for d in docs if d["kind"] == "ValidatingAdmissionPolicy"]
-          assert slots == ["krateo-bp-gate-slot-0%d" % i for i in (1, 2, 3)], slots
+          policies = sorted(d["metadata"]["name"] for d in docs if d["kind"] == "ValidatingAdmissionPolicy")
+          assert policies == ["krateo-bp-gate-slot-0%d" % i for i in (1, 2, 3)] + ["krateo-gate-releases-level"], policies
           PY
           grep -q 'SlotPrefix = "krateo-bp-gate-slot-"' platform-writers/internal/gatewriter/build.go
+          # the exact list: every role of the program and the check, their holders, the names of the admission objects; it plants its own faults
+          for n in 20 3; do
+            helm template gate-writer gate-writer -n gw --set enabled=true --set check.enabled=true --set slots=$n > "$RUNNER_TEMP/gw-rights.yaml"
+            python3 gate-writer/hack/check-rights.py rendered --slots $n --namespace gw "$RUNNER_TEMP/gw-rights.yaml"
+          done
           pkg="$(mktemp -d)"
           helm package gate-writer -d "$pkg" > /dev/null
           if tar tzf "$pkg"/gate-writer-*.tgz | grep -E '(^|/)(tests|hack|ci)(/|$)'; then echo "::error::the packaged gate-writer contains tests/, hack/ or ci/"; exit 1; fi

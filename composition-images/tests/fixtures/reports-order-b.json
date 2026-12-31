@@ -1,0 +1,36 @@
+{
+ "reports": {
+  "kind": "ConfigMapList",
+  "items": [
+   {
+    "metadata": {
+     "name": "shop-quota",
+     "labels": {
+      "krateo.io/composition-report": "quota",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": {
+     "state": "none",
+     "message": "",
+     "notHeld": ""
+    }
+   },
+   {
+    "metadata": {
+     "name": "shop-tags",
+     "labels": {
+      "krateo.io/composition-report": "tags",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": {
+     "state": "not-served",
+     "message": "The platform does not apply tags here.",
+     "notHeld": "team: not on the platform's key list\n(all): the platform's key list was not found\n",
+     "extra": "ignored"
+    }
+   }
+  ]
+ }
+}
