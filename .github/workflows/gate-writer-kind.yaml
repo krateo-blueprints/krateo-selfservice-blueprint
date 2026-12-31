@@ -42,4 +42,4 @@ jobs:
           version: v3.19.0
 
       - name: Rights, update and way back, lifting
-        run: bash hack/kind-gate-writer.sh
+        run: PLANTED=1 bash hack/kind-gate-writer.sh

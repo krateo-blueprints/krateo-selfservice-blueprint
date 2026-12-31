@@ -4,7 +4,7 @@
 # in CI, never on a person's laptop. The cluster is created and deleted inside the script (trap), every call names its own kubeconfig, no Secret is read.
 # Rights are asked for (SubjectAccessReview), never tried out. Every row prints PASS or FAIL; a failed row makes the script end red.
 #
-# Env: KIND_NODE_IMAGE, CORE_PROVIDER_VERSION (2.13.194), OLD_VERSION (0.2.176: a released gate-writer), PLANTED=1 (two checks that must fail),
+# Env: KIND_NODE_IMAGE, CORE_PROVIDER_VERSION (2.13.194), OLD_VERSION (0.2.176: a released gate-writer), PLANTED=1 (also two rows that must fail; the end is green only when both did),
 #      KEEP_OUT=<dir> (where the evidence is copied).
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,10 +19,13 @@ cleanup() {
 trap cleanup EXIT
 K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }
-pass=0; fail=0
+pass=0; fail=0; planted=0
 ok()  { pass=$((pass+1)); echo "PASS $*"; }
 bad() { fail=$((fail+1)); echo "FAIL $*"; }
 row() { local t="$1"; shift; if "$@" >"$out/last.txt" 2>&1; then ok "$t"; else bad "$t"; sed 's/^/     /' "$out/last.txt" | tail -8; fi; }
+planted() { local t="$1"; shift; if "$@" >"$out/last.txt" 2>&1; then bad "the planted fault was not noticed: $t"; else planted=$((planted+1)); echo "PLANTED FAIL (expected) $t"; sed 's/^/     /' "$out/last.txt" | tail -4; fi; }
+# end green only when no row failed and every planted fault that was asked for was noticed
+verdict() { local want=0; [ -z "${PLANTED:-}" ] || want=2; echo; echo "== END pass=$pass fail=$fail planted=$planted of $want"; [ "$fail" -eq 0 ] && [ "$planted" -eq "$want" ]; }
 die() { echo "FAIL (setup) $*"; K -n gate-writer get events --sort-by=.lastTimestamp 2>/dev/null | tail -15; exit 1; }
 step() { printf '\n== %s (%s)\n' "$*" "$(date -u +%H:%M:%S)"; }
 poll() { local end=$((SECONDS + $1)); shift; until "$@" >/dev/null 2>&1; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 2; done; }
@@ -262,11 +265,12 @@ row "an administrator without the level empties its slot" admin patch validating
 row "it is lifted" poll 30 allowed del; sleep 15; row "and nothing writes it again" allowed del
 spec '{"spec":{"enabled":true}}'; row "switched on, the approved gate is back" poll 300 refused del web-delete
 
-[ -z "${PLANTED:-}" ] || row "PLANTED: a rule that is in force passes a person without the level" allowed del
 if [ -n "${PLANTED:-}" ]; then
+  step "planted faults: each of these rows has to fail"
+  planted "a rule that is in force passes a person without the level" allowed del
   K delete validatingadmissionpolicybinding krateo-gate-releases-level >/dev/null
   passes() { admin -n gate-writer patch configmap gate-writer-releases --type=merge -p '{"data":{"a.b":"c"}}' --dry-run=server; }
-  poll 60 passes || echo "     the policy still answers 60 s after its binding was taken out"
-  row "PLANTED: without its binding, a person without the level is asked for it before writing a release" asked patch configmap gate-writer-releases --type=merge -p '{"data":{"a.b":"c"}}'
+  row "without its binding the policy asks nobody" poll 60 passes
+  planted "without its binding, a person without the level is asked for it before writing a release" asked patch configmap gate-writer-releases --type=merge -p '{"data":{"a.b":"c"}}'
 fi
-echo; echo "== END pass=$pass fail=$fail"; [ "$fail" -eq 0 ]
+verdict
