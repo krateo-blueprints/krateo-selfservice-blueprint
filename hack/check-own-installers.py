@@ -2,7 +2,8 @@
 """Compares the platforms' own inner installers (childKrateo.installer.platforms) with the platforms that exist and the installers' own pins.
 
 Run it before and after every change of the profile. The chart refuses what one platform's render can see; this sees the rest: an entry
-that belongs to no platform, a part name the installer does not know, and a part that goes back because its hold was taken out.
+that belongs to no platform, a part name the installer does not know, a part held below what the installer pins, and a part that goes back
+because its hold was taken out.
 
   check-own-installers.py --profile PROFILE.json --platforms VCLUSTERS.json --pins DIR [--fetch]
       PROFILE.json    kubectl get childplatformprofile default -o json (before a change: the same object with the change made)
@@ -19,6 +20,9 @@ import yaml
 EXACT = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?")
 DAEMONSET = "otel-collector-daemonset"
 DAEMONSET_MIN = [("0.0.0", "0.1.40"), ("0.3.990", "0.1.59")]    # (inner installer from, collector at least); as chart/templates/vcluster.yaml
+# An installer writes the settings of the version it pins. A part held BELOW that pin gets settings meant for a newer one, so such a hold is
+# red unless exactly this combination was run on a test platform: {part: {held version: installer versions}}
+PROVEN = {DAEMONSET: {"0.1.60": ["0.3.1095", "0.3.1096"]}}
 CHART = "krateo-platformops/charts/installer"
 
 
@@ -108,6 +112,8 @@ def judge(profile, platforms, pins_of):
                 least = [m for since, m in DAEMONSET_MIN if not older(version, since)][-1]
                 if older(v, least):
                     red("%s: %s is held below %s, the lowest that starts with installer %s" % (label, part, least, version))
+            if part in known and older(v, known[part]) and version not in PROVEN.get(part, {}).get(v, []):
+                red("%s: %s is held at %s, but installer %s writes settings for %s; proven combination needed" % (label, part, v, version, known[part]))
         if p is None:
             continue
         now, held = live(p, kr["releaseName"])
@@ -127,7 +133,8 @@ def judge(profile, platforms, pins_of):
 
 
 def self_test():
-    P = {"1.0.0": {"a": "1.0.0", "b": "1.0.0", DAEMONSET: "0.1.60"}, "1.1.0": {"a": "1.1.0", "b": "1.1.0", DAEMONSET: "0.1.70"}, "0.3.989": {"a": "1.0.0", DAEMONSET: "0.1.57"}}
+    P = {"1.0.0": {"a": "1.0.0", "b": "1.0.0", DAEMONSET: "0.1.60"}, "1.1.0": {"a": "1.1.0", "b": "1.1.0", DAEMONSET: "0.1.70"}, "0.3.989": {"a": "1.0.0", DAEMONSET: "0.1.57"},
+         "0.3.1095": {"a": "1.1.0", "b": "1.1.0", DAEMONSET: "0.1.69"}}
     def vc(ns, name, version, held=()):
         values = "components:\n" + "".join("  - name: %s\n    version: %s\n" % h for h in held) if held else ""
         return {"metadata": {"namespace": ns, "name": name}, "spec": {"experimental": {"deploy": {"vcluster": {"helm": [
@@ -140,7 +147,7 @@ def self_test():
     cases = [
         ("no list", run([]), None),
         ("one platform goes up", run([entry()]), None),
-        ("a known part is held", run([entry(componentVersions={"a": "1.0.5"})]), None),
+        ("a known part is held", run([entry(componentVersions={"a": "1.1.5"})]), None),
         ("a permitted way back", run([entry(version="1.0.0", allowDowngradeFrom="1.1.0")], [vc("tenant-a", "a", "1.1.0")]), None),
         ("no such platform", run([entry(name="typo")]), "for no platform that exists"),
         ("two entries for one platform", run([entry(), entry()]), "more than one entry"),
@@ -148,6 +155,10 @@ def self_test():
         ("a part the installer does not know", run([entry(componentVersions={"nope": "1.0.0"})]), "nope is no part of installer 1.1.0"),
         ("the daemonset collector too old", run([entry(version="0.3.989", componentVersions={DAEMONSET: "0.1.39"})]), "is held below 0.1.40"),
         ("the daemonset collector too old for this installer", run([entry(componentVersions={DAEMONSET: "0.1.58"})]), "is held below 0.1.59"),
+        ("a part held below the installer's pin", run([entry(componentVersions={"a": "1.0.5"})]), "a is held at 1.0.5, but installer 1.1.0 writes settings for 1.1.0; proven combination needed"),
+        ("the same below the default's pin", run([], componentVersions={"a": "0.9.9"}), "a is held at 0.9.9, but installer 1.0.0 writes settings for 1.0.0"),
+        ("a proven combination below the pin", run([entry(version="0.3.1095", componentVersions={DAEMONSET: "0.1.60"})], [vc("tenant-a", "a", "0.3.989")]), None),
+        ("the proven part version with another installer", run([entry(componentVersions={DAEMONSET: "0.1.60"})]), "is held at 0.1.60, but installer 1.1.0"),
         ("the entry was removed and the default is older", run([], [vc("tenant-a", "a", "1.1.0")]), "the installer would go back from 1.1.0 to 1.0.0"),
         ("a permission for another version", run([entry(version="1.0.0", allowDowngradeFrom="1.0.9")], [vc("tenant-a", "a", "1.1.0")]), "the installer would go back"),
         ("a removed hold was newer than the pin", run([entry()], [vc("tenant-a", "a", "1.1.0", [("b", "1.2.0")])]), "b would go back from 1.2.0 to 1.1.0"),

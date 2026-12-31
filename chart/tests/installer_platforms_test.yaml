@@ -105,6 +105,74 @@ tests:
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n    version: "0\.1\.60"\n  - name: openstack\n'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'name: "otel-collector-daemonset"'}
+  # ---- the three collectors: each alone, all together, and for one platform only; one entry a name
+  - it: "collectors held: tail sampling alone"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.installer.componentVersions: {otel-collector-tailsampling: "0.1.31"}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: "otel-collector-tailsampling"\n    version: "0\.1\.31"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-tailsampling"?\n.*- name: "?otel-collector-tailsampling"?\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '- name: "?otel-collector-deployment"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n  - name: openstack\n'}
+  - it: "collectors held: deployment alone"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.installer.componentVersions: {otel-collector-deployment: "0.3.38"}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '- name: "?otel-collector-tailsampling"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: "otel-collector-deployment"\n    version: "0\.3\.38"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-deployment"?\n.*- name: "?otel-collector-deployment"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n  - name: openstack\n'}
+  - it: "collectors held: daemonset alone"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.installer.componentVersions: {otel-collector-daemonset: "0.1.69"}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '- name: "?otel-collector-tailsampling"?\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '- name: "?otel-collector-deployment"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n    version: "0\.1\.69"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-daemonset"?\n.*- name: "?otel-collector-daemonset"?\n'}
+  - it: "collectors held: all three"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.installer.componentVersions: {otel-collector-tailsampling: "0.1.31", otel-collector-deployment: "0.3.38", otel-collector-daemonset: "0.1.69"}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: "otel-collector-tailsampling"\n    version: "0\.1\.31"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-tailsampling"?\n.*- name: "?otel-collector-tailsampling"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: "otel-collector-deployment"\n    version: "0\.3\.38"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-deployment"?\n.*- name: "?otel-collector-deployment"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n    version: "0\.1\.69"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-daemonset"?\n.*- name: "?otel-collector-daemonset"?\n'}
+  - it: "collectors held: all three in the entry of this platform"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.installer.componentVersions: {}
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.984", componentVersions: {otel-collector-tailsampling: "0.1.31", otel-collector-deployment: "0.3.38", otel-collector-daemonset: "0.1.69"}}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: "otel-collector-tailsampling"\n    version: "0\.1\.31"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-tailsampling"?\n.*- name: "?otel-collector-tailsampling"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: "otel-collector-deployment"\n    version: "0\.3\.38"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-deployment"?\n.*- name: "?otel-collector-deployment"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n    version: "0\.1\.69"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-daemonset"?\n.*- name: "?otel-collector-daemonset"?\n'}
+  - it: "collectors held: all three in the entry of another platform change nothing here"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.installer.componentVersions: {}
+      childKrateo.installer.platforms:
+        - {namespace: tenant-other, name: acme, version: "0.3.984", componentVersions: {otel-collector-tailsampling: "0.1.31", otel-collector-deployment: "0.3.38", otel-collector-daemonset: "0.1.69"}}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '- name: "?otel-collector-tailsampling"?\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '- name: "?otel-collector-deployment"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n  - name: openstack\n'}
   - it: "0.1.40 is the lowest"
     documentSelector: {path: kind, value: Vcluster}
     profile:
