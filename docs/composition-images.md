@@ -30,6 +30,8 @@ container runtime resolved them, sorted and without duplicates, at most 64. The 
   empty default, and nothing from a prior stage, so core-provider grants it as a Role and RoleBinding in the composition's
   namespace. `status.apiRefRBAC.clusterWide` stays empty.
 - `continueOnError`: if the read fails, the previous value stays and the field is listed in `status.unrefreshedFields`.
+  The expression ends in `// empty` for this: a failed stage leaves no value, and without it the expression would write null,
+  which drops the field.
 
 ## The pod-template label
 
@@ -56,7 +58,7 @@ apiRef:
   namespace: krateo-system
 statusDataTemplate:
   - forPath: runningImages
-    expression: ${ .api.images }
+    expression: ${ .api.images // empty }
     schema:
       type: array
       maxItems: 64

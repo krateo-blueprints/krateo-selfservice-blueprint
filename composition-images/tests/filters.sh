@@ -31,4 +31,13 @@ check "terminating, Failed, Succeeded pods and unresolved imageIDs are ignored" 
 check "the list is capped at maxImages (64)" "$(run pods-many | jq 'length')" '64'
 check "an unresolved .images (stage failed) gives an empty list, not an error" "$(echo '{}' | jq -c "$filter")" '[]'
 check "spec images are never read" "$(echo "{\"images\":{\"items\":[{\"metadata\":{},\"spec\":{\"containers\":[{\"image\":\"r/spec@$D1\"}]},\"status\":{\"phase\":\"Running\"}}]}}" | jq -c "$filter")" '[]'
+# The statusDataTemplate expressions a catalog entry declares, taken from chart/templates/_helpers.tpl: a stage that failed leaves no value, and
+# then the expression must have NO output (core-provider keeps the old value), not null (it would drop the field); an empty answer is written.
+expression() { grep -A1 -- "- forPath: $1\$" "$repo/chart/templates/_helpers.tpl" | sed -n "s/^ *expression: '\${ \(.*\) }'\$/\1/p"; }
+for case in 'runningImages|{"images":[]}|[]'; do
+  IFS='|' read -r field empty expected <<<"$case"
+  e=$(expression "$field"); [ -n "$e" ] || { echo "FAIL no expression for $field"; fail=1; continue; }
+  check "$field: a failed read has no output" "$(jq -nc "{api: {}} | $e")$(jq -nc "{} | $e")" ''
+  check "$field: a read that found nothing is written" "$(jq -nc "{api: $empty} | $e")" "$expected"
+done
 exit $fail

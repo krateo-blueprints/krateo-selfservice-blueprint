@@ -1535,7 +1535,7 @@ Needs a child installer that stamps helm.sh/resource-policy: keep on appended re
       namespace: {{ $ciNs | quote }}
     statusDataTemplate:
       - forPath: runningImages
-        expression: '${ .api.images }'
+        expression: '${ .api.images // empty }'
         schema:
           type: array
           maxItems: 64
