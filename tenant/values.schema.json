@@ -65,7 +65,7 @@
         "pattern": "^[a-z][-a-z0-9]*$",
         "x-kubernetes-validations": [
           {
-            "rule": "!(self in ['selfservicekrateoes', 'selfservicekrateos', 'selfservicekrateo', 'tenants', 'vclusters', 'installers', 'compositiondefinitions', 'krateoauthbasics', 'krateoauthbasic', 'openstacks', 'openstacknetworks', 'openstackvolumes', 'aodhs', 'barbicans', 'blazars', 'ceilometers', 'cinders', 'cloudkitties', 'cyborgs', 'designates', 'freezers', 'glances', 'gnocchis', 'heats', 'horizons', 'ironics', 'keystones', 'libvirts', 'magnums', 'manilas', 'mariadbs', 'masakaris', 'memcacheds', 'mistrals', 'neutrons', 'novas', 'octavias', 'openstackmonitorings', 'openvswitches', 'placements', 'powerdns', 'rabbitmqs', 'redis', 'skylines', 'swifts', 'tackers', 'troves', 'watchers', 'zaqars'])",
+            "rule": "!(self in ['selfservicekrateoes', 'selfservicekrateos', 'selfservicekrateo', 'tenants', 'vclusters', 'installers', 'compositiondefinitions', 'krateoauthbasics', 'krateoauthbasic', 'openstacks', 'openstacknetworks', 'openstackvolumes', 'aodhs', 'barbicans', 'blazars', 'ceilometers', 'cinders', 'cloudkitties', 'cyborgs', 'designates', 'freezers', 'glances', 'gnocchis', 'heats', 'horizons', 'ironics', 'keystones', 'libvirts', 'magna', 'magnums', 'manila', 'manilas', 'mariadbs', 'masakaris', 'memcacheds', 'mistrals', 'neutrons', 'nova', 'novas', 'octavia', 'octavias', 'openstackmonitorings', 'openvswitches', 'placements', 'powerdns', 'rabbitmqs', 'redis', 'skylines', 'swifts', 'tackers', 'troves', 'watchers', 'zaqars'])",
             "message": "This service can only be ordered by the platform's administrators."
           }
         ]

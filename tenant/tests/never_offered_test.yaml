@@ -118,10 +118,18 @@ tests:
     set: {team: red, services: [libvirts]}
     template: report.yaml
     asserts: [{failedTemplate: {errorPattern: "libvirts: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses magna
+    set: {team: red, services: [magna]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "magna: This service can only be ordered by the platform's administrators"}}]
   - it: refuses magnums
     set: {team: red, services: [magnums]}
     template: report.yaml
     asserts: [{failedTemplate: {errorPattern: "magnums: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses manila
+    set: {team: red, services: [manila]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "manila: This service can only be ordered by the platform's administrators"}}]
   - it: refuses manilas
     set: {team: red, services: [manilas]}
     template: report.yaml
@@ -146,10 +154,18 @@ tests:
     set: {team: red, services: [neutrons]}
     template: report.yaml
     asserts: [{failedTemplate: {errorPattern: "neutrons: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses nova
+    set: {team: red, services: [nova]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "nova: This service can only be ordered by the platform's administrators"}}]
   - it: refuses novas
     set: {team: red, services: [novas]}
     template: report.yaml
     asserts: [{failedTemplate: {errorPattern: "novas: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses octavia
+    set: {team: red, services: [octavia]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "octavia: This service can only be ordered by the platform's administrators"}}]
   - it: refuses octavias
     set: {team: red, services: [octavias]}
     template: report.yaml
