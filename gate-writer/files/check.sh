@@ -32,7 +32,7 @@ if k -n "${GW_NS}" get configmap gate-writer-status -o json >"${WORK_DIR}/status
 elif notfound "${WORK_DIR}/status.err"; then w='{"read":"absent","status":null}'; fi
 rel='{"read":"unreadable","keys":[]}'
 if k -n "${GW_NS}" get configmap gate-writer-releases -o json >"${WORK_DIR}/rel.json" 2>"${WORK_DIR}/rel.err"; then
-  rel="$(jq -c '{read:"ok", keys: ((.data // {}) | keys)}' "${WORK_DIR}/rel.json")" || rel='{"read":"unreadable","keys":[]}'
+  rel="$(jq -c '{read:"ok", keys: ((.data // {}) | keys), reason: ((.data.all // "") | [explode[] | if . < 32 or (. >= 127 and . <= 160) or . == 8232 or . == 8233 then 32 else . end] | implode | [splits("[[:space:]]+") | select(. != "")] | join(" ") | .[0:200])} | . + {all: (.reason != "")}' "${WORK_DIR}/rel.json")" || rel='{"read":"unreadable","keys":[]}'
 elif notfound "${WORK_DIR}/rel.err"; then rel='{"read":"ok","keys":[]}'; fi
 
 # the slots, one get by name each: only the owner mark is kept
