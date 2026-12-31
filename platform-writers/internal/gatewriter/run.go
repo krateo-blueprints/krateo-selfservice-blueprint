@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	admv1 "k8s.io/api/admissionregistration/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -105,11 +106,7 @@ func (w *Writer) readReleases(ctx context.Context) (Releases, error) {
 	out := Releases{Gates: map[string]bool{}}
 	for k, v := range cm.Data {
 		if k == ReleaseAllKey {
-			if r := []rune(strings.TrimSpace(v)); len(r) > maxReason {
-				out.All = string(r[:maxReason])
-			} else {
-				out.All = string(r)
-			}
+			out.All = cleanReason(v)
 			out.AllNoReason = out.All == ""
 			continue
 		}
@@ -119,6 +116,21 @@ func (w *Writer) readReleases(ctx context.Context) (Releases, error) {
 		}
 	}
 	return out, nil
+}
+
+// cleanReason makes one short line of what a person typed: no line breaks or other control characters, at most maxReason characters.
+func cleanReason(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, s)
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) > maxReason {
+		r = r[:maxReason]
+	}
+	return string(r)
 }
 
 func (w *Writer) buildRecords(rs []*record.Record) []Record {
@@ -321,17 +333,24 @@ func (w *Writer) status(ctx context.Context, slots []Slot, rd Round) {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	since := ""
+	// the start of the abstaining, and of a release of every gate, survives a restart of the program: it is read back from the last status
+	var prev struct {
+		Since    string `json:"abstainingSince"`
+		AllSince string `json:"allReleasedSince"`
+	}
+	_ = json.Unmarshal([]byte(cm.Data["status"]), &prev)
+	since, allSince := "", ""
 	if rd.Abstained != "" {
-		// the start of the abstaining survives a restart of the program: it is read back from the last status
-		var prev struct {
-			Since string `json:"abstainingSince"`
-		}
-		_ = json.Unmarshal([]byte(cm.Data["status"]), &prev)
-		since = prev.Since
-		if since == "" {
+		if since = prev.Since; since == "" {
 			since = now
 		}
+	}
+	if rd.AllReleased != "" {
+		if allSince = prev.AllSince; allSince == "" {
+			allSince = now
+		}
+	} else if rd.Abstained != "" {
+		allSince = prev.AllSince // the releases may not have been read in this round: the start is not forgotten
 	}
 	var used any // unknown when the slots could not be read
 	missing := 0
@@ -349,7 +368,7 @@ func (w *Writer) status(ctx context.Context, slots []Slot, rd Round) {
 	}
 	b, _ := json.Marshal(map[string]any{
 		"at": now, "slots": w.Slots, "used": used, "missing": missing, "wrote": rd.Wrote, "cleared": rd.Cleared,
-		"findings": rd.Findings, "abstained": rd.Abstained, "abstainingSince": since, "tookMillis": rd.Took.Milliseconds(), "allReleased": rd.AllReleased,
+		"findings": rd.Findings, "abstained": rd.Abstained, "abstainingSince": since, "tookMillis": rd.Took.Milliseconds(), "allReleased": rd.AllReleased, "allReleasedSince": allSince,
 	})
 	if cm.Data == nil {
 		cm.Data = map[string]string{}

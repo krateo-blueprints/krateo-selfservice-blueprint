@@ -131,6 +131,37 @@ func TestReleaseOfAGateWhoseRecordNameHasADot(t *testing.T) {
 	}
 }
 
+func TestTheReasonIsOneLine(t *testing.T) {
+	for in, want := range map[string]string{" a\nb\r\n\tc ": "a b c", "a\x00b\u2028c": "a b c", "\n\u2029": ""} {
+		if got := cleanReason(in); got != want {
+			t.Fatalf("%q: %q", in, got)
+		}
+	}
+}
+
+func TestTheStatusSaysSinceWhenEveryGateIsReleased(t *testing.T) {
+	ctx := context.Background()
+	cs, w := cluster(t, 1, nil)
+	setReleases(t, cs, map[string]string{ReleaseAllKey: "r"})
+	w.Reconcile(ctx)
+	if s, _ := statusOf(t, cs)["allReleasedSince"].(string); s == "" {
+		t.Fatal("no time")
+	}
+	// an earlier start is kept, by a new program too
+	cm, _ := cs.CoreV1().ConfigMaps(ownNS).Get(ctx, StatusName, metav1.GetOptions{})
+	cm.Data["status"] = `{"allReleasedSince":"2026-01-01T00:00:00Z"}`
+	_, _ = cs.CoreV1().ConfigMaps(ownNS).Update(ctx, cm, metav1.UpdateOptions{})
+	w.Reconcile(ctx)
+	if s := statusOf(t, cs)["allReleasedSince"]; s != "2026-01-01T00:00:00Z" {
+		t.Fatalf("%v", s)
+	}
+	setReleases(t, cs, nil)
+	w.Reconcile(ctx)
+	if s := statusOf(t, cs)["allReleasedSince"]; s != "" {
+		t.Fatalf("%v", s)
+	}
+}
+
 func TestALongReasonIsCutToWholeCharacters(t *testing.T) {
 	ctx := context.Background()
 	cs, w := cluster(t, 1, nil)

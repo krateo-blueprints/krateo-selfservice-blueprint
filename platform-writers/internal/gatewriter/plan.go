@@ -86,9 +86,9 @@ const (
 	SlotForeign    = "ForeignObject" // the slot is filled from another record UID (or has no mark): never overwritten, never emptied
 	SlotDrift      = "SlotChangedByHand"
 	BindingDrift   = "BindingChangedByHand"
-	SlotMissing    = "SlotMissing" // a slot's policy or binding does not exist: only the chart creates it again (a roll or any change of its values)
-	Released       = "Released"    // an administrator's release is in force for this gate
-	AllReleased    = "AllReleased" // an administrator released every gate: all slots are empty and none is filled
+	SlotMissing    = "SlotMissing"             // a slot's policy or binding does not exist: only the chart creates it again (a roll or any change of its values)
+	Released       = "Released"                // an administrator's release is in force for this gate
+	AllReleased    = "AllReleased"             // an administrator released every gate: all slots are empty and none is filled
 	AllNoReason    = "ReleaseAllWithoutReason" // the key that releases every gate has no reason: it is not followed
 )
 

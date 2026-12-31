@@ -3,7 +3,7 @@
 #   run            an id of this run (the pod name of the Job): it is in every line, so lines can be grouped; the Alerts count RUN lines, one per run
 #   params         {abstainAfterSeconds, staleAfterSeconds}
 #   writer         {read: ok|absent|unreadable, status: <parsed gate-writer-status or null>}
-#   releases       {read, keys: [<record>.<capability>], all: true while the key `all` carries a reason (every gate is released)}
+#   releases       {read, keys: [<record>.<capability>], all: true while the key `all` carries a reason (every gate is released), reason: that text, one line of at most 200 characters}
 #   slots          [{name, read: ok|missing|unreadable, owner}]      (the policy of each slot, by name)
 #   records        {read: ok|unreadable, items: [{name, data}]}      (the ConfigMaps of the records namespace, name without prefix)
 #   levels         the platform's levels map {<requiresAcr key>: {acr, group}}
@@ -44,6 +44,9 @@ def declaration:
 | (($s.missing // 0) | if . > $missOwn then . else $missOwn end) as $missing
 | ($reasons | map(select(. == "SlotChangedByHand" or . == "BindingChangedByHand" or . == "ForeignObject" or . == "SlotsFull"))) as $bad
 | ($in.releases.all == true) as $all
+# the reason a person wrote, and since when (the program's status knows that; null while it has not said so)
+| (if $all then ($in.releases.reason // "") else null end) as $allReason
+| (if $all and secs($s.allReleasedSince // "") != null then $s.allReleasedSince else null end) as $allSince
 | ($in.records.read != "ok" or ($in.slots | any(.read == "unreadable")) or $w.read == "unreadable") as $recUnreadable
 | [
     {event: "krateo.gate.writer", result: $wres, ageSeconds: $age, staleAfterSeconds: $staleAfter, abstainingSeconds: $abst,
@@ -98,5 +101,5 @@ def declaration:
   {event: "krateo.gate.run", run: $run, result: (if $unread then "unknown" else "success" end),
    writerResult: $wres, stale: $stale, abstainedTooLong: ($wres == "abstaining" and $abst > $abstainAfter),
    slotsTrouble: ($missing > 0 or ($bad | length) > 0), notPlaced: $np, invalid: $inv, consoleNotOk: $conBad, consoleNotConfirmed: $conWait,
-   allReleased: $all,
+   allReleased: $all, allReleasedReason: $allReason, allReleasedSince: $allSince,
    unreadable: ($unread or $wres == "absent")}

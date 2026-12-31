@@ -48,6 +48,9 @@ check "no run says every gate is released while the key is absent" "$(echo "$out
 echo '{"data":{"all":"maintenance"}}' > $FIX/releases.json
 allout=$(run); check "every gate released: the run line and the writer line say so" "$(echo "$allout" | jq -c 'select(.event=="krateo.gate.run" or .event=="krateo.gate.writer") | .allReleased' | sort -u)" 'true'
 check "and an approved gate is released, not notPlaced" "$(echo "$allout" | line krateo.gate.record | jq -c .state)" '"released"'
+jq -nc '{data:{all:("line one\nline\ttwo " + ("x" * 300))}}' > $FIX/releases.json; st '\"at\":\"2027-01-15T07:59:30Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[],\"allReleasedSince\":\"2027-01-15T07:00:00Z\"'
+allout=$(run); check "the run line carries the reason as one line of at most 200 characters, and since when" "$(echo "$allout" | line krateo.gate.run | jq -c '[(.allReleasedReason|startswith("line one line two xxx")),(.allReleasedReason|length),.allReleasedSince]')" '[true,200,"2027-01-15T07:00:00Z"]'
+rm $FIX/status.json; allout=$(run); check "without the program's status the reason is there and the time is unknown" "$(echo "$allout" | line krateo.gate.run | jq -c '[(.allReleasedReason|length),.allReleasedSince]')" '[200,null]'; status_ok
 echo '{"data":{"all":"  "}}' > $FIX/releases.json
 allout=$(run); check "the key without a reason releases nothing" "$(echo "$allout" | jq -c 'select(.event=="krateo.gate.run") | [.allReleased,.notPlaced]')" '[false,1]'
 echo '{"data":{}}' > $FIX/releases.json

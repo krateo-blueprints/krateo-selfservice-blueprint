@@ -108,10 +108,10 @@ rules() { # the rules on admission kinds of every role bound to the controller's
 may() { # <account> <verb> <resource> <name> [group]
   jq -n --arg u "system:serviceaccount:$1" --arg n "${1%%:*}" --arg v "$2" --arg r "$3" --arg o "$4" --arg g "${5:-admissionregistration.k8s.io}" '{apiVersion:"authorization.k8s.io/v1",kind:"SubjectAccessReview",spec:{user:$u,groups:["system:serviceaccounts","system:serviceaccounts:"+$n,"system:authenticated"],resourceAttributes:{verb:$v,group:$g,resource:$r,name:$o}}}' \
     | K create -f - -o jsonpath='{.status.allowed}'; }
-rights() { # <version>
+rights() { # <version> [--releases]
   local sa="$res-v${1//./-}" r v wrong=""
   rules "$sa" > "$out/controller-rules-$1.json"
-  python3 "$here/gate-writer/hack/check-rights.py" controller --slots 20 "$out/controller-rules-$1.json" > "$out/rights.txt" && ok "$1: the controller's rules on admission kinds are exactly the listed ones" || bad "$1: the controller's rules on admission kinds are exactly the listed ones"
+  python3 "$here/gate-writer/hack/check-rights.py" controller --slots 20 ${2:+"$2"} "$out/controller-rules-$1.json" > "$out/rights.txt" && ok "$1: the controller's rules on admission kinds are exactly the listed ones" || bad "$1: the controller's rules on admission kinds are exactly the listed ones"
   sed 's/^/     /' "$out/rights.txt"
   for r in validatingadmissionpolicies validatingadmissionpolicybindings; do for v in update patch delete; do
     [ "$(may "krateo-system:$sa" $v $r another-policy)" != true ] || wrong="$wrong $v/$r/another"
@@ -119,6 +119,9 @@ rights() { # <version>
   done; done
   [ -z "$wrong" ] && ok "$1: asked, the controller may change and delete the slots and no other policy" || bad "$1: asked, the controller may change and delete the slots and no other policy:$wrong"
 }
+cols='SLOT:.metadata.name,GATE:.metadata.annotations.krateo\.io/gate-owner,ON:.spec.matchConstraints.resourceRules[*].resources'
+grep -qF -- "-o custom-columns='$cols'" "$here/docs/gate-writer.md" && K get validatingadmissionpolicies -o "custom-columns=$cols" > "$out/list.txt"
+row "the documented list names both gates and what they cover" sh -c '[ "$(grep -cE "^krateo-bp-gate-slot-[0-9]+ +(web/web-delete|shop/shop-create) .*widgets" "$1")" -eq 2 ]' _ "$out/list.txt"
 rights "$old"
 wrong=""; for r in validatingadmissionpolicies validatingadmissionpolicybindings; do
   for v in get update; do [ "$(may gate-writer:gate-writer $v $r krateo-bp-gate-slot-20)" = true ] || wrong="$wrong $v/slot"; [ "$(may gate-writer:gate-writer $v $r another-policy)" != true ] || wrong="$wrong $v/another"; done
@@ -140,14 +143,18 @@ move() { # <from> <to>
   [ "$(wc -l < "$out/ids-before.txt")" -eq 40 ] && row "$1 -> $2: the 40 slot objects are the same ones" cmp "$out/ids-before.txt" "$out/ids-after.txt" || bad "$1 -> $2: 40 slot objects before"
   row "$1 -> $2: the rules were not rewritten" cmp "$out/rules-before.txt" "$out/rules-after.txt"
 }
-move "$old" "$new"; rights "$new"; move "$new" "$old"; move "$old" "$new"
+move "$old" "$new"; rights "$new" --releases; move "$new" "$old"; move "$old" "$new"
 
 step "the ordinary ways: an approval without the action, and a release by name"
-REL() { admin -n gate-writer patch configmap gate-writer-releases --type=merge -p "$1"; }
+REL() { level -n gate-writer patch configmap gate-writer-releases --type=merge -p "$1"; }
+asked() { local o; o="$(admin -n gate-writer "$@" --dry-run=server 2>&1)" && return 1; case "$o" in *"krateo:step-up-required acr=gold capability=gate-writer.release;"*) return 0;; esac; echo "another answer: $o"; return 1; }
+row "a person without the level is asked for it before writing a release" poll 60 asked patch configmap gate-writer-releases --type=merge -p '{"data":{"a.b":"c"}}'
+row "and before deleting the releases" asked delete configmap gate-writer-releases
+row "another ConfigMap of the namespace is not concerned" admin -n gate-writer create configmap other --dry-run=server
 status() { K -n gate-writer get configmap gate-writer-status -o jsonpath='{.data.status}'; }
 record shop '[]'; row "an approval that names no critical action lifts the rule" poll 60 allowed mk
 record shop "$(gate shop-create 'Creating a widget' create)"; row "and the next approval brings it back" poll 60 refused mk shop-create
-row "a person refused by a rule can still write the release" REL '{"data":{"web.web-delete":"the rule was wrong"}}'
+row "a person with the level writes the release" REL '{"data":{"web.web-delete":"the rule was wrong"}}'
 row "the release lifts that rule" poll 60 allowed del
 row "and only that one" refused mk shop-create
 K -n gate-writer delete pod -l app.kubernetes.io/name=gate-writer --wait=true >/dev/null; poll 120 runs "$new"; sleep 12
@@ -161,6 +168,9 @@ row "and is reported" sh -c 'printf "%s" "$1" | grep -q ReleaseAllWithoutReason'
 REL '{"data":{"all":"platform maintenance"}}' >/dev/null
 row "with a reason every rule is lifted" poll 60 allowed del
 row "the other one too" poll 60 allowed mk
+since() { status | jq -r '.allReleasedSince'; }; t0="$(since)"
+K -n gate-writer delete pod -l app.kubernetes.io/name=gate-writer --wait=true >/dev/null; poll 120 runs "$new"; sleep 12
+[ -n "$t0" ] && [ "$t0" != null ] && [ "$(since)" = "$t0" ] && ok "the status says since when, also after a restart ($t0)" || bad "the status says since when, also after a restart: $t0, $(since)"
 emptied() { [ "$(status | jq -r '"\(.allReleased)|\(.used)"')" = "platform maintenance|0" ]; }
 row "the status says so, with 0 slots used" poll 60 emptied
 record late "$(gate late-update 'Changing a widget' update)"; sleep 12
@@ -179,7 +189,8 @@ row "the rule holds without the program" refused del web-delete
 slot="$(grep -oE 'krateo-bp-gate-slot-[0-9]+' "$out/refusal.txt" | head -1)"; echo "     the refusal names $slot"
 REL '{"data":{"web.web-delete":"the rule was wrong"}}' >/dev/null
 row "the release alone changes nothing while the program is down" refused del web-delete
-row "the refused administrator empties the slot" admin patch validatingadmissionpolicy "$slot" --type=json -p "$EMPTY"
+row "without the level the release is refused, also now" asked patch configmap gate-writer-releases --type=merge -p '{"data":{"a.b":"c"}}'
+row "the refused administrator, without the level, empties the slot" admin patch validatingadmissionpolicy "$slot" --type=json -p "$EMPTY"
 row "the rule is lifted" poll 30 allowed del
 row "the other rule still holds" refused mk shop-create
 spec '{"spec":{"image":{"tag":""}}}'; row "the program runs again" poll 300 runs "$new"; sleep 12
@@ -215,6 +226,12 @@ row "then the program goes" poll 300 gone
 row "the release stays, so switching on again does not bring the rules back unnoticed" sh -c '[ "$1" = "switched off" ]' _ "$(K -n gate-writer get configmap gate-writer-releases -o jsonpath='{.data.all}')"
 spec '{"spec":{"enabled":true}}'; row "switched on again" poll 300 runs "$new"; row "still released" poll 60 off
 REL '{"data":{"all":null}}' >/dev/null; row "without the key the approved gates are back" poll 60 refused del web-delete
+spec '{"spec":{"enabled":false}}'; row "switched off without a release" poll 300 gone
+row "the rule stays in force" refused del web-delete
+slot="$(grep -oE 'krateo-bp-gate-slot-[0-9]+' "$out/refusal.txt" | head -1)"
+row "an administrator without the level empties its slot" admin patch validatingadmissionpolicy "$slot" --type=json -p "$EMPTY"
+row "it is lifted" poll 30 allowed del; sleep 15; row "and nothing writes it again" allowed del
+spec '{"spec":{"enabled":true}}'; row "switched on, the approved gate is back" poll 300 refused del web-delete
 
 [ -z "${PLANTED:-}" ] || row "PLANTED: a rule that is in force passes a person without the level" allowed del
 echo; echo "== END pass=$pass fail=$fail"; [ "$fail" -eq 0 ]

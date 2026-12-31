@@ -6,13 +6,14 @@
       chart gets its rights on admission policies from these names, so a name too many here is a right too many there.
   check-rights.py controller --slots 20 rules.json
       The rules an installing controller holds on admission kinds (a JSON list of RBAC rules read from a cluster): create, which cannot be limited
-      to names, and the other verbs on the slot names only.
+      to names, and the other verbs on the slot names (and the policy for the releases) only.
 Both first change their own input in ways that must be refused (a name, a verb, a kind, a holder too many). A change that is accepted is a failure.
 """
 import argparse, copy, json, sys
 
 ADM = "admissionregistration.k8s.io"
 KINDS = ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
+RELEASES = "krateo-gate-releases-level"  # the one admission policy of the chart that is no slot: who may write a release. The program has no right on it.
 
 
 def slots(n):
@@ -74,13 +75,13 @@ def rendered_errors(docs, a):
         for right in sorted(want.get(key, set()) - seen.get(key, set()), key=str):
             errs.append("missing in %s: %s" % (key, right))
     adm = sorted((d["kind"], d["metadata"]["name"]) for d in docs if d.get("apiVersion", "").startswith(ADM))
-    if adm != sorted((k, s) for k in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding") for s in slots(a.slots)):
-        errs.append("the admission objects are not exactly the slots: %s" % adm)
+    if adm != sorted((k, s) for k in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding") for s in slots(a.slots) + [RELEASES]):
+        errs.append("the admission objects are not exactly the slots and %s: %s" % (RELEASES, adm))
     return errs
 
 
 def controller_errors(rules, a):
-    want = grant(ADM, KINDS, None, ["create"]) | grant(ADM, KINDS, slots(a.slots), ["get", "list", "watch", "update", "patch", "delete"])
+    want = grant(ADM, KINDS, None, ["create"]) | grant(ADM, KINDS, slots(a.slots) + ([RELEASES] if a.releases else []), ["get", "list", "watch", "update", "patch", "delete"])
     got = flat(rules)
     return ["too many: %s" % (r,) for r in sorted(got - want, key=str)] + ["missing: %s" % (r,) for r in sorted(want - got, key=str)]
 
@@ -97,6 +98,7 @@ def main():
     p.add_argument("--namespace", default="gw")
     p.add_argument("--records", default="krateo-blueprint-records")
     p.add_argument("--console", default="krateo-system")
+    p.add_argument("--releases", action="store_true", help="controller: the chart has the policy for the releases (after 0.2.176)")
     a = p.parse_args()
     text = open(a.file).read() if a.file else sys.stdin.read()
     if a.what == "rendered":
@@ -111,6 +113,7 @@ def main():
             "the check may write": lambda d: role(d, "gate-check")["rules"][0]["verbs"].append("update"),
             "a role nobody listed": lambda d: d.append({"kind": "Role", "metadata": {"name": "x"}, "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get"]}]}),
             "another holder": lambda d: next(x for x in d if x["kind"] == "ClusterRoleBinding")["subjects"].append({"kind": "Group", "name": "x"}),
+            "the program may change the policy for the releases": lambda d: role(d, cr)["rules"][0]["resourceNames"].append(RELEASES),
             "an admission object that is no slot": lambda d: d.append({"apiVersion": ADM + "/v1", "kind": "ValidatingAdmissionPolicy", "metadata": {"name": "another-policy"}}),
         }
     else:

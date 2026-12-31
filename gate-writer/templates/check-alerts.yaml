@@ -64,9 +64,9 @@ of the run in it, so a count is a count of runs (the other lines carry the detai
     "where" (printf "%s AND JSONExtractBool(Body, 'unreadable') = 1" $base)
     "run" "The run line of the last Job says unknown; the Job's pod log shows which read failed.")
   (dict "name" "gate-all-released" "title" "Every gate is released" "thr" 0 "min" $onceMinutes
-    "desc" "An administrator released every gate with the key all of the ConfigMap gate-writer-releases: no critical action asks for the second factor, and no new gate is written. The Alert lasts as long as the key."
+    "desc" "An administrator released every gate with the key all of the ConfigMap gate-writer-releases: no critical action asks for the second factor, and no new gate is written. The Alert lasts as long as the key. The run line names the reason (allReleasedReason) and since when (allReleasedSince)."
     "where" (printf "%s AND JSONExtractBool(Body, 'allReleased') = 1" $base)
-    "run" "The value of the key is the reason. Remove the key to have every approved gate written again within one interval.") }}
+    "run" "The lines krateo.gate.run name the reason a person gave and since when; the ConfigMap gate-writer-status has both too. Remove the key to have every approved gate written again within one interval.") }}
 {{- range $d := $defs }}
 ---
 apiVersion: observability.krateo.io/v1alpha1

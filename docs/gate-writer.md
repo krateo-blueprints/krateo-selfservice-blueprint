@@ -50,6 +50,12 @@ the record, the ConfigMap `gate-writer-status`).
 kubectl get validatingadmissionpolicy krateo-bp-gate-slot-03 -o jsonpath='{.metadata.annotations.krateo\.io/gate-owner}'   # <record>/<capability>
 ```
 
+Every gate in force, with what it covers (a slot without a gate shows `<none>`):
+
+```sh
+kubectl get validatingadmissionpolicies -o custom-columns='SLOT:.metadata.name,GATE:.metadata.annotations.krateo\.io/gate-owner,ON:.spec.matchConstraints.resourceRules[*].resources'
+```
+
 **One gate.** The ordinary way is a new version of the blueprint whose declaration no longer names the action (`[]` when it names none), approved like any
 other. When that cannot wait, release the gate by name. It is lifted within one `interval` and stays lifted until the key is removed:
 
@@ -59,7 +65,7 @@ kubectl -n NS patch configmap gate-writer-releases --type=merge -p '{"data":{"<r
 ```
 
 **Every gate.** The key `all` with a reason empties every slot, also while the records cannot be read, and no gate is written while it is there. Without a
-reason nothing is lifted and the program reports `ReleaseAllWithoutReason`. While it is in force the status carries the reason (`allReleased`), the program
+reason nothing is lifted and the program reports `ReleaseAllWithoutReason`. While it is in force the status carries the reason (`allReleased`, one line of at most 200 characters) and the time it began (`allReleasedSince`), the program
 reports `AllReleased` and the Alert `gate-all-released` fires. Remove the key and every approved gate is written again.
 
 ```sh
@@ -67,9 +73,15 @@ kubectl -n NS patch configmap gate-writer-releases --type=merge -p '{"data":{"al
 kubectl -n NS get configmap gate-writer-status -o jsonpath='{.data.status}'                                        # allReleased, and used 0
 ```
 
+**Who may write a release.** One entry lifts a gate, so writing it is a critical action itself: the policy `krateo-gate-releases-level` refuses every create, update
+and delete of `gate-writer-releases` to a person who does not carry the group of `releaseLevel` (a key of `levels`; it may stay empty while `levels` has one entry),
+with `krateo:step-up-required acr=<acr> capability=gate-writer.release; ...`. The callers every gate lets through (above) pass here too. No other ConfigMap is
+concerned, and the policy is part of the release: it is there while `enabled` is true. The chart refuses to render in the namespace of the records.
+
+The API server's audit log, where the cluster keeps one that covers ConfigMaps, records each of these writes with the person, the time and the object's name.
+
 **While the program is not running.** Gates in force are policies in the API server, so a release alone changes nothing. Write the release first (it keeps the
-program from writing the gate again when it is back), then empty the slot. This needs the right to update that admission policy and no confirmation: the API
-server does not apply admission policies to admission policies, whatever a rule says.
+program from writing the gate again when it is back), then empty the slot. Whoever may update that admission policy can empty the slot directly.
 
 ```sh
 kubectl patch validatingadmissionpolicy krateo-bp-gate-slot-03 --type=json -p '[{"op":"replace","path":"/spec/matchConstraints/resourceRules","value":[{"apiGroups":["gate-slot.invalid"],"apiVersions":["v1"],"operations":["CREATE"],"resources":["nothing"]}]}]'
@@ -102,7 +114,7 @@ Events. `gate-writer/hack/check-rights.py` holds every role, its holder and the 
 workflow runs it.
 
 The composition controller that installs the chart creates the slots, so its derived role (`<release>-krateo-rbac`) carries `create` on both kinds, which Kubernetes
-cannot limit to names, and the other verbs on the slot names only. `hack/kind-gate-writer.sh` installs the chart with the real controller and compares that role
+cannot limit to names, and the other verbs on the slot names and on `krateo-gate-releases-level` only. `hack/kind-gate-writer.sh` installs the chart with the real controller and compares that role
 with the exact list.
 
 ## If the program is down
@@ -164,7 +176,7 @@ Every line carries `run`, the id of the run (the Job's pod name). The check prin
 | `krateo.gate.writer` | `result`: `ok`, `abstaining`, `stale`, `absent` or `unreadable`; `ageSeconds` (now minus the status's `at`); `abstainingSeconds`; `allReleased` (the key `all` with a reason is set); `missing` (slots that do not exist: the larger of the program's count and the check's own); `findings`; `badFindings` (a slot or binding changed by hand, a foreign slot, no free slot) |
 | `krateo.gate.record` | for every gate an approved record asks for: `placed`, `released` (the administrator's release is in force, by name or for every gate) or `notPlaced`; `state: invalid` for a record whose `approved.gate` cannot be used (not a JSON list of gates that each carry a `capability`, or the program reports `InvalidGate`); `result: unreadable` when a slot or the records could not be read |
 | `krateo.gate.console` | for every approved record that carries a console and every customer with a console-state object: `state` `ok`, `clientMissing`, `clientAmbiguous`, `clientMismatch`, `levelDiffers` (the written level is not the approved one, whatever it is: the levels have no order), `notConfirmed`, `unknownLevel`, `unreadable`, or `notVisible` (no object at all); `customer` |
-| `krateo.gate.run` | `result` `success`, or `unknown` when a part could not be read; and the facts the Alerts count: `stale`, `abstainedTooLong`, `slotsTrouble`, `notPlaced` (how many), `invalid` (how many), `consoleNotOk` and `consoleNotConfirmed` (how many), `allReleased`, `unreadable` |
+| `krateo.gate.run` | `result` `success`, or `unknown` when a part could not be read; and the facts the Alerts count: `stale`, `abstainedTooLong`, `slotsTrouble`, `notPlaced` (how many), `invalid` (how many), `consoleNotOk` and `consoleNotConfirmed` (how many), `allReleased` with `allReleasedReason` (the reason a person wrote, one line of at most 200 characters) and `allReleasedSince` (from the program's status, null while it has not said so), `unreadable` |
 
 A status is `stale`, never `ok`, when its `at` is older than `check.staleAfterSeconds` (300 by default), is missing, is not a time, or is more than a minute ahead of the check's clock (a wrong clock would otherwise read as fresh for as long as it runs ahead): a program that is stopped, crash-looping or hung leaves its last status behind. The limit is refused when it is below the larger of 3 times `interval` and `interval` plus `roundDeadline` plus `clientTimeout` (105 s with the defaults), because a healthy round that is slow can take that long.
 
@@ -178,7 +190,7 @@ A status is `stale`, never `ok`, when its `at` is older than `check.staleAfterSe
 | `gate-console-not-confirmed` | waits | the level is written but the identity provider has not confirmed it, or the state could not be read, in at least `waitRuns` runs within the look-back |
 | `gate-not-placed` | waits | an approved gate is in no slot, in at least `check.alerts.waitRuns` runs (3) within the look-back of that many runs plus a minute |
 | `gate-check-unreadable` | waits | a part could not be read, or the status is absent, in at least `waitRuns` runs within the same look-back |
-| `gate-all-released` | at once | every gate is released by the key `all`; it lasts as long as the key, also while the program is off |
+| `gate-all-released` | at once | every gate is released by the key `all`; it lasts as long as the key, also while the program is off; the Alert's text is fixed, the reason and the time are in the run line and the status |
 | `gate-check-silent` | | no success run line in the last `waitRuns` runs |
 
 ### The consoles: what the report shows and what it does not

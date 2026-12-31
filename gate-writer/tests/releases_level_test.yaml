@@ -1,0 +1,68 @@
+suite: who may write a release
+templates:
+  - templates/releases-level.yaml
+  - templates/validate.yaml
+release:
+  name: gw
+  namespace: gate-writer
+tests:
+  - it: renders nothing while the chart is off
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/releases-level.yaml
+  - it: matches writes of one ConfigMap in the namespace of the release, by people only, and refuses with the text the portal reads
+    set: {enabled: true}
+    template: templates/releases-level.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 0
+      - equal:
+          path: spec.matchConstraints
+          value:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gate-writer}}
+            resourceRules: [{apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE, DELETE], resources: [configmaps]}]
+        documentIndex: 0
+      - equal:
+          path: spec.matchConditions
+          value:
+            - {name: the-releases, expression: "(object != null ? object.metadata.name : oldObject.metadata.name) == 'gate-writer-releases'"}
+            - {name: a-person, expression: "!(request.userInfo.username.startsWith('system:') || (has(request.userInfo.groups) && [\"system:masters\"].exists(g, g in request.userInfo.groups)))"}
+        documentIndex: 0
+      - equal:
+          path: spec.validations
+          value:
+            - expression: "has(request.userInfo.groups) && \"krateo:loa:2\" in request.userInfo.groups"
+              reason: Forbidden
+              message: "krateo:step-up-required acr=gold capability=gate-writer.release; Lifting the protection of critical actions"
+        documentIndex: 0
+      - equal: {path: spec, value: {policyName: krateo-gate-releases-level, validationActions: [Deny]}}
+        documentIndex: 1
+  - it: an empty exempt list leaves only the machines
+    set: {enabled: true, exemptGroups: []}
+    template: templates/releases-level.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: "spec.matchConditions[1].expression", value: "!(request.userInfo.username.startsWith('system:'))"}
+  - it: with two levels the one for a release has to be named
+    set: {enabled: true, levels: {"urn:other": {acr: silver, group: "krateo:loa:1"}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'levels has more than one entry'}
+  - it: the named level is the one asked for
+    set: {enabled: true, releaseLevel: "urn:other", levels: {"urn:other": {acr: silver, group: "krateo:loa:1"}}}
+    template: templates/releases-level.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: "spec.validations[0].message", pattern: "acr=silver "}
+      - equal: {path: "spec.validations[0].expression", value: "has(request.userInfo.groups) && \"krateo:loa:1\" in request.userInfo.groups"}
+  - it: a level that does not exist is refused
+    set: {enabled: true, releaseLevel: "urn:none"}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'is not a key of levels'}
+  - it: the namespace of the records is refused as the program's own
+    set: {enabled: true, recordNamespace: gate-writer}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'in a namespace of its own'}
