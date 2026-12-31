@@ -1464,8 +1464,8 @@ newer registered or validated version changes nothing a tenant has until it is a
 skipped. Names the child already renders (otel-collector-daemonset, openstack, krateo-auth-basic) are skipped.
 Entries are sorted by name. kind is the chart name in PascalCase (openstack -> Openstack).
 Each entry also carries apiRef (the composition-images RESTAction, installed in the child's namespace by a helm entry of
-the Vcluster, templates/vcluster.yaml) and the statusDataTemplate entry that projects its result to status.runningImages
-(docs/composition-images.md); the installer renders both into the CompositionDefinition it owns for a registerOnly entry.
+the Vcluster, templates/vcluster.yaml) and the statusDataTemplate entries that project its result to status.runningImages,
+status.reports and status.reportsOmitted (docs/composition-images.md); the installer renders both into the CompositionDefinition it owns for a registerOnly entry.
 
 Fail closed: on a live render (the cluster lists namespaces) a missing rollout ConfigMap fails the render.
 An empty list would make the child installer prune every CompositionDefinition it had exposed. With no
@@ -1541,6 +1541,28 @@ Needs a child installer that stamps helm.sh/resource-policy: keep on appended re
           maxItems: 64
           items:
             type: string
+      - forPath: reports
+        expression: '${ .api.reports.items // empty }'
+        schema:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: {type: string}
+              state: {type: string}
+              message: {type: string}
+              notHeld:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    key: {type: string}
+                    reason: {type: string}
+              truncated: {type: boolean}
+      - forPath: reportsOmitted
+        expression: '${ .api.reports.omitted // empty }'
+        schema:
+          type: integer
 {{-     end -}}
 {{-   end -}}
 {{- end -}}

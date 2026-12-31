@@ -11,9 +11,13 @@ tests:
       - equal: {path: metadata.name, value: composition-images}
       - equal: {path: metadata.namespace, value: krateo-system}
 
-  - it: makes one call, named images, which the statusDataTemplate expression reads under .api
+  - it: makes two independent calls, images and reports, which the statusDataTemplate expressions read under .api
     asserts:
-      - lengthEqual: {path: spec.api, count: 1}
+      - lengthEqual: {path: spec.api, count: 2}
+      - equal: {path: 'spec.api[1].name', value: reports}
+      - equal: {path: 'spec.api[1].continueOnError', value: true}
+      - equal: {path: 'spec.api[1].errorKey', value: reportsError}
+      - notExists: {path: 'spec.api[1].dependsOn'}
       - equal: {path: 'spec.api[0].name', value: images}
       - equal: {path: 'spec.api[0].continueOnError', value: true}
       - equal: {path: 'spec.api[0].errorKey', value: imagesError}
@@ -25,10 +29,19 @@ tests:
           path: 'spec.api[0].path'
           value: '${ "/api/v1/namespaces/" + (.compositionNamespace // "") + "/pods?labelSelector=krateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
 
+  - it: lists ConfigMaps in the composition's own namespace that carry its id AND the report label
+    asserts:
+      - equal:
+          path: 'spec.api[1].path'
+          value: '${ "/api/v1/namespaces/" + (.compositionNamespace // "") + "/configmaps?labelSelector=krateo.io%2Fcomposition-id%3D" + (.compositionId // "") + "%2Ckrateo.io%2Fcomposition-report" }'
+
   - it: never interpolates, which would report a namespace called null
     asserts:
       - notMatchRegex:
           path: 'spec.api[0].path'
+          pattern: '\\\('
+      - notMatchRegex:
+          path: 'spec.api[1].path'
           pattern: '\\\('
 
   - it: is namespaced from the extras, never cluster-wide and never from a stage
