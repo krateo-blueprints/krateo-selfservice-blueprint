@@ -74,6 +74,16 @@ tests:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'spec\.console\.url'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'forPath: ticketing\.queue'}
       - notExists: {path: 'metadata.annotations["selfservice.krateo.io/openstack-status"]'}
+  - it: "0.3.89: the component is registered with the release's entries, urlRequiresAcr among them, its expression unchanged"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.openstack.version: "0.3.89"
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: '  - name: openstack\n    kind: "Openstack"\n    version: "0.3.89"\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'forPath: ticketing\.queue'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'spec\.console\.requiresAcr\s+//\s+""\)\s+\|\s+if\s+type\s+==\s+"string"\s+and\s+test\("\^\[A-Za-z0-9\._-\]\{1,64\}\\\\z"\)\s+then\s+\.\s+else\s+null\s+end'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'forPath: urlRequiresAcr'}
+      - notExists: {path: 'metadata.annotations["selfservice.krateo.io/openstack-status"]'}
   - it: the profile's default version has fields, the annotation is absent and ticketing.queue is there
     documentSelector: {path: kind, value: Vcluster}
     asserts:
