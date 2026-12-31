@@ -104,7 +104,7 @@ provider_ready() { # provider_ready <observedGeneration> <True|False>
 # the check: its chart installed with the program off and the CronJob suspended; each call of `check` is one Job made from the CronJob
 H install gw "$work/gate-writer" -n "$gw" --create-namespace --set check.enabled=true --set check.suspend=true --set check.image.repository=mirror.gcr.io/alpine/k8s >/dev/null
 K -n krateo-blueprint-records create configmap blueprint-record-web --from-literal=approved.digest=sha256:x --from-literal=approved.gate= \
-  --from-literal='approved.console={"clientId":"horizon","requiresAcr":"urn:krateo:loa:2"}' >/dev/null
+  --from-literal='approved.console={"clientId":"keystone","requiresAcr":"urn:krateo:loa:2"}' >/dev/null
 n=0
 check() { # sets `state` (the console line's state, empty when there is no line) and `counts` (consoleNotOk,consoleNotConfirmed)
   n=$((n+1)); K -n "$gw" create job --from=cronjob/gate-check "run-$n" >/dev/null

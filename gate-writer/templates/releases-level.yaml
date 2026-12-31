@@ -1,0 +1,49 @@
+{{- /*
+Who may write gate-writer-releases: a person needs the second factor, because one entry there lifts a gate (docs/gate-writer.md, Who may write a release).
+Any create, update or delete of exactly this ConfigMap by a person who does not carry the group of `releaseLevel` is refused with the text the portal turns into
+the request for the code. The machines (users whose name starts with "system:") and exemptGroups pass, the same callers every gate lets through: the
+controller that installs this chart creates and keeps the ConfigMap. Nothing else in the namespace is matched. Part of the release, not a slot.
+*/}}
+{{- if .Values.enabled }}
+{{- $l := fromJson (include "gate-writer.releaseLevel" .) }}
+{{- $exempt := list "request.userInfo.username.startsWith('system:')" }}
+{{- with .Values.exemptGroups }}
+{{- $exempt = append $exempt (printf "(has(request.userInfo.groups) && %s.exists(g, g in request.userInfo.groups))" (toJson .)) }}
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-gate-releases-level
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [configmaps]
+  matchConditions:
+    - name: the-releases
+      expression: "object != null ? has(object.metadata.name) && object.metadata.name == 'gate-writer-releases' : oldObject.metadata.name == 'gate-writer-releases'"
+    - name: a-person
+      expression: {{ printf "!(%s)" (join " || " $exempt) | quote }}
+  validations:
+    - expression: {{ printf "has(request.userInfo.groups) && %s in request.userInfo.groups" (toJson $l.group) | quote }}
+      reason: Forbidden
+      message: {{ printf "krateo:step-up-required acr=%s capability=gate-writer.release; Lifting the protection of critical actions" $l.acr | quote }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-gate-releases-level
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+spec:
+  policyName: krateo-gate-releases-level
+  validationActions: [Deny]
+{{- end }}

@@ -24,6 +24,15 @@ app.kubernetes.io/part-of: krateo-blueprint-rollout
 {{- $out | toJson -}}
 {{- end -}}
 
+{{- /* the level a person needs to write gate-writer-releases: levels[releaseLevel], or the only entry of levels. */ -}}
+{{- define "gate-writer.releaseLevel" -}}
+{{- $k := .Values.releaseLevel -}}
+{{- if and (not $k) (eq (len .Values.levels) 1) -}}{{- $k = first (keys .Values.levels) -}}{{- end -}}
+{{- if not $k -}}{{- fail "gate-writer: levels has more than one entry: name in releaseLevel the one a person needs to write a release" -}}{{- end -}}
+{{- if not (hasKey .Values.levels $k) -}}{{- fail "gate-writer: releaseLevel must be one of the keys of levels" -}}{{- end -}}
+{{- get .Values.levels $k | toJson -}}
+{{- end -}}
+
 {{- /* A duration written as the program reads it (h, m, s parts: 30s, 5m, 1m30s) in whole seconds. Anything else fails the render. */ -}}
 {{- define "gate-writer.seconds" -}}
 {{- $d := . | toString -}}

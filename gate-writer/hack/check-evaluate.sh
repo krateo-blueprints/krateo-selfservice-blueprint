@@ -26,6 +26,8 @@ chmod +x "$work/bin/kubectl"
 export FIX="$work/fix" KUBECTL="$work/bin/kubectl" WORK_DIR="$work/w" EVALUATE_JQ="$files/evaluate.jq" GW_NS=gw SLOTS=3 NOW_EPOCH=1800000000 RUN_ID=run-1 STALE_AFTER=300
 export LEVELS_JSON='{"urn:krateo:loa:2":{"acr":"gold","group":"g"}}'; echo '{"items":[]}' > "$work/fix/consoles.json"
 run() { bash "$files/check.sh" 2>"$work/err"; }
+# the program's status with these fields
+st() { echo "{\"data\":{\"status\":\"{$1}\"}}" > $FIX/status.json; }
 status_ok() { echo '{"data":{"status":"{\"at\":\"2027-01-15T07:59:30Z\",\"abstained\":\"\",\"abstainingSince\":\"\",\"missing\":0,\"findings\":[]}"}}' > $FIX/status.json; }
 slots3() { for i in 01 02 03; do echo "{\"metadata\":{\"annotations\":{\"krateo.io/gate-owner\":\"${1:-}\"}}}" > "$FIX/slot-krateo-bp-gate-slot-$i.json"; done; }
 rec() { # name gate [console]
@@ -33,7 +35,7 @@ rec() { # name gate [console]
 vcl() { # the console strings as JSON text, or empty for an object with no data; the object carries a secret-like extra key that must never be read
   jq -nc --arg a "$1" '{items:[{metadata:{namespace:"krateo-system",name:"tenant-a-a-console-state",labels:{"krateo.io/purpose":"console-state","selfservice.krateo.io/customer-namespace":"tenant-a","selfservice.krateo.io/cluster":"a"}},
     data:((if $a != "" then ($a | (try fromjson catch {found:$a})) else {} end) + {secret:"PLANTED-SECRET-VALUE"})}]}' > $FIX/consoles.json; }
-G='[{"capability":"web-delete"}]'; C='{"clientId":"horizon","requiresAcr":"urn:krateo:loa:2"}'
+G='[{"capability":"web-delete"}]'; C='{"clientId":"keystone","requiresAcr":"urn:krateo:loa:2"}'
 line() { jq -c "select(.event == \"$1\")" | head -1; }
 
 status_ok; slots3 ""; echo '{"data":{}}' > $FIX/releases.json; rec web "$G"
@@ -42,6 +44,17 @@ slots3 ""; echo '{"metadata":{"annotations":{"krateo.io/gate-owner":"web/web-del
 out=$(run); check "a gate in a slot is placed" "$(echo "$out" | line krateo.gate.record | jq -c .state)" '"placed"'
 echo '{"data":{"web.web-delete":"released"}}' > $FIX/releases.json; slots3 ""
 out=$(run); check "a released gate is released, not notPlaced" "$(echo "$out" | line krateo.gate.record | jq -c .state)" '"released"'
+echo '{"data":{}}' > $FIX/releases.json
+# every gate released: the key `all` with a reason. Without a reason it releases nothing.
+check "no run says every gate is released while the key is absent" "$(echo "$out" | line krateo.gate.run | jq -c .allReleased)" 'false'
+echo '{"data":{"all":"maintenance"}}' > $FIX/releases.json
+allout=$(run); check "every gate released: the run line and the writer line say so" "$(echo "$allout" | jq -c 'select(.event=="krateo.gate.run" or .event=="krateo.gate.writer") | .allReleased' | sort -u)" 'true'
+check "and an approved gate is released, not notPlaced" "$(echo "$allout" | line krateo.gate.record | jq -c .state)" '"released"'
+jq -nc '{data:{all:("line one\nline\ttwo " + ("x" * 300))}}' > $FIX/releases.json; st '\"at\":\"2027-01-15T07:59:30Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[],\"allReleasedSince\":\"2027-01-15T07:00:00Z\"'
+allout=$(run); check "the run line carries the reason as one line of at most 200 characters, and since when" "$(echo "$allout" | line krateo.gate.run | jq -c '[(.allReleasedReason|startswith("line one line two xxx")),(.allReleasedReason|length),.allReleasedSince]')" '[true,200,"2027-01-15T07:00:00Z"]'
+rm $FIX/status.json; allout=$(run); check "without the program's status the reason is there and the time is unknown" "$(echo "$allout" | line krateo.gate.run | jq -c '[(.allReleasedReason|length),.allReleasedSince]')" '[200,null]'; status_ok
+echo '{"data":{"all":"  "}}' > $FIX/releases.json
+allout=$(run); check "the key without a reason releases nothing" "$(echo "$allout" | jq -c 'select(.event=="krateo.gate.run") | [.allReleased,.notPlaced]')" '[false,1]'
 echo '{"data":{}}' > $FIX/releases.json
 check "a run where everything was read ends in success" "$(echo "$out" | jq -c 'select(.event=="krateo.gate.run") | .result')" '"success"'
 
@@ -61,7 +74,6 @@ rm $FIX/status.fail; status_ok
 
 
 # a status that is old, has no time, or has a time that is not one: stale, never ok (a stopped, crash-looping or hung program leaves its last status behind)
-st() { echo "{\"data\":{\"status\":\"{$1}\"}}" > $FIX/status.json; }
 st '\"at\":\"2027-01-15T07:50:00Z\",\"abstained\":\"\",\"abstainingSince\":\"\",\"missing\":0,\"findings\":[]'
 out=$(run); check "a status 10 minutes old is stale" "$(echo "$out" | line krateo.gate.writer | jq -c '[.result,.ageSeconds]')" '["stale",600]'
 check "and the run line says stale" "$(echo "$out" | line krateo.gate.run | jq -c '.stale')" 'true'
@@ -136,8 +148,17 @@ vcl '{"clientId":"c","found":"yes","written":"gold","confirmed":"not confirmed"}
 vcl '';                                                                              check "console: an object with no data is unreadable, never ok" "$(state)" '"unreadable"'
 vcl 'not json {';                                                                    check "console: a found that is none of the four values is unreadable, never ok" "$(state)" '"unreadable"'
 vcl '{"clientId":"c","found":"maybe"}';                                              check "console: an unknown found is unreadable, never ok" "$(state)" '"unreadable"'
-rec web "$G" '{"clientId":"horizon","requiresAcr":"urn:other"}'; vcl '{"clientId":"c","found":"yes","written":"gold","confirmed":"gold"}'
+rec web "$G" '{"clientId":"keystone","requiresAcr":"urn:other"}'; vcl '{"clientId":"c","found":"yes","written":"gold","confirmed":"gold"}'
 check "console: a level the platform does not know is unknownLevel" "$(state)" '"unknownLevel"'
+rec web "$G" "$C"
+# the console's names: keystone, and horizon for one version; any other name is reported and counted on its own, not for the Alert, with or without a customer's object
+vcl '{"clientId":"c","found":"yes","written":"off","confirmed":"off"}'
+for name in keystone horizon; do rec web "$G" '{"clientId":"'$name'","requiresAcr":"urn:krateo:loa:2"}'
+  check "console: $name is looked at" "$(state)" '"levelDiffers"'; done
+rec web "$G" '{"clientId":"planted","requiresAcr":"urn:krateo:loa:2"}'; out=$(run)
+check "console: an unknown name is reported once, by name" "$(echo "$out" | line krateo.gate.console | jq -c '[.console,.state]')" '["planted","unknownConsole"]'
+check "and counted on its own, not for an Alert" "$(echo "$out" | line krateo.gate.run | jq -c '[.consoleUnknown,.consoleNotOk,.consoleNotConfirmed]')" '[1,0,0]'
+echo '{"items":[]}' > $FIX/consoles.json; check "console: an unknown name is reported without any customer's object too" "$(state)" '"unknownConsole"'
 rec web "$G" "$C"
 # the run line sums the consoles up, one line per run
 vcl '{"clientId":"c","found":"none","written":"","confirmed":""}'; out=$(run)
@@ -192,5 +213,16 @@ plant_console() { # a changed console rule must be caught
   status_ok; rec web "$G"; slots3 ""
 }
 plant_console "a missing client is read as ok" 's/elif (\$c.found \/\/ "") == "none" then "clientMissing"/elif ($c.found \/\/ "") == "none" then "ok"/'
+plant_name() { # name, sed-expression, the console's name in the record, the state the right program gives
+  sed "$2" "$files/evaluate.jq" > "$work/planted.jq"
+  if cmp -s "$files/evaluate.jq" "$work/planted.jq"; then echo "FAIL control $1: the change did not apply"; fail=1; return; fi
+  rec web "$G" '{"clientId":"'$3'","requiresAcr":"urn:krateo:loa:2"}'; vcl '{"clientId":"c","found":"none","written":"","confirmed":""}'
+  got=$(EVALUATE_JQ="$work/planted.jq" bash "$files/check.sh" 2>/dev/null | line krateo.gate.console | jq -c .state)
+  if [ "$got" = "$4" ]; then echo "FAIL control $1 survived"; fail=1; else echo "ok   control $1 killed"; fi
+  status_ok; rec web "$G"; slots3 ""
+}
+plant_name "only the former name is known" 's/\["keystone", "horizon"\]/["horizon"]/' keystone '"clientMissing"'
+plant_name "the former name is no longer known" 's/\["keystone", "horizon"\]/["keystone"]/' horizon '"clientMissing"'
+plant_name "an unknown name is not reported" 's/"unknownConsole"}/"notVisible"}/' planted '"unknownConsole"'
 plant "a gate in no slot is read as placed" 's/else "notPlaced" end/else "placed" end/'
 exit $fail
