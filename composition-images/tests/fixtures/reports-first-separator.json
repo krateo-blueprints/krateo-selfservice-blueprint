@@ -1,0 +1,21 @@
+{
+ "reports": {
+  "kind": "ConfigMapList",
+  "items": [
+   {
+    "metadata": {
+     "name": "a",
+     "labels": {
+      "krateo.io/composition-report": "tags",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": {
+     "state": "requested",
+     "message": "",
+     "notHeld": "url: see https://x: y: z\nno separator here\n\n  \r\n"
+    }
+   }
+  ]
+ }
+}

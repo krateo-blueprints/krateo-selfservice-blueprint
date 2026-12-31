@@ -1,0 +1,50 @@
+{
+ "reports": {
+  "kind": "ConfigMapList",
+  "items": [
+   {
+    "metadata": {
+     "name": "gone",
+     "labels": {
+      "krateo.io/composition-report": "tags",
+      "krateo.io/composition-id": "u"
+     },
+     "deletionTimestamp": "2026-12-31T00:00:00Z"
+    },
+    "data": {
+     "state": "none"
+    }
+   },
+   {
+    "metadata": {
+     "name": "empty",
+     "labels": {
+      "krateo.io/composition-report": "",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": {
+     "state": "none"
+    }
+   },
+   {
+    "metadata": {
+     "name": "nolabels"
+    },
+    "data": {
+     "state": "none"
+    }
+   },
+   {
+    "metadata": {
+     "name": "nodata",
+     "labels": {
+      "krateo.io/composition-report": "bare",
+      "krateo.io/composition-id": "u"
+     }
+    },
+    "data": null
+   }
+  ]
+ }
+}
