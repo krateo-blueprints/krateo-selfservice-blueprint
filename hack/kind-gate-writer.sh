@@ -102,6 +102,9 @@ res="$(dget '{.status.resource}')"; kindname="$(dget '{.status.kind}')"
 printf 'apiVersion: %s\nkind: %s\nmetadata: {name: gate-writer, namespace: gate-writer}\nspec: {enabled: true, interval: 5s, roundDeadline: 15s}\n' "$(dget '{.status.apiVersion}')" "$kindname" | K apply -f - >/dev/null || die "composition"
 runs() { [ "$(K -n gate-writer get deploy gate-writer -o jsonpath='{.spec.template.spec.containers[0].image}|{.status.readyReplicas}|{.status.updatedReplicas}')" = "$image:$1|1|1" ]; }
 poll 480 runs "$old" || { comp -o yaml | tail -60; die "the program of $old"; }
+# kubectl's list of served versions as it is before any update, kept for the step after the former version is gone
+oldlist="$work/old-list"; former="$(dget '{.status.apiVersion}')"; former="${former#*/}"
+KUBECACHEDIR="$oldlist" K -n gate-writer get "$res" gate-writer >/dev/null || die "the list of served versions before the update"
 row "$old: a gate is in force: a person without the level is refused" poll 60 refused del web-delete
 row "$old: the second gate too" poll 60 refused mk shop-create
 row "the refusal names the slot" grep -qE "krateo-bp-gate-slot-0[12]" "$out/refusal.txt"
@@ -239,6 +242,17 @@ REL '{"data":{"web.web-delete":null}}' >/dev/null; row "without the release it i
 slot="$(grep -oE 'krateo-bp-gate-slot-[0-9]+' "$out/refusal.txt" | head -1)"
 admin patch validatingadmissionpolicy "$slot" --type=json -p "$EMPTY" >/dev/null
 row "a slot emptied by hand without a release is filled again by the running program" poll 60 refused del web-delete
+
+step "the former version is no longer served"
+# core-provider keeps it for 5 minutes after the update and removes it on its next pass (seen 7 minutes after the update). Everything after
+# this runs with the list kubectl made before the update, so the removal always lies between the two.
+versions() { K get crd "$res.composition.krateo.io" -o json | jq -r '[.spec.versions[] | select(.served) | .name] | join(" ")'; }
+gone_former() { local v; v="$(versions)" && [ -n "$v" ] && case " $v " in *" $former "*) return 1;; esac; }
+echo "     served now: $(versions) ($(date -u +%H:%M:%S))"
+poll "${FORMER_GONE_WITHIN:-600}" gone_former && ok "$former is no longer served" || die "$former is still served after ${FORMER_GONE_WITHIN:-600} s: $(versions)"
+echo "     served now: $(versions) ($(date -u +%H:%M:%S))"
+export KUBECACHEDIR="$oldlist"
+echo "     control, the bare name with the old list (may fail): $(K -n gate-writer get "$res" gate-writer -o name 2>&1 | tail -1)"
 
 step "a rule that refuses every write of everybody"
 spec '{"spec":{"image":{"tag":"none"}}}'; poll 300 nopod || die "the program is still running"; ok "the program is down"
