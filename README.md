@@ -166,7 +166,7 @@ ordinary people belong in `tenant`.** Everyone in `tenant` signs in, gets a name
 of their own with a role, a limit range and a quota, and has no right outside it. See `docs/configuration.md` and `hack/kind-child-tenancy.sh`.
 
 What the key also does to the customer's platform: its authn names each person's session Secret after the exact username (`exactUsernames`, which tenant onboarding
-needs to recognise a person), the `tenant` group reads the portal shell, the compositions page and the dashboard (the pages that filter per person) and nothing
+needs to recognise a person), the `tenant` group reads the portal shell, the compositions page, the dashboard and the blueprints page with its create form (the pages that filter per person) and nothing
 administrative, and the control plane restarts once. Switching the key off later does not turn exact names off.
 
 ### Switching it on: runbook

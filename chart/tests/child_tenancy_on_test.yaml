@@ -121,11 +121,11 @@ tests:
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '\n  authn:\n    env:\n      AUTHN_KUBECONFIG_CRT_EXPIRES_IN: "?1h"?\n(    [^\n]*\n|      [^\n]*\n)*    exactUsernames:\n      enabled: true'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?s)\n  authn:\n.*\n  authn:\n'}
-  - it: the tenant group reads the shell, the compositions page and the dashboard, nothing else
+  - it: the tenant group reads the shell, the compositions page, the dashboard and the blueprints page, nothing else
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '\n  portal:\n    readerGroups: \["child:alpha.dev:tenant"\]\n  compositions-page:\n    readerGroups: \["admins","devs","child:alpha.dev:tenant"\]\n  dashboard-page:\n    readerGroups: \["admins","devs","child:alpha.dev:tenant"\]'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '\n  portal:\n    readerGroups: \["child:alpha.dev:tenant"\]\n  compositions-page:\n    readerGroups: \["admins","devs","child:alpha.dev:tenant"\]\n  dashboard-page:\n    readerGroups: \["admins","devs","child:alpha.dev:tenant"\]\n  blueprints-page:\n    readerGroups: \["admins","devs","child:alpha.dev:tenant"\]'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(observability-page|alerts-page|incidents-page|audit-page):[^\n]*\n    readerGroups:[^\n]*tenant'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: 'service-desk-page:\n    readerGroups:[^\n]*:tenant'}
   - it: members of the tenant group may write only the listed composition kinds
