@@ -65,8 +65,8 @@
         "pattern": "^[a-z][-a-z0-9]*$",
         "x-kubernetes-validations": [
           {
-            "rule": "!(self in ['selfservicekrateoes', 'selfservicekrateos', 'selfservicekrateo', 'tenants', 'vclusters', 'installers', 'compositiondefinitions'])",
-            "message": "This kind can't be given to a team: it is one of the platform's own."
+            "rule": "!(self in ['selfservicekrateoes', 'selfservicekrateos', 'selfservicekrateo', 'tenants', 'vclusters', 'installers', 'compositiondefinitions', 'krateoauthbasics', 'krateoauthbasic', 'openstacks', 'aodhs', 'barbicans', 'blazars', 'ceilometers', 'cinders', 'cloudkitties', 'cyborgs', 'designates', 'freezers', 'glances', 'gnocchis', 'heats', 'horizons', 'ironics', 'keystones', 'libvirts', 'magnums', 'manilas', 'mariadbs', 'masakaris', 'memcacheds', 'mistrals', 'neutrons', 'novas', 'octavias', 'openstackmonitorings', 'openvswitches', 'placements', 'powerdns', 'rabbitmqs', 'redis', 'skylines', 'swifts', 'tackers', 'troves', 'watchers', 'zaqars'])",
+            "message": "This service can only be ordered by the platform's administrators."
           }
         ]
       }

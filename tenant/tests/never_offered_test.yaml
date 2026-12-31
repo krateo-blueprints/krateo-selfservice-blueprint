@@ -1,0 +1,264 @@
+suite: kinds no team is ever given (files/never-offered.yaml)
+templates:
+  - report.yaml   # rendered first, so a refusal is reported there
+  - access.yaml
+release:
+  name: red
+  namespace: krateo-system
+tests:
+  - it: refuses selfservicekrateoes
+    set: {team: red, services: [selfservicekrateoes]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "selfservicekrateoes: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses selfservicekrateos
+    set: {team: red, services: [selfservicekrateos]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "selfservicekrateos: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses selfservicekrateo
+    set: {team: red, services: [selfservicekrateo]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "selfservicekrateo: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses tenants
+    set: {team: red, services: [tenants]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "tenants: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses vclusters
+    set: {team: red, services: [vclusters]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "vclusters: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses installers
+    set: {team: red, services: [installers]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "installers: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses compositiondefinitions
+    set: {team: red, services: [compositiondefinitions]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "compositiondefinitions: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses krateoauthbasics
+    set: {team: red, services: [krateoauthbasics]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "krateoauthbasics: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses krateoauthbasic
+    set: {team: red, services: [krateoauthbasic]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "krateoauthbasic: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses openstacks
+    set: {team: red, services: [openstacks]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "openstacks: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses aodhs
+    set: {team: red, services: [aodhs]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "aodhs: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses barbicans
+    set: {team: red, services: [barbicans]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "barbicans: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses blazars
+    set: {team: red, services: [blazars]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "blazars: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses ceilometers
+    set: {team: red, services: [ceilometers]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "ceilometers: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses cinders
+    set: {team: red, services: [cinders]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "cinders: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses cloudkitties
+    set: {team: red, services: [cloudkitties]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "cloudkitties: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses cyborgs
+    set: {team: red, services: [cyborgs]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "cyborgs: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses designates
+    set: {team: red, services: [designates]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "designates: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses freezers
+    set: {team: red, services: [freezers]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "freezers: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses glances
+    set: {team: red, services: [glances]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "glances: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses gnocchis
+    set: {team: red, services: [gnocchis]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "gnocchis: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses heats
+    set: {team: red, services: [heats]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "heats: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses horizons
+    set: {team: red, services: [horizons]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "horizons: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses ironics
+    set: {team: red, services: [ironics]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "ironics: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses keystones
+    set: {team: red, services: [keystones]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "keystones: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses libvirts
+    set: {team: red, services: [libvirts]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "libvirts: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses magnums
+    set: {team: red, services: [magnums]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "magnums: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses manilas
+    set: {team: red, services: [manilas]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "manilas: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses mariadbs
+    set: {team: red, services: [mariadbs]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "mariadbs: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses masakaris
+    set: {team: red, services: [masakaris]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "masakaris: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses memcacheds
+    set: {team: red, services: [memcacheds]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "memcacheds: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses mistrals
+    set: {team: red, services: [mistrals]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "mistrals: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses neutrons
+    set: {team: red, services: [neutrons]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "neutrons: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses novas
+    set: {team: red, services: [novas]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "novas: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses octavias
+    set: {team: red, services: [octavias]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "octavias: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses openstackmonitorings
+    set: {team: red, services: [openstackmonitorings]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "openstackmonitorings: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses openvswitches
+    set: {team: red, services: [openvswitches]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "openvswitches: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses placements
+    set: {team: red, services: [placements]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "placements: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses powerdns
+    set: {team: red, services: [powerdns]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "powerdns: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses rabbitmqs
+    set: {team: red, services: [rabbitmqs]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "rabbitmqs: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses redis
+    set: {team: red, services: [redis]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "redis: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses skylines
+    set: {team: red, services: [skylines]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "skylines: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses swifts
+    set: {team: red, services: [swifts]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "swifts: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses tackers
+    set: {team: red, services: [tackers]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "tackers: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses troves
+    set: {team: red, services: [troves]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "troves: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses watchers
+    set: {team: red, services: [watchers]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "watchers: This service can only be ordered by the platform's administrators"}}]
+  - it: refuses zaqars
+    set: {team: red, services: [zaqars]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "zaqars: This service can only be ordered by the platform's administrators"}}]
+  - it: a neighbour is still given while the catalogue holds a kind of the list
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "core.krateo.io/v1alpha1/CompositionDefinition": {gvr: {group: core.krateo.io, version: v1alpha1, resource: compositiondefinitions}, namespaced: true}
+        "rbac.authorization.k8s.io/v1/Role": {gvr: {group: rbac.authorization.k8s.io, version: v1, resource: roles}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: openstack, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-3-89, resource: openstacks}}
+    set: {team: red, services: [webapps]}
+    template: access.yaml
+    asserts:
+      - equal: {path: rules, value: [{apiGroups: [composition.krateo.io], resources: [webapps], verbs: [get, list, watch, create, update, patch, delete]}]}
+        documentIndex: 1
+  - it: refuses a kind of the list although it is registered in the catalogue namespace
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "core.krateo.io/v1alpha1/CompositionDefinition": {gvr: {group: core.krateo.io, version: v1alpha1, resource: compositiondefinitions}, namespaced: true}
+        "rbac.authorization.k8s.io/v1/Role": {gvr: {group: rbac.authorization.k8s.io, version: v1, resource: roles}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: openstack, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-3-89, resource: openstacks}}
+    set: {team: red, services: [openstacks, webapps]}
+    template: report.yaml
+    asserts: [{failedTemplate: {errorPattern: "openstacks: This service can only be ordered by the platform's administrators"}}]
+  - it: a team that exists loses every right on a kind of the list, reading too, and the rest of it goes on
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "core.krateo.io/v1alpha1/CompositionDefinition": {gvr: {group: core.krateo.io, version: v1alpha1, resource: compositiondefinitions}, namespaced: true}
+        "rbac.authorization.k8s.io/v1/Role": {gvr: {group: rbac.authorization.k8s.io, version: v1, resource: roles}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: openstack, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-3-89, resource: openstacks}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: team-red, annotations: {meta.helm.sh/release-name: red, meta.helm.sh/release-namespace: krateo-system}}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-ann, annotations: {krateo.io/tenant-username: ann}}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-bo, labels: {identity.krateo.io/access: none}, annotations: {krateo.io/tenant-username: bo}}}
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata: {name: team-member, namespace: team-red}
+          rules: [{apiGroups: [composition.krateo.io], resources: [databases, novas, openstacks, webapps], verbs: [get, create]}]
+    set:
+      team: red
+      members: [{name: ann}, {name: bo}]
+      services: [openstacks, webapps]
+    asserts:
+      - equal: {path: data.notOffered, value: openstacks}
+        template: access.yaml
+        documentIndex: 0
+      - equal: {path: data.noLongerGiven, value: databases}
+        template: access.yaml
+        documentIndex: 0
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [composition.krateo.io], resources: [webapps], verbs: [get, list, watch, create, update, patch, delete]}
+            - {apiGroups: [composition.krateo.io], resources: [databases], verbs: [get, list, watch]}
+        template: access.yaml
+        documentIndex: 1
+      - equal: {path: subjects, value: [{kind: User, apiGroup: rbac.authorization.k8s.io, name: ann}]}
+        template: access.yaml
+        documentIndex: 2
+      - equal: {path: data.notHeld, value: "access closed: 1 person\nopenstacks: This service can only be ordered by the platform's administrators."}
+        template: report.yaml

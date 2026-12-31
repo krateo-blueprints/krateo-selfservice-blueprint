@@ -32,10 +32,26 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{- define "tenant.adminsOnly" -}}
+This service can only be ordered by the platform's administrators.
+{{- end -}}
+
+{{/*
+The kinds no team is ever given. An empty list means a broken package, and nothing is rendered from one.
+*/}}
+{{- define "tenant.neverOffered" -}}
+{{- $kinds := .Files.Get "files/never-offered.yaml" | fromYamlArray -}}
+{{- if not $kinds -}}
+{{- fail "files/never-offered.yaml is missing or empty in this package of the chart" -}}
+{{- end -}}
+{{- $kinds | toJson -}}
+{{- end -}}
+
 {{/*
 The services. "offered" may be given: the kind's CompositionDefinition is in the namespace krateo-catalog, where an administrator registers the
 blueprints meant for teams, and has been read by the platform (status). Every other name is "notOffered" and gives no right. A name that is no kind is
-refused, and so are kinds that are never given, wherever they are registered (the same list as in values.schema.json: tests/check_refused_kinds.py).
+refused, and so are the kinds no team is ever given, wherever they are registered (files/never-offered.yaml). The form's rule refuses those before the order
+is stored; here they stop a new team, but never one that exists: it gets no right on them and the rest of its form still applies ("adminsOnly").
 */}}
 {{- define "tenant.services" -}}
 {{- $catalog := dict -}}
@@ -51,20 +67,26 @@ refused, and so are kinds that are never given, wherever they are registered (th
 {{- end -}}
 {{- $offered := list -}}
 {{- $notOffered := list -}}
+{{- $adminsOnly := list -}}
+{{- $never := include "tenant.neverOffered" . | fromJsonArray -}}
+{{- $exists := lookup "v1" "Namespace" "" (include "tenant.namespace" .) -}}
 {{- range $s := .Values.services | default list -}}
 {{- if not (regexMatch "^[a-z][-a-z0-9]*$" (toString $s)) -}}
 {{- fail "services: each entry must be the plural of a composition kind (lowercase letters, digits and '-'); a wildcard is refused" -}}
 {{- end -}}
-{{- if has $s (list "selfservicekrateoes" "selfservicekrateos" "selfservicekrateo" "tenants" "vclusters" "installers" "compositiondefinitions") -}}
-{{- fail "services lists one of the platform's own kinds, which can't be given to a team" -}}
+{{- if has $s $never -}}
+{{- if not $exists -}}
+{{- fail (printf "services: %s: %s" $s (include "tenant.adminsOnly" $)) -}}
 {{- end -}}
-{{- if hasKey $catalog $s -}}
+{{- $adminsOnly = append $adminsOnly $s -}}
+{{- $notOffered = append $notOffered $s -}}
+{{- else if hasKey $catalog $s -}}
 {{- $offered = append $offered $s -}}
 {{- else -}}
 {{- $notOffered = append $notOffered $s -}}
 {{- end -}}
 {{- end -}}
-{{- dict "offered" ($offered | uniq | sortAlpha) "notOffered" ($notOffered | uniq | sortAlpha) | toJson -}}
+{{- dict "offered" ($offered | uniq | sortAlpha) "notOffered" ($notOffered | uniq | sortAlpha) "adminsOnly" ($adminsOnly | uniq | sortAlpha) | toJson -}}
 {{- end -}}
 
 {{/*
@@ -101,14 +123,15 @@ namespace is not marked as without access; if one of several is marked, the name
 
 {{/*
 Services the team had and no longer has, from the Role this release wrote before. Members keep reading what they ordered of those kinds and
-can't create, change or delete it; the orders themselves stay. Argument: dict "root" $ "current" <services>.
+can't create, change or delete it; the orders themselves stay. A kind of files/never-offered.yaml isn't readable either. Argument: dict "root" $ "current" <services>.
 */}}
 {{- define "tenant.withdrawn" -}}
 {{- $out := list -}}
+{{- $never := include "tenant.neverOffered" .root | fromJsonArray -}}
 {{- $role := lookup "rbac.authorization.k8s.io/v1" "Role" (include "tenant.namespace" .root) "team-member" -}}
 {{- range $rule := (($role | default dict).rules) | default list -}}
 {{- range $r := $rule.resources -}}
-{{- if not (has $r $.current) -}}
+{{- if not (or (has $r $.current) (has $r $never)) -}}
 {{- $out = append $out $r -}}
 {{- end -}}
 {{- end -}}

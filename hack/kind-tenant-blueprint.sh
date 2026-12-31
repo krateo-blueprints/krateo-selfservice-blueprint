@@ -161,12 +161,14 @@ formrefused() { # <label> <text that must be in the refusal> <json>
   case "$out" in *"$2"*) ok "$1";; *) bad "$1: refused for another reason: $out";; esac  # (helper)
 }
 formok() { local out; out="$(echo "$2" | K create --dry-run=server -f - 2>&1)" && ok "$1" || bad "$1: $out"; }  # (helper)
+adminsonly="This service can only be ordered by the platform's administrators."
 formok "control: a team with one service is accepted" "$(tenant c1 red '[{"name":"ann"}]' '["webshops"]')"
 formok "empty lists for members and services are accepted" "$(tenant c2 red '[]' '[]')"
-formrefused "the platform's own kind as a service" "platform's own" "$(tenant c3 red '[]' '["selfservicekrateoes"]')"
+formrefused "the platform's own kind as a service" "$adminsonly" "$(tenant c3 red '[]' '["selfservicekrateoes"]')"
 formrefused "a wildcard as a service" "services" "$(tenant c4 red '[]' '["*"]')"
-formrefused "the Tenant itself as a service" "platform's own" "$(tenant c5 red '[]' '["tenants"]')"
-formrefused "the platform's installer as a service" "platform's own" "$(tenant c7 red '[]' '["installers"]')"
+formrefused "the Tenant itself as a service" "$adminsonly" "$(tenant c5 red '[]' '["tenants"]')"
+formrefused "the platform's installer as a service" "$adminsonly" "$(tenant c7 red '[]' '["installers"]')"
+formrefused "a service on the list of kinds no team is given, beside one that is allowed" "$adminsonly" "$(tenant c8 red '[]' '["webshops","openstacks"]')"
 formrefused "a reserved team name (x-...)" "reserved by the platform" "$(tenant c6 x-ray '[]' '[]')"
 
 step "two teams: red (ann, dee who has not signed in, and a made-up cy) gets webshop; blue (bob) gets notepad"

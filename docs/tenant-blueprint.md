@@ -29,7 +29,8 @@ reconcile of the team, without an edit.
 
 Beside the team's own record, in the record's namespace, stands a small report (a ConfigMap `<release>-team-report` with the label `krateo.io/composition-report`): how many
 people wait for their first sign-in, how many have their access closed, and which services aren't offered. It counts people and never names them. A
-platform that shows reports puts it in the record's `status.reports`; on any other it is only a ConfigMap. Nothing depends on it.
+platform that shows reports puts it in the record's `status.reports`; on any other it is only a ConfigMap. Nothing depends on it. `status.reports` shows at most
+20 entries of a report; the ConfigMap `team-members` holds them all.
 
 ## Which blueprints to give
 
@@ -44,6 +45,9 @@ only to teams that may do that.
 
 Taking a service away stops the members from creating, changing and deleting orders of that kind; they can still read them, and the ConfigMap
 names the kind under `noLongerGiven`. What runs keeps running until an administrator deletes it. Deleting the team deletes its namespace and everything in it.
+
+Some services can only be ordered by the platform's administrators: the platform's own kinds, account blueprints, and OpenStack with its components. The form
+refuses them, and a team that already has one loses every right on it, reading too. The list is `files/never-offered.yaml` in the chart; no order can change it.
 
 ## Removing a person
 

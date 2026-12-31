@@ -17,7 +17,7 @@ data:
   accessClosed: {{ join "\n" $members.closed | quote }}
   notOffered: {{ join "\n" $asked.notOffered | quote }}
   noLongerGiven: {{ join "\n" $withdrawn | quote }}
-  note: "Access starts after a person's first sign-in. Kinds under noLongerGiven stay readable by members, who can't create, change or delete them; what runs keeps running. Names under notOffered give nothing: no blueprint of that name is registered in krateo-catalog."
+  note: "Access starts after a person's first sign-in. Kinds under noLongerGiven stay readable by members, who can't create, change or delete them; what runs keeps running. Names under notOffered give nothing: no blueprint of that name is registered in krateo-catalog, or only the platform's administrators can order it."
 {{- if or $services $withdrawn }}
 ---
 # The services of this team, in this namespace only. No ClusterRole: a kind that is not listed is refused by the API server.

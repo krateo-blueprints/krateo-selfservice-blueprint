@@ -86,13 +86,6 @@ tests:
     template: access.yaml
     asserts:
       - failedTemplate: {errorPattern: "a wildcard is refused|does not match pattern"}
-  - it: refuses the platform's own kind
-    set:
-      team: red
-      services: [selfservicekrateoes]
-    template: report.yaml   # the template that is rendered first, so the refusal is reported there
-    asserts:
-      - failedTemplate: {errorPattern: "platform's own kinds"}
   - it: refuses a reserved team name
     set:
       team: x-red
