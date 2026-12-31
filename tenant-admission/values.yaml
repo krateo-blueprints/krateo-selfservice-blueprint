@@ -42,3 +42,10 @@ platformWriters:
 # A platform must not be called workload-<something>: vc-workload-<name> is the account a customer's pods run under, which is never let through.
 reservedHostNames:
   enabled: false
+
+# A Git connection of a customer (chart git-connection) is removed only by its own check, once nothing uses it any more, never by hand
+# (templates/git-connections.yaml). Off by default: switch it on together with git-connection, before the first connection is made.
+gitConnections:
+  enabled: false
+  # the namespace the git-connection releases are in
+  namespace: krateo-system

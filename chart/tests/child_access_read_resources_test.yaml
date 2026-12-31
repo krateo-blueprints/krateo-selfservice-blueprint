@@ -1,0 +1,176 @@
+# The platform's own extra read grants for the identity in the customer's platform (docs/child-access.md, "More kinds to read"): profile
+# childAccess.readResources, empty by default. The profile here is written past its schema on purpose: the template refuses on its own.
+suite: child access, the platform's own extra kinds
+chart:
+  version: 0.0.0
+templates:
+  - templates/vcluster.yaml
+capabilities:
+  apiVersions:
+    - selfservice.krateo.io/v1alpha1/ChildPlatformProfile
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+profile:
+  childKrateo.platformStatus.enabled: false
+  childAccess.enabled: true
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "selfservice.krateo.io/v1alpha1/ChildPlatformProfile":
+      gvr: {group: selfservice.krateo.io, version: v1alpha1, resource: childplatformprofiles}
+      namespaced: false
+  objects:
+    - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
+tests:
+  - it: "none set: the role ends where it always did"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '- apiGroups:\n  - metrics.k8s.io\n  resources:\n  - pods\n  - nodes\n  verbs:\n  - get\n  - list\n  - watch\n---'}
+
+  - it: an empty list is the same as none
+    profile:
+      childAccess.readResources: []
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '- apiGroups:\n  - metrics.k8s.io\n  resources:\n  - pods\n  - nodes\n  verbs:\n  - get\n  - list\n  - watch\n---'}
+
+  - it: "one kind: exactly one rule more, get and list only"
+    profile:
+      childAccess.readResources: [{group: things.example.test, resource: widgets}]
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '- apiGroups:\n  - metrics.k8s.io\n  resources:\n  - pods\n  - nodes\n  verbs:\n  - get\n  - list\n  - watch\n- apiGroups:\n  - things.example.test\n  resources:\n  - widgets\n  verbs:\n  - get\n  - list\n---'}
+
+  - it: "several: one rule per group, sorted, an entry given twice counts once"
+    profile:
+      childAccess.readResources: [{group: z.example.test, resource: b}, {group: a.example.test, resource: c}, {group: z.example.test, resource: a}, {group: z.example.test, resource: b}]
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '- apiGroups:\n  - metrics.k8s.io\n  resources:\n  - pods\n  - nodes\n  verbs:\n  - get\n  - list\n  - watch\n- apiGroups:\n  - a.example.test\n  resources:\n  - c\n  verbs:\n  - get\n  - list\n- apiGroups:\n  - z.example.test\n  resources:\n  - a\n  - b\n  verbs:\n  - get\n  - list\n---'}
+
+  - it: no list is refused
+    profile:
+      childAccess.readResources: {group: things.example.test, resource: widgets}
+    asserts:
+      - failedTemplate: {errorPattern: "must be a list of"}
+
+  - it: an entry that is no object is refused
+    profile:
+      childAccess.readResources: [widgets.things.example.test]
+    asserts:
+      - failedTemplate: {errorPattern: "every entry has exactly the fields group and resource"}
+
+  - it: an entry with verbs is refused
+    profile:
+      childAccess.readResources: [{group: things.example.test, resource: widgets, verbs: [delete]}]
+    asserts:
+      - failedTemplate: {errorPattern: "every entry has exactly the fields group and resource"}
+
+  - it: an entry without its group is refused
+    profile:
+      childAccess.readResources: [{resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "every entry has exactly the fields group and resource"}
+
+  - it: the core group is refused
+    profile:
+      childAccess.readResources: [{group: "", resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "a group must be a full API group name with a dot"}
+
+  - it: a group without a dot is refused
+    profile:
+      childAccess.readResources: [{group: apps, resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "a group must be a full API group name with a dot"}
+
+  - it: a wildcard group is refused
+    profile:
+      childAccess.readResources: [{group: "*", resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "a group must be a full API group name with a dot"}
+
+  - it: a wildcard inside a group is refused
+    profile:
+      childAccess.readResources: [{group: "*.example.test", resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "a group must be a full API group name with a dot"}
+
+  - it: a group in upper case is refused
+    profile:
+      childAccess.readResources: [{group: Things.example.test, resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "a group must be a full API group name with a dot"}
+
+  - it: RBAC is refused
+    profile:
+      childAccess.readResources: [{group: rbac.authorization.k8s.io, resource: roles}]
+    asserts:
+      - failedTemplate: {errorPattern: "a group must be a full API group name with a dot"}
+
+  - it: any other of Kubernetes' own groups is refused
+    profile:
+      childAccess.readResources: [{group: storage.k8s.io, resource: volumes}]
+    asserts:
+      - failedTemplate: {errorPattern: "a group must be a full API group name with a dot"}
+
+  - it: a group named after credentials is refused
+    profile:
+      childAccess.readResources: [{group: external-secrets.io, resource: stores}]
+    asserts:
+      - failedTemplate: {errorPattern: "a group must be a full API group name with a dot"}
+
+  - it: a group below one named after credentials is refused
+    profile:
+      childAccess.readResources: [{group: generators.external-secrets.io, resource: fakes}]
+    asserts:
+      - failedTemplate: {errorPattern: "a group must be a full API group name with a dot"}
+
+  - it: a wildcard resource is refused
+    profile:
+      childAccess.readResources: [{group: things.example.test, resource: "*"}]
+    asserts:
+      - failedTemplate: {errorPattern: "a resource must be one lower-case plural"}
+
+  - it: a subresource is refused
+    profile:
+      childAccess.readResources: [{group: things.example.test, resource: widgets/status}]
+    asserts:
+      - failedTemplate: {errorPattern: "a resource must be one lower-case plural"}
+
+  - it: a resource in upper case is refused
+    profile:
+      childAccess.readResources: [{group: things.example.test, resource: Widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "a resource must be one lower-case plural"}
+
+  - it: an empty resource is refused
+    profile:
+      childAccess.readResources: [{group: things.example.test, resource: ""}]
+    asserts:
+      - failedTemplate: {errorPattern: "a resource must be one lower-case plural"}
+
+  - it: a resource named after credentials is refused
+    profile:
+      childAccess.readResources: [{group: things.example.test, resource: accesstokens}]
+    asserts:
+      - failedTemplate: {errorPattern: "a resource must be one lower-case plural"}
+
+  - it: one bad entry among good ones is refused
+    profile:
+      childAccess.readResources: [{group: things.example.test, resource: widgets}, {group: things.example.test, resource: deploykeys}]
+    asserts:
+      - failedTemplate: {errorPattern: "a resource must be one lower-case plural"}
+
+  - it: an order cannot carry it, the chart has no such value
+    set:
+      childAccess.readResources: [{group: things.example.test, resource: widgets}]
+    asserts:
+      - failedTemplate: {errorPattern: "childAccess"}

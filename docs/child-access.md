@@ -34,7 +34,7 @@ cluster-scoped `ChildPlatformProfile` named `default` (`selfservice.krateo.io/v1
 `.spec.childAccess.rotationDays` (int, default 90). With no profile, or no `childAccess` in it, or `enabled` not true, nothing is rendered
 and the chart is byte-identical to a render without the feature (`chart/tests/child_access_off_test.yaml` holds snapshots recorded before the
 feature). Optional keys of the same object, defaulted when absent: `rotationEpoch` (0), `collectorServiceAccount` (`{name, namespace}`,
-default `cmp-usage-collector` in `krateo-system`), `pluralOverrides`. The chart's values and its schema carry none of it, so a tenant
+default `cmp-usage-collector` in `krateo-system`), `pluralOverrides`, `readResources` (empty). The chart's values and its schema carry none of it, so a tenant
 cannot switch the identity off, point the Secret's reader at another ServiceAccount or widen the role.
 
 ## The ClusterRole
@@ -53,6 +53,33 @@ reaches the role at the composition's next render.
 A `MeterDefinition` names a kind and an RBAC rule names a resource, and the chart cannot ask the child's API for the
 mapping, so it applies the Kubernetes default plural (lower case; `es` after s, x, z, ch, sh; `ies` after a consonant and
 y; `s` otherwise). A kind whose plural differs goes in the profile's `childAccess.pluralOverrides` (`"<group>/<Kind>": "<plural>"`).
+
+## More kinds to read
+
+`readResources` in the profile's `childAccess` is a list of `{group, resource}` and empty by default. Each entry gives the identity `get` and
+`list` on that resource in every customer's platform; the verbs are fixed. It is a platform setting: the chart's values and the order's form
+have no such field. The profile's schema and the template both refuse:
+
+- a group without a dot, so the core group, `apps` and `batch`, and every `*.k8s.io` group, RBAC among them;
+- `*` and subresources;
+- a group or resource whose name contains `secret`, `token`, `credential`, `passw`, `kubeconfig`, `vault`, `key` or `auth`.
+
+A name says little about what a kind holds, so the last rule also refuses harmless kinds, and it can't know a kind that keeps a credential
+under a harmless name. Look at the kind's fields before you add it.
+
+**When Git connections are used**, the check that removes a connection lists the repository objects inside the customer's platforms with this
+identity, and it keeps the connection as long as it may not. The setting must hold every kind that check looks for: with its default
+(`disconnectCheck.kinds` of `git-connection`, `repositories.github.krateo.io`):
+
+```yaml
+childAccess:
+  readResources:
+    - {group: github.krateo.io, resource: repositories}
+```
+
+Whoever changes `disconnectCheck.kinds` changes this list too.
+
+A change to `readResources` replaces the control plane of every platform with read access; set it together with a version step.
 
 ## How the token reaches the parent
 

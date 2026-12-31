@@ -1,0 +1,15 @@
+apiVersion: v2
+# git-connection: ONE release per customer, on the parent, in krateo-system, created by a platform administrator. It connects that
+# customer's own GitHub organization: a short-lived installation token that only that customer's namespace may read, made only after
+# the organization has been proven to be theirs. The App's private key stays with git-provider-token. See README.md.
+name: git-connection
+description: Connects one customer's own Git organization, with a token that only that customer's namespace can read, after proof of ownership.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - github
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

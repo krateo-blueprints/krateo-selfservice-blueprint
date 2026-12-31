@@ -1,0 +1,44 @@
+# The rendered policy and binding. The rule itself is proved against a real API server by git-connection/tests/disconnect/run.sh (helm-unittest cannot run CEL).
+suite: git connections
+templates:
+  - templates/git-connections.yaml
+tests:
+  - it: renders nothing by default
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders one policy and one binding, fail-closed, on delete of a connection only
+    set: {gitConnections: {enabled: true}}
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: ValidatingAdmissionPolicy}
+        documentIndex: 0
+      - isKind: {of: ValidatingAdmissionPolicyBinding}
+        documentIndex: 1
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 0
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: ["composition.krateo.io"]
+              apiVersions: ["*"]
+              operations: ["DELETE"]
+              resources: ["gitconnections"]
+        documentIndex: 0
+      - equal: {path: spec, value: {policyName: git-connection-disconnect, validationActions: [Deny]}}
+        documentIndex: 1
+  - it: lets only the check's account through, and only when the removal was asked for
+    set: {gitConnections: {enabled: true}}
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.validations[0].expression
+          value: "request.userInfo.username.startsWith('system:serviceaccount:krateo-system:git-connection-') && request.userInfo.username.endsWith('-disconnect') && has(oldObject.spec) && has(oldObject.spec.disconnect) && oldObject.spec.disconnect == true"
+  - it: takes the namespace from the values
+    set: {gitConnections: {enabled: true, namespace: platform}}
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'spec.validations[0].expression', pattern: "startsWith\\('system:serviceaccount:platform:git-connection-'\\)"}
+  - it: refuses an unknown key
+    set: {gitConnections: {on: true}}
+    asserts:
+      - failedTemplate: {}

@@ -515,6 +515,9 @@ jobs:
           helm unittest announcements
           helm unittest restore-check
           helm unittest clean-up-check
+          helm unittest git-connection
+          # kubectl's own time option makes it lose the pod's login: no script of the chart may use it.
+          sh git-connection/tests/no-request-timeout.sh git-connection/files
           bash clean-up-check/tests/script.sh
           helm unittest backup-copy
           bash backup-copy/hack/check-cidr-refusal.sh

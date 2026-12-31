@@ -10,6 +10,7 @@ spec:
       namespace: krateo-system
     enabled: false
     pluralOverrides: {}
+    readResources: []
     rotationDays: 90
     rotationEpoch: 0
   childKrateo:

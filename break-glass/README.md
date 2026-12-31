@@ -134,6 +134,7 @@ is accepted; the default `cluster-admin` does.
 | revoke (`Approved` or `Active` to `Revoked`, `status.revokedBy` = themselves) | any member of one of `adminGroups` |
 | `Active`, `Expired`, and the `Requested` stamp | the controller's ServiceAccount only |
 | spec change | nobody (immutable) |
+| delete, while the audit records are on | whoever RBAC lets delete grants (the admin groups are not among them), and only once the grant has ended and all its records are accepted: see "Deleting a grant" |
 
 A caller that carries `delegatedGroup` (default `krateo:principal:delegated`, the group authn puts on a credential issued to act for a person) is not a member of `adminGroups` for any of the above, whatever other groups it carries: emergency access is a person's decision. authn guarantees that a person's own sign-in never carries the group and that the level group is never put on such a credential; this is the second safeguard. Requires authn 0.82.0 or later.
 
@@ -283,14 +284,31 @@ again one by one in the same pass, so the others are marked and only the grant w
 sent alone from then on, on a wait of its own that doubles the same way, and never again together with the others. `kubectl get grants -o wide` shows each grant's `Recorded` steps. The chart has no
 alert of its own.
 
-**A grant deleted before its records were accepted.** The controller keeps the records it could not send in `/tmp/audit` (an emptyDir)
-and sends them from there; a container restart keeps them, a new pod does not. Steps of a grant that is created and deleted between two
-passes, or that change after the last pass and before the deletion, are never seen. Only identities that may delete grants can do this:
-the admin groups cannot.
+**Deleting a grant.** The grant is what the records are made from, so while the records are on the grant policy also judges a deletion. It
+lets a grant go only when both hold, whoever asks (`system:masters` and the garbage collector included):
 
-**Not proven by the tests.** Two cases follow from the design but no test exercises them: the records of a grant deleted before the
-collector accepted them are lost when the pod is replaced (not only restarted) before they are sent; and during a rollout the old and
-the new pod can both send the same step, which then arrives twice, with the same request id, phase and action.
+1. the grant has ended: phase `Denied`, `Revoked` or `Expired`;
+2. every step it went through is in `status.audit.recorded`: `requested` always, `approved` when `status.approvedBy` is set, and the step of
+   the phase it ended in (`denied`, `revoked` or `expired`; an early end by the controller is the step `expired`, and it is marked once the
+   access is read back as gone).
+
+The refusal says which of the two is missing. Which steps count is one table, `steps` in `files/audit-names.json`: the controller takes the
+records from it and the policy's rule is rendered from it. What follows:
+
+- To end an access, revoke the grant. A revoke asks for no record: it works while the collector is away, and so does the removal of the
+  binding. Whoever used to end an access by deleting the grant now has to be a member of one of `adminGroups` and revoke it. A grant nobody
+  has decided is denied first, by the people who may deny it.
+- While the collector is away an ended grant stays, with its records waiting on it, and a new controller pod sends them. Once the collector
+  accepts them the grant can be deleted; nothing has to be done for that.
+- Grants that ended before the records were switched on are recorded too, `maxGrantsPerPass` per pass, newest first; until then their
+  deletion is refused like any other. A grant whose records the collector keeps rejecting cannot be deleted until it accepts them.
+- A deletion of a whole collection (`kubectl delete --all`, or one request for the collection) is judged grant by grant: it can delete some and
+  be refused for others.
+- Removing the package, or the Grant definition itself, is not held up. Before a planned removal, wait until the pass line reads `0 audit records unsent`.
+- With no endpoint the policy does not look at deletions.
+
+**Not proven by the tests.** During a rollout the old and the new pod can both send the same step, which then arrives twice, with the same
+request id, phase and action.
 
 **Who the names are.** The controller reads the people from the grant; it does not authenticate them, which is why it is the actor and the
 people are `acted_by` and `affected_user`. What makes `acted_by` true is the grant policy (`acted_by.source` `admission`): at create
@@ -308,12 +326,11 @@ says `admission` all the same:
 A decision whose name field is empty gets no `acted_by` at all.
 
 **Why there is no finalizer and why approvals are not refused while records cannot be written.** A finalizer on every grant would make
-a missing collector, or a controller that is not running, block the deletion of grants, and a chart uninstall would hang on them; the
-emptyDir keeps the records of a deleted grant for as long as the pod lives, and the remaining gap (a grant deleted between two passes,
-or with the pod gone) needs an identity that may delete grants, which the admin groups are not. Refusing approvals (or any step) while
+a chart uninstall hang on the grants once the controller that removes the finalizers is gone. The policy's rule refuses the deletion
+up front instead, leaves nothing on the grant, and does not apply when the definition itself is removed. Refusing approvals (or any step) while
 the collector is away would make the audit trail a way to stop break-glass access exactly when it is needed, in an outage, and an
 approval written while the collector is away is recorded once it is back, with the time the grant stores. So the records follow the
-grants and never gate them; the pass line's unsent count and the `Recorded` column show what is still missing.
+grants and never gate a step, only the deletion of a grant that has ended; the pass line's unsent count and the `Recorded` column show what is still missing.
 
 **Without its own username** (`AUDIT_ACTOR`, which the chart always sets to the controller's ServiceAccount): no record is sent, an ERROR
 says so at start and on the first pass, and the pass line reads `audit records not sent: ...` instead of the count. Grants are
@@ -321,7 +338,23 @@ reconciled as usual.
 
 **Off** (no endpoint): the controller gets no audit setting, no audit file is mounted, nothing is sent and no audit field is written.
 What still differs from a chart without this feature: the controller's script (it restarts once on upgrade), the CRD's optional
-`status.audit` and its `Recorded` column, and the policy rule that keeps `status.audit` to the controller.
+`status.audit` and its `Recorded` column, and the policy rule that keeps `status.audit` to the controller. Grants can be deleted at any time.
+
+**The policy changed by hand.** Change the policy through the chart's values, not on the cluster. After an edit with `kubectl` (`edit`,
+`replace`), kubectl owns what it changed, and Helm 4 does not remove what another manager owns. Switching the records off can then fail with
+`undefined field 'recordedSteps'`, or succeed and leave a variable of the deletion rule in the policy, also with `--force-conflicts`. When it
+fails, the policy stays as it was: a grant that has not ended still cannot be deleted. The rules for filing and deciding a grant were in force
+in every case tested. Helm 3 removed the edited parts in the same tests. To repair it without a moment without the policy:
+
+1. Run the upgrade with the values that have the records on, so that Helm owns every part again (Helm 4: add `--force-conflicts`).
+2. Take the other owners off the policy:
+
+   ```sh
+   kubectl get validatingadmissionpolicy krateo-break-glass-grants -o json --show-managed-fields \
+     | jq '.metadata.managedFields |= map(select(.manager == "helm"))' | kubectl replace -f -
+   ```
+
+3. Switch the records off.
 
 **What the controller needs**: `curl` in the image (the default image has it), egress to the collector's port (the chart renders no
 NetworkPolicy; a platform default-deny must allow it), nothing more: no new RBAC (it already writes grant status), the same
@@ -473,11 +506,13 @@ expiry; it is off by default and must stay off in a real install.
 - `tests/audit.sh`: the audit records against canned grants, a fake kubectl (merge patches with the resourceVersion rule) and a fake
   collector: one record per step, the stored times, no time for an old decision, a collector that refuses, rejects part, fails or hangs,
   the same records later, a deleted grant, the bounds, the order within a pass, a 200 that is not an OTLP answer, a partial rejection
-  split grant by grant (counting what the collector received), the back-off. `tests/audit-mutants.sh` plants 39 faults, each of which
+  split grant by grant (counting what the collector received), the back-off. `tests/audit-mutants.sh` plants faults, each of which
   must make it fail.
 - `hack/kind-audit-test.sh` (kind, a real OpenTelemetry collector): all five steps, the policy refusing `status.audit` to anybody else, the four writes only a person may make, a
   restart with steps made while the controller was down, and a collector that hangs and then is gone while expiry and revocation are
-  measured against the same run with the collector up.
+  measured against the same run with the collector up. Then the deletion of grants: every case of the rule with one planted fault per
+  protection, the collector away and the controller's pod replaced, an early end that is not confirmed yet, a collection deletion, the garbage collector, the records switched
+  off and on again, and an uninstall while grants wait for their records.
 - `tests/filters.sh`: the list RESTAction's jq, extracted from the render, against grant lists (one row per grant, no phase = Requested, the gateway line only on Active, newest first, bounded).
 - `hack/check-widgets.sh`: the page's widgets against the frontend CRDs (CI), with planted controls.
 - `hack/kind-test.sh` (CI job `break-glass-live`, kind, impersonation): refused self-approval, refused second admin without the step-up

@@ -1,0 +1,20 @@
+# One release per customer. Shared settings (the App's ID, its private key Secret, the server host) are not values here: they are read
+# from the ConfigMap git-connection-platform of the release namespace.
+
+# The customer's namespace on the parent. Do not change it once set.
+customerNamespace: ""
+# The administrator's second yes, after speaking to the customer's named contact. Alone it opens nothing: the proof is required too.
+confirmed: false
+# First step of taking a customer off: nothing is removed until the disconnect check says it is clear.
+disconnect: false
+# Settings of that check. kinds: the repository kinds it looks for, as <plural>.<group> (default repositories.github.krateo.io). The same kinds
+# must be in the platform profile's childAccess.readResources, or the check may not list them inside a customer's platform and blocks.
+disconnectCheck: {}
+github:
+  # As the customer gave them. Never trusted until proven.
+  organization: ""
+  installationID: ""
+  # The one-time name (krateo-connect-<random>) the organization's owner creates as a custom property definition.
+  challenge: ""
+  tagPrefix: ""
+tokenRefreshInterval: 50m

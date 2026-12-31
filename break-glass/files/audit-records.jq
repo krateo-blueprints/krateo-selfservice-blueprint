@@ -16,7 +16,9 @@
 #   grants   [{name, uid, rv, created, recorded, records: [{step, id, record}]}]: every grant with a step not yet recorded, newest first
 #   memory   what to remember for the next pass
 #
-# The steps, from the grant's stored state alone (several steps between two passes are all found):
+# The steps, from the grant's stored state alone (several steps between two passes are all found), by the table `steps` of the names file
+# (always; byField: a status field is set; byPhase: the phase the grant is in). templates/grant-policy.yaml reads the same table: a grant is deleted
+# only when all of its steps are recorded.
 #   requested  always (the grant exists)          approved  status.approvedBy is set
 #   denied     phase Denied    revoked  phase Revoked    expired  phase Expired (the controller ended it: at expiresAt, or at once for a scope reason)
 # The time of a step, first match wins:
@@ -35,9 +37,9 @@ def ns: if . == null then null else "\(.)000000000" end;   # epoch seconds -> un
 def has_step($s): any(.[]; . == $s);
 def steps:
   (.status // {}) as $st
-  | ["requested"]
-    + (if ($st.approvedBy // "") != "" then ["approved"] else [] end)
-    + (if $st.phase == "Denied" then ["denied"] elif $st.phase == "Revoked" then ["revoked"] elif $st.phase == "Expired" then ["expired"] else [] end);
+  | $names.steps.always
+    + [$names.steps.byField | to_entries[] | select(($st[.key] // "") != "") | .value]
+    + [$names.steps.byPhase[$st.phase // ""] // empty];
 def when($g; $mg; $s):
   ($g.status // {}) as $st
   | ((($st.audit // {}).times // {})[$s] | epoch) as $stamp

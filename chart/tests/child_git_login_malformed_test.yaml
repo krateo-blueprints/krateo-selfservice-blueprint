@@ -1,0 +1,39 @@
+# Who gets the platform's Git login: the platform key git-provider-token-tenants.
+suite: git login list - malformed
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        git-provider-token-store: git-token-store
+        git-provider-token-secret: git-token
+        git-provider-token-tenants: "acme.acme,zz_bad entry"
+tests:
+  # helm-unittest hands the assertion only what follows "<instance>: " of a refusal, so that part is pinned whole
+  - it: refuses a malformed entry
+    asserts:
+      - failedTemplate:
+          errorPattern: '^two DNS labels \(a-z, 0-9, -\) joined by one dot, the owner of at most 56 characters and the instance of at most 40; empty entries and stray commas are refused$'

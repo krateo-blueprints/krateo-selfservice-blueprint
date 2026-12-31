@@ -1,0 +1,287 @@
+{{- $s := include "git-connection.state" . | fromJson -}}
+{{- $ns := .Release.Namespace -}}
+{{- $cn := $s.namespace -}}
+{{- $base := $s.base -}}
+{{- if $cn }}
+{{/* What selfservice and the status read. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $base }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "git-connection.labels" . | nindent 4 }}
+    git.krateo.io/connection-status: "true"
+data:
+  state: {{ $s.state | quote }}
+  reason: {{ $s.reason | quote }}
+  store: {{ ternary $base "" $s.store | quote }}
+  secret: {{ ternary (printf "%s-token" $base) "" $s.store | quote }}
+  organization: {{ $s.use.organization | default "" | quote }}
+  tagPrefix: {{ (.Values.github | default dict).tagPrefix | default "" | quote }}
+{{- end }}
+{{- if or $s.observe $s.token }}
+{{/* "Used twice": each value has one object of a fixed name, owned by one release. */}}
+{{- $claimed := ternary $s.use $s.typed (not (empty $s.use.organizationID)) }}
+{{- range $kind, $value := dict "namespace" $cn "org" (lower ($claimed.organization | default "")) "installation" ($claimed.installationID | default "") "orgid" ($s.use.organizationID | default "") }}
+{{- if $value }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: git-connection-claim-{{ $kind }}-{{ $value }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" $ | nindent 4 }}
+data:
+  release: {{ $.Release.Name | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $set := $s.observe }}
+{{/* For the proof only, on the parent, with the typed installation: a token with the organization-level right, in no Role and no store. */}}
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GithubAccessToken
+metadata:
+  name: {{ $set.name }}-admin
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" $ | nindent 4 }}
+spec:
+  appID: {{ $s.app.appID | quote }}
+  installID: {{ $set.installationID | quote }}
+  permissions:
+    metadata: read
+    organization_custom_properties: admin
+  {{- with $s.app.url }}
+  url: {{ . | quote }}
+  {{- end }}
+  auth:
+    privateKey:
+      secretRef:
+        name: {{ $s.app.keySecretName }}
+        key: privateKey
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $set.name }}-admin-token
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" $ | nindent 4 }}
+spec:
+  refreshInterval: {{ $.Values.tokenRefreshInterval }}
+  target:
+    name: {{ $set.name }}-admin-token
+    creationPolicy: Owner
+    template:
+      metadata:
+        labels:
+          git.krateo.io/credential: "true"
+        annotations:
+          git.krateo.io/server-host: {{ $s.app.serverHost | default "github.com" | quote }}
+      data:
+        token: {{ "{{ .token }}" | quote }}
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: GithubAccessToken
+          name: {{ $set.name }}-admin
+---
+apiVersion: github.krateo.io/v1alpha1
+kind: CustomPropertyConfiguration
+metadata:
+  name: {{ $set.name }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" $ | nindent 4 }}
+spec:
+  authentication:
+    bearer:
+      tokenRef:
+        name: {{ $set.name }}-admin-token
+        namespace: {{ $ns }}
+        key: token
+---
+# Each kind reads a configuration of its own kind.
+apiVersion: github.krateo.io/v1alpha1
+kind: OrgInfoConfiguration
+metadata:
+  name: {{ $set.name }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" $ | nindent 4 }}
+spec:
+  authentication:
+    bearer:
+      tokenRef:
+        name: {{ $set.name }}-admin-token
+        namespace: {{ $ns }}
+        key: token
+---
+apiVersion: github.krateo.io/v2022-11-28
+kind: CustomProperty
+metadata:
+  name: {{ $set.name }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" $ | nindent 4 }}
+  annotations:
+    # Looks only: never writes, and removing it never deletes the customer's definition.
+    krateo.io/management-policy: observe
+    krateo.io/deletion-policy: orphan
+spec:
+  configurationRef:
+    name: {{ $set.name }}
+  org: {{ $set.organization | quote }}
+  property_name: {{ $set.challenge | quote }}
+  # Exactly what the organization's owner is asked to create: a property of this name, type Text, nothing else set. Only a definition
+  # that reads back equal reaches Ready=True and counts.
+  value_type: string
+---
+{{/* The organization's numeric id. The kind OrgInfo (spec.org, status.id, status.login, read only) comes with github-provider-kog. */}}
+apiVersion: github.krateo.io/v2022-11-28
+kind: OrgInfo
+metadata:
+  name: {{ $set.name }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" $ | nindent 4 }}
+  annotations:
+    krateo.io/management-policy: observe
+    krateo.io/deletion-policy: orphan
+spec:
+  configurationRef:
+    name: {{ $set.name }}
+  org: {{ $set.organization | quote }}
+{{- end }}
+{{- if $s.token }}
+---
+{{/* Which namespace this release connects. It goes with the release, unlike the record. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: git-connection-release-{{ .Release.Name }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+data:
+  customerNamespace: {{ $cn | quote }}
+---
+{{/* The record. Kept when the release goes, and only ever read for the same namespace object. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $s.recordName }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  appID: {{ $s.app.appID | quote }}
+  organization: {{ $s.use.organization | quote }}
+  organizationID: {{ $s.use.organizationID | quote }}
+  challenge: {{ $s.use.challenge | quote }}
+  installationID: {{ $s.use.installationID | quote }}
+  namespaceUID: {{ (lookup "v1" "Namespace" "" $cn).metadata.uid | quote }}
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GithubAccessToken
+metadata:
+  name: {{ $base }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+spec:
+  appID: {{ $s.app.appID | quote }}
+  installID: {{ $s.use.installationID | quote }}
+  permissions:
+    administration: write
+    metadata: read
+  {{- with $s.app.url }}
+  url: {{ . | quote }}
+  {{- end }}
+  auth:
+    privateKey:
+      secretRef:
+        name: {{ $s.app.keySecretName }}
+        key: privateKey
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $base }}-token
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+spec:
+  refreshInterval: {{ .Values.tokenRefreshInterval }}
+  target:
+    name: {{ $base }}-token
+    creationPolicy: Owner
+    template:
+      metadata:
+        labels:
+          git.krateo.io/credential: "true"
+        annotations:
+          git.krateo.io/server-host: {{ $s.app.serverHost | default "github.com" | quote }}
+      data:
+        token: {{ "{{ .token }}" | quote }}
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: GithubAccessToken
+          name: {{ $base }}
+{{- end }}
+{{- if $s.store }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $base }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $base }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ printf "%s-token" $base | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $base }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $base }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $base }}
+    namespace: {{ $ns }}
+---
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: {{ $base }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+spec:
+  conditions:
+    - namespaces:
+        - {{ $cn | quote }}
+  provider:
+    kubernetes:
+      remoteNamespace: {{ $ns }}
+      server:
+        caProvider:
+          type: ConfigMap
+          name: kube-root-ca.crt
+          key: ca.crt
+          namespace: {{ $ns }}
+      auth:
+        serviceAccount:
+          name: {{ $base }}
+          namespace: {{ $ns }}
+{{- end }}

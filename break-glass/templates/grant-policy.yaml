@@ -17,12 +17,29 @@ The transitions, by who may write them:
   "" -> Requested, Approved -> Active, Active -> Expired   the controller only
 Every other status write is refused, and so is any change of a field the transition does not own.
 
+  delete               only with the audit records on (controller.audit.endpoint): whoever may delete grants, and only once the grant has ended
+                       (Denied, Expired, Revoked) and every step it went through is in status.audit.recorded. Which steps those are is read
+                       from files/audit-names.json (steps), the same table files/audit-records.jq takes the records from, so the two lists
+                       are one. On a DELETE `object` is null: the spec rule and the transition rule would refuse every DELETE, so those two let
+                       it through ($del below); no other rule needs that. With the records off the policy does not match DELETE at all.
+
 Every validation sets its `reason`, because a denial with none is an HTTP 422 (Invalid), and the portal reads the step-up marker only in a
 403 (Forbidden). An AUTHORIZATION decision (who may file, approve, deny, revoke or set a phase; the step-up group; requester != approver; the
 *By field being the caller's own name) is `Forbidden`. A rule about the SHAPE of the write (immutable spec, which fields a transition may
 change, which phase it starts from) is `Invalid`. break-glass/tests/grant_policy_test.yaml pins the reason of every rule.
 */}}
 {{- $f := list "approvedBy" "approvedAt" "expiresAt" "revokedBy" "deniedBy" }}
+{{- $audit := .Values.controller.audit.endpoint }}
+{{- $del := ternary "variables.isDelete || " "" (not (empty $audit)) }}
+{{- $ended := list }}
+{{- $recorded := list }}
+{{- if $audit }}
+{{- $steps := (.Files.Get "files/audit-names.json" | fromJson).steps }}
+{{- $ended = keys $steps.byPhase | sortAlpha }}
+{{- range $steps.always }}{{- $recorded = append $recorded (printf `%q in variables.recordedSteps` .) }}{{- end }}
+{{- range $field, $step := $steps.byField }}{{- $recorded = append $recorded (printf `(oldObject.?status.?%s.orValue("") == "" || %q in variables.recordedSteps)` $field $step) }}{{- end }}
+{{- range $phase, $step := $steps.byPhase }}{{- $recorded = append $recorded (printf `(variables.lastPhase != %q || %q in variables.recordedSteps)` $phase $step) }}{{- end }}
+{{- end }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -33,7 +50,7 @@ spec:
     resourceRules:
       - apiGroups: [breakglass.krateo.io]
         apiVersions: [v1alpha1]
-        operations: [CREATE, UPDATE]
+        operations: [CREATE, UPDATE{{ if $audit }}, DELETE{{ end }}]
         resources: [grants, grants/status]
         scope: Cluster
   variables:
@@ -76,6 +93,15 @@ spec:
     # A write that moves no phase changes no status field either.
     - name: fieldsSame
       expression: 'variables.n_approvedBy == variables.o_approvedBy && variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_revokedBy == variables.o_revokedBy && variables.n_deniedBy == variables.o_deniedBy'
+{{- if $audit }}
+    # --- a DELETE: the grant as it is stored (oldObject; there is no object), read only by the delete rules
+    - {name: isDelete, expression: 'variables.op == "DELETE"'}
+    - {name: lastPhase, expression: 'oldObject.?status.?phase.orValue("")'}
+    - {name: recordedSteps, expression: 'oldObject.?status.?audit.?recorded.orValue([])'}
+    - {name: hasEnded, expression: 'variables.lastPhase in {{ $ended | toJson }}'}
+    - name: allRecorded
+      expression: '{{ $recorded | join " && " }}'
+{{- end }}
   validations:
     # --- create
     - expression: 'variables.op != "CREATE" || object.spec.requester == variables.user'
@@ -85,7 +111,7 @@ spec:
       message: {{ printf "only a member of %s may file a grant" (include "break-glass.adminGroupsPhrase" .) | quote }}
       reason: Forbidden
     # --- the spec never changes after create (the CRD refuses it too)
-    - expression: 'variables.op == "CREATE" || object.spec == oldObject.spec'
+    - expression: '{{ $del }}variables.op == "CREATE" || object.spec == oldObject.spec'
       message: "a grant's spec is immutable"
       reason: Invalid
     # --- only the controller sets Active or Expired, and it sets nothing else
@@ -147,7 +173,7 @@ spec:
       message: "only an Approved or Active grant is revoked, and nothing else changes"
       reason: Invalid
     # --- nothing else
-    - expression: 'variables.op == "CREATE" || variables.noPhaseChange || variables.isApprove || variables.isDeny || variables.isRevoke || variables.isStamp || variables.isActivate || variables.isExpire'
+    - expression: '{{ $del }}variables.op == "CREATE" || variables.noPhaseChange || variables.isApprove || variables.isDeny || variables.isRevoke || variables.isStamp || variables.isActivate || variables.isExpire'
       message: "that status transition is not permitted"
       reason: Invalid
     - expression: '!variables.noPhaseChange || variables.fieldsSame'
@@ -160,6 +186,15 @@ spec:
     - expression: 'variables.isController || variables.auditSame'
       message: "status.audit is written by the break-glass controller only"
       reason: Forbidden
+{{- if $audit }}
+    # --- delete: not before the grant has ended and its audit records are accepted (nothing here concerns a revoke or a denial)
+    - expression: '!variables.isDelete || variables.hasEnded'
+      message: {{ printf "a grant is deleted only after it has ended (%s): deny or revoke it first" ($ended | join ", ") | quote }}
+      reason: Invalid
+    - expression: '!(variables.isDelete && variables.hasEnded) || variables.allRecorded'
+      message: "a grant is deleted only after the audit records of all its steps are accepted (status.audit.recorded): the controller sends them by itself, try again later"
+      reason: Invalid
+{{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

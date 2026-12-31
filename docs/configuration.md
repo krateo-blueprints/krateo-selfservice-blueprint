@@ -220,7 +220,9 @@ Some settings belong to the platform, not to a tenant: the domain, the certifica
 | `registry-pull-secret-key` | `childKrateo.agents.registryPull.secretKey`: the data key in that Secret (default `token`) |
 | `git-provider-token-store` | the ClusterSecretStore (created by the `git-provider-token` chart) through which the tenant's host namespace reads the GitHub token. Set together with `git-provider-token-secret`: one without the other refuses the render. See [GitHub token for the child's github-provider-kog](#github-token-for-the-childs-github-provider-kog). |
 | `git-provider-token-secret` | the Secret, in the `git-provider-token` chart's namespace, that holds the minted token under key `token` (the chart's `tokenSecretName`). |
+| `git-provider-token-tenants` | optional; the customers the platform's Git login is handed to, a comma-separated list of `<owner>.<instance>`, parsed exactly as `agents-tenants` is. Absent or empty: nobody. An entry that matches no customer is ignored; a malformed one refuses the render, naming the key only. Adding or removing a name changes no control plane setting. |
 | `git-provider-server-host` | optional, default `github.com`: the Git server(s) the delivered token is for, written as the annotation `git.krateo.io/server-host` on the host copy of the token (and so on `git-provider-credentials` inside the platform). Exact host names, several separated by commas with no spaces, lower case, a port only when it is not the default, no wildcard; anything else refuses the render with a fixed text that does not repeat the value. Platform-owned (tenants cannot set it). Must equal `serverHost` of the `git-provider-token` chart: that chart refuses to render when the two differ. |
+| `git-provider-token-after-disconnect` | optional; the customers who get the platform's token again after their own Git connection was removed; they must be in `git-provider-token-tenants` too. It is a comma-separated list of `<owner>.<instance>`, parsed exactly as `agents-tenants` is. Absent or empty: nobody. An entry that matches no customer is ignored; a malformed one refuses the render, naming the key only. It has no effect on a customer who has a connection or never had one. See [The credential follows the customer's connection](#the-credential-follows-the-customers-connection). |
 | `tenant-isolation` | a JSON object merged over the chart's `tenantIsolation` defaults; the CR's `tenantIsolation` is ignored on a platform (e.g. `enabled`, `podCIDRs`, `serviceCIDRs`, `nodeCIDRs`, `apiServerCIDRs`, `dnsCIDRs`) |
 | `tenant-isolation` key `internetEgressTCPPorts` | TCP ports tenant pods may use towards the internet. Default `[443]`: HTTPS only, plus the separate rules for DNS, the parent gateway and the API server. `[]` allows every port. Image pulls go through the node and aren't affected. |
 | `tenant-isolation` key `apiServerEgress`, `apiServerPorts` | How the host API server rule names the API server, an explicit choice. `apiServerEgress: address` (default): `apiServerCIDRs` on `apiServerPorts` (443 when empty); an empty `apiServerCIDRs` renders no rule, so a list lost by mistake never opens anything. `apiServerEgress: port`: `apiServerPorts` alone, with no destination, for a network where the API server address is on every node, such as a Cilium cluster (a NetworkPolicy `ipBlock` never selects a node, so a rule naming the address blocks the API server). In port mode `apiServerPorts` must be set (an empty list is refused), must be the API server's own port, must not list 443 (a port without an address would open every HTTPS destination, the internet included), and `apiServerCIDRs` must be empty: both at once is refused. The rule is its own NetworkPolicy, `<instance>-api-server-egress`, selecting only pods without the label `vcluster.loft.sh/managed-by`, so only the platform's own pods (the vcluster control plane, the etcd snapshot job) reach the host API server. The syncer writes that label on every pod it creates and renames a tenant's own label of that name, so no tenant workload matches, whatever other labels it carries. `apiServerEgress: cilium`: a CiliumNetworkPolicy (`cilium.io/v2`) selects the API server by entity (`toEntities: kube-apiserver`) on `apiServerPorts`, in place of the NetworkPolicy API rule, for the same platform pods and nothing else: unlike `port` it does not open the port to every destination. `apiServerPorts` is required and is the API server's OWN port, the one in the EndpointSlice of the `kubernetes` Service (Cilium decides after the Service address is translated, so 443 alone blocks the API server and is refused); `apiServerCIDRs` must be empty; a cluster that does not serve `CiliumNetworkPolicy` is refused at render. |
@@ -236,7 +238,7 @@ The private-registry token is read from the platform Secret named by `registry-p
 
 ### GitHub token for the child's github-provider-kog
 
-A child's `github-provider-kog-config` (the child installer releases it into the child's `krateo-system`) reads its credential from the Secret `git-provider-credentials`, key `token`. With both keys `git-provider-token-store` and `git-provider-token-secret` set, the platform delivers a short-lived token there without a tenant supplying anything:
+A child's `github-provider-kog-config` (the child installer releases it into the child's `krateo-system`) reads its credential from the Secret `git-provider-credentials`, key `token`. With both keys `git-provider-token-store` and `git-provider-token-secret` set, the platform delivers a short-lived token there for the customers named in `git-provider-token-tenants`, who then supply nothing. The platform's Git login is only handed to the customers named in the platform settings; everyone else has their own Git connection (below) or supplies `git-provider-credentials` inside their own platform.
 
 1. The `git-provider-token` platform chart (installed once on the parent, see its README) mints a one-hour GitHub App installation token with External Secrets Operator, every 50 minutes, and serves **only that token** through a ClusterSecretStore that only namespaces labelled `krateo.io/tenant=true` can use. The App's private key stays in the chart's own namespace.
 2. This chart renders, in the tenant's host namespace, an ExternalSecret `<clusterName>-git-provider` (`refreshInterval: 5m`: together with the parent's 50m it stays under the token's 60-minute life) reading that Secret through the store. A tenant has no Secret verbs there.
@@ -244,7 +246,41 @@ A child's `github-provider-kog-config` (the child installer releases it into the
 
 The token's Secret names the server it is for. The `git-provider-token` chart writes `serverHost` (default `github.com`) as the annotation `git.krateo.io/server-host` on the Secret it mints, and this chart writes the platform key `git-provider-server-host` (same default) as the same annotation on the host copy; vcluster syncs the Secret into the child with its annotations, so `git-provider-credentials` inside the platform carries it. The ExternalSecret's target template also repeats the labels the copy carried before (a template replaces what External Secrets copies from the ExternalSecret itself), and its data stays exactly `token`. The two values cannot differ unnoticed: `git-provider-token` reads the platform key from `krateo-system/selfservice-platform` when that ConfigMap exists and stops rendering, with a fixed text, when it differs from `serverHost`. An existing platform gets the annotation at the next pass of its composition; the annotation is on the Secret, not in the Vcluster spec, so the platform's control plane does not restart. Whoever creates `git-provider-credentials` by hand inside their platform (the platform keys unset) adds the annotation themselves, with the same host rules.
 
-Unset, nothing renders and the output is byte-identical to before; a tenant then supplies `git-provider-credentials` inside the child as before. A ClusterGenerator is deliberately not used: ESO resolves a generator's private key Secret in the namespace of the ExternalSecret that references it and a ClusterGenerator has no namespace restriction, so it could not serve tenants without copying the long-lived key into each of their namespaces.
+Unset, and without a connection, nothing renders and the output is byte-identical to before; a tenant then supplies `git-provider-credentials` inside the child as before. A ClusterGenerator is deliberately not used: ESO resolves a generator's private key Secret in the namespace of the ExternalSecret that references it and a ClusterGenerator has no namespace restriction, so it could not serve tenants without copying the long-lived key into each of their namespaces.
+
+#### The credential follows the customer's connection
+
+A customer can have their own Git connection (the `git-connection` chart, one release per customer in `krateo-system`). There is one Git source per customer at any time, always delivered under the same name:
+
+| The customer | Source of `git-provider-credentials` |
+|---|---|
+| has a connection with a token, whatever its state | the connection |
+| has a proven connection that still waits for its token | the connection; nothing new arrives until its token does |
+| has a connection that isn't proven yet, and never had another | the platform's token, when the two keys are set and the customer is named in `git-provider-token-tenants` |
+| never had a connection | the same |
+| had a connection that was removed | none, unless named in both `git-provider-token-tenants` and `git-provider-token-after-disconnect` |
+
+An excepted customer, one who gets the platform's token again after a disconnect, must be in both lists: `git-provider-token-tenants` and `git-provider-token-after-disconnect`.
+
+- **Connected.** The ExternalSecret reads the store `git-connection-<namespace>` and the Secret `git-connection-<namespace>-token`. The connection's ConfigMap must name exactly these two (or neither, before the first token), or the render is refused with a fixed text. The annotation `git.krateo.io/server-host` comes from key `serverHost` of the ConfigMap `git-connection-platform`.
+- **States.** `Lost`, `Unverified` and every other state keep the copies. Only removing the connection removes them.
+- **Removed.** At the next pass of the customer's composition the ExternalSecret is no longer rendered; its Secret goes with it, and vcluster removes the copy inside the customer's platform. A customer counts as disconnected only once both copies are gone; that can take a minute or more.
+- **Disconnecting.** The connection stays as long as a repository object of the customer uses it, on the main platform or inside the customer's platforms. The state names up to five of them, and separately those already being deleted. The check repeats by itself. For each object there are two ways:
+  - Delete it. The repository on GitHub is deleted with it.
+  - Set the annotation `krateo.io/deletion-policy: orphan` on it. The object no longer holds up the disconnect. If it is deleted later, the repository stays on GitHub with everything in it, and whoever no longer wants it has to delete it there.
+
+  The annotation also helps an object that can't finish its deletion because GitHub no longer answers for it, for example after access was withdrawn: the object then goes, and the repository stays on GitHub. Inside their own platform the customer's administrators can set it; on the main platform only an administrator of that platform can.
+- **How a removed connection is recognised.** `git-connection` writes the ConfigMap `git-connection-record-<namespace>-<first 8 characters of the namespace's UID>` before the first token and keeps it when the connection is removed. Don't delete it: without it the customer counts as one who never had a connection.
+- **The mapping into the customer's platform** is rendered when the platform keys are set, when `git-connection-platform` exists, or when the customer has or had a connection. Connecting and disconnecting therefore change no control plane setting. On a platform without the two keys, creating `git-connection-platform` adds the mapping to every customer platform and restarts each control plane once.
+
+What a read (`lookup`) can tell apart, and what the chart does with it:
+
+| Case | Helm's answer | The chart |
+|---|---|---|
+| the read is refused (403), or another API error | the render stops | nothing changes |
+| the object is missing | nothing | counts only when the same list also holds the platform's own ConfigMap; otherwise the render stops |
+| `helm template` without a cluster | nothing, for every object | no platform, so no Git source is rendered |
+| there is a record, but the namespace can't be read | nothing | the render stops |
 
 With the ConfigMap in place, a tenant request needs only `instanceName` and `childAdmin`, and with parent SSO on only `instanceName`.
 
@@ -423,6 +459,7 @@ Read from the cluster-scoped `ChildPlatformProfile` `default` (`selfservice.krat
 | `spec.childAccess.rotationEpoch` | `0` | raise it to rotate at once |
 | `spec.childAccess.collectorServiceAccount.{name,namespace}` | `cmp-usage-collector`, `krateo-system` | the only principal the parent Secret's Role admits |
 | `spec.childAccess.pluralOverrides` | `{}` | resource plural for a MeterDefinition kind whose plural is not the Kubernetes default, keyed `<group>/<Kind>` |
+| `spec.childAccess.readResources` | `[]` | more kinds the identity may get and list, each `{group, resource}`; a change reaches every customer platform's first manifests (docs/child-access.md, "More kinds to read") |
 
 ## Telemetry gateway
 

@@ -98,7 +98,7 @@ K wait --for=condition=Established crd --all --timeout=120s >/dev/null
 K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
 K create namespace gpt >/dev/null
 K create namespace "$ns" >/dev/null; K label namespace "$ns" krateo.io/tenant=true >/dev/null
-K -n "$cns" patch configmap selfservice-platform --type merge -p '{"data":{"git-provider-token-store":"git-token-store","git-provider-token-secret":"git-token"}}' >/dev/null
+K -n "$cns" patch configmap selfservice-platform --type merge -p '{"data":{"git-provider-token-store":"git-token-store","git-provider-token-secret":"git-token","git-provider-token-tenants":"vc.vc"}}' >/dev/null
 }
 
 step1() { # the parent's token chain, and the refusal of a differing platform key

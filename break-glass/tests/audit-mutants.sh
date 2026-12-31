@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Planted faults in the audit records (files/controller.sh, files/audit-records.jq): each mutant breaks one property tests/audit.sh claims, and
+# Planted faults in the audit records (files/controller.sh, files/audit-records.jq, files/audit-names.json): each mutant breaks one property tests/audit.sh claims, and
 # the suite must FAIL on every one of them. A mutant that survives means the suite does not test that property. The unmutated suite must pass.
 #   usage: bash break-glass/tests/audit-mutants.sh
 set -uo pipefail
@@ -79,4 +79,9 @@ mutant "a Secret left behind is not seen" $C '  case "$out" in *deleted*) log "g
 }' '}'
 mutant "a held record is forgotten" $C 'elif ($h | index($u)) != null then' 'elif false then'
 mutant "a grant's name is read as a pattern" $C "  if jq -eRn --arg g \"\$g\" --arg u \"\$uid\" '[inputs | split(\" \") | select(.[0] == \$g) | .[1]] | length > 0 and index(\$u) == null' <<<\"\$live\" >/dev/null; then return 0; fi" '  if grep -q "^$g " <<<"$live" && ! grep -qxF "$g $uid" <<<"$live"; then return 0; fi'
+T=files/audit-names.json
+mutant "the table of steps has no revoke" $T ', "Revoked": "revoked"}' '}'
+mutant "the table of steps has no approval" $T '"byField": {"approvedBy": "approved"}' '"byField": {}'
+mutant "the table of steps has no request" $T '"always": ["requested"]' '"always": []'
+mutant "a table of steps that is not read" $J '    + [$names.steps.byPhase[$st.phase // ""] // empty];' '    ;'
 echo; echo "$KILLED killed, $SURV survived or broken"; [ "$SURV" = 0 ]

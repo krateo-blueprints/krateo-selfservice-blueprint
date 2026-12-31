@@ -293,3 +293,47 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "adminGroups.*minItems"
+
+  # The records on (controller.audit.endpoint): the policy also judges a DELETE.
+  - it: "with the audit records off nothing about a DELETE is rendered"
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    asserts:
+      - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: [CREATE, UPDATE]}
+      - lengthEqual: {path: spec.validations, count: 25}
+      - notContains: {path: spec.variables, content: {name: isDelete}, any: true}
+      - notContains: {path: spec.variables, content: {name: recordedSteps}, any: true}
+      - equal: {path: "spec.validations[2].expression", value: 'variables.op == "CREATE" || object.spec == oldObject.spec'}
+
+  - it: "with the audit records on a grant is deleted only when it has ended and every step is recorded"
+    set:
+      controller: {audit: {endpoint: "http://collector:4318"}}
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    asserts:
+      - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: [CREATE, UPDATE, DELETE]}
+      - lengthEqual: {path: spec.validations, count: 27}
+      - contains: {path: spec.variables, content: {name: isDelete, expression: 'variables.op == "DELETE"'}}
+      - contains: {path: spec.variables, content: {name: lastPhase, expression: 'oldObject.?status.?phase.orValue("")'}}
+      - contains: {path: spec.variables, content: {name: recordedSteps, expression: 'oldObject.?status.?audit.?recorded.orValue([])'}}
+      - contains: {path: spec.variables, content: {name: hasEnded, expression: 'variables.lastPhase in ["Denied","Expired","Revoked"]'}}
+      - contains:
+          path: spec.variables
+          content:
+            name: allRecorded
+            expression: '"requested" in variables.recordedSteps && (oldObject.?status.?approvedBy.orValue("") == "" || "approved" in variables.recordedSteps) && (variables.lastPhase != "Denied" || "denied" in variables.recordedSteps) && (variables.lastPhase != "Expired" || "expired" in variables.recordedSteps) && (variables.lastPhase != "Revoked" || "revoked" in variables.recordedSteps)'
+      - equal:
+          path: "spec.validations[25]"
+          value: {expression: '!variables.isDelete || variables.hasEnded', message: "a grant is deleted only after it has ended (Denied, Expired, Revoked): deny or revoke it first", reason: Invalid}
+      - equal:
+          path: "spec.validations[26]"
+          value: {expression: '!(variables.isDelete && variables.hasEnded) || variables.allRecorded', message: "a grant is deleted only after the audit records of all its steps are accepted (status.audit.recorded): the controller sends them by itself, try again later", reason: Invalid}
+
+  # On a DELETE there is no object: these two rules would refuse every one, so no grant could ever be deleted. No other rule has the exception.
+  - it: "with the audit records on the spec rule and the transition rule let a DELETE through, and no other rule does"
+    set:
+      controller: {audit: {endpoint: "http://collector:4318"}}
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    asserts:
+      - equal: {path: "spec.validations[2].expression", value: 'variables.isDelete || variables.op == "CREATE" || object.spec == oldObject.spec'}
+      - matchRegex: {path: "spec.validations[21].expression", pattern: '^variables\.isDelete \|\| variables\.op == "CREATE" \|\| variables\.noPhaseChange \|\| variables\.isApprove'}
+      - equal: {path: "spec.validations[23].expression", value: 'variables.isController || (variables.n_reason == variables.o_reason && variables.n_srs == variables.o_srs)'}
+      - equal: {path: "spec.validations[24].expression", value: 'variables.isController || variables.auditSame'}

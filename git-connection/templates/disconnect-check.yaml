@@ -1,0 +1,151 @@
+{{- /* Only while disconnect is set: the check, its account and its read rights. Otherwise nothing of this exists. */}}
+{{- if .Values.disconnect }}
+{{- $s := include "git-connection.state" . | fromJson -}}
+{{- $ns := .Release.Namespace -}}
+{{- $cn := $s.namespace -}}
+{{- $composition := ((.Values.global | default dict).compositionName) | default "" -}}
+{{- if and $cn $composition }}
+{{- /* A CronJob's name has at most 52 characters. A longer namespace is shortened with a digest, so two customers never share a name, and
+       the ending always stays: tenant-admission lets only an account with this beginning and this ending remove a connection. */}}
+{{- $part := $cn -}}
+{{- if gt (len $cn) 26 }}{{ $part = printf "%s-%s" (trunc 17 $cn | trimSuffix "-") (trunc 8 (sha256sum $cn)) }}{{ end -}}
+{{- $name := printf "git-connection-%s-disconnect" $part -}}
+{{- $cfg := .Values.disconnectCheck | default dict -}}
+{{- $kinds := $cfg.kinds | default (list "repositories.github.krateo.io") -}}
+{{- /* The read access Secrets of the customer's platforms, by name. The served version is read from the definition: it moves. */}}
+{{- $secrets := list -}}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "selfservicekrateoes.composition.krateo.io" -}}
+{{- if $crd -}}
+{{-   $v := "" -}}
+{{-   range $crd.spec.versions }}{{ if and .served (not $v) (ne .name "vacuum") }}{{ $v = .name }}{{ end }}{{ end -}}
+{{-   range (lookup (printf "composition.krateo.io/%s" $v) "SelfserviceKrateo" $cn "").items | default list -}}
+{{-     with ((((.status | default dict).childAccess | default dict).secretRef | default dict).name) }}{{ $secrets = append $secrets . }}{{ end -}}
+{{-   end -}}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["composition.krateo.io"]
+    resources: ["gitconnections"]
+    resourceNames: [{{ $composition | quote }}]
+    verbs: ["get", "delete"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ printf "git-connection-disconnect-%s" .Release.Name | quote }}]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ $ns }}}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $cn }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+rules:
+  {{- range $k := $kinds }}
+  - apiGroups: [{{ regexReplaceAll "^[^.]+\\." $k "" | quote }}]
+    resources: [{{ regexReplaceAll "\\..*$" $k "" | quote }}]
+    verbs: ["get", "list"]
+  {{- end }}
+  - apiGroups: ["composition.krateo.io"]
+    resources: ["selfservicekrateoes"]
+    verbs: ["get", "list"]
+  {{- with $secrets }}
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: {{ toJson . }}
+    verbs: ["get"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $cn }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ $ns }}}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+data:
+  disconnect-check.sh: |
+    {{- .Files.Get "files/disconnect-check.sh" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+spec:
+  schedule: {{ $cfg.schedule | default "* * * * *" | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 240
+      template:
+        metadata:
+          labels: {{- include "git-connection.labels" . | nindent 12 }}
+        spec:
+          serviceAccountName: {{ $name }}
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: check
+              image: {{ $cfg.image | default "docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887" | quote }}
+              command: ["sh", "/check/disconnect-check.sh"]
+              env:
+                - {name: NS, value: {{ $ns | quote }}}
+                - {name: RELEASE, value: {{ .Release.Name | quote }}}
+                - {name: COMPOSITION, value: {{ $composition | quote }}}
+                - {name: CUSTOMER_NS, value: {{ $cn | quote }}}
+                - {name: KINDS, value: {{ join " " $kinds | quote }}}
+                - {name: HOME, value: /tmp}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              resources:
+                requests: {cpu: 10m, memory: 48Mi}
+                limits: {memory: 192Mi}
+              volumeMounts:
+                - {name: check, mountPath: /check, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - {name: check, configMap: {name: {{ $name }}}}
+            - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
+{{- end }}
+{{- end }}

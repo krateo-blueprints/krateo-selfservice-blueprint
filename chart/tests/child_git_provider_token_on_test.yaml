@@ -33,6 +33,7 @@ kubernetesProvider:
       data:
         git-provider-token-store: git-token-store
         git-provider-token-secret: git-token
+        git-provider-token-tenants: acme.acme
 
 tests:
   - it: renders an ExternalSecret in the tenant host namespace reading the parent's token through the tenant-only store

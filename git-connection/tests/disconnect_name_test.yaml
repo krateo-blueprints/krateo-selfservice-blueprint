@@ -1,0 +1,64 @@
+# The name of the check's account, Roles and CronJob: at most 52 characters, one per customer, always with the ending the platform's rule reads.
+suite: name of the disconnect check
+templates:
+  - templates/disconnect-check.yaml
+release: {name: c1, namespace: krateo-system}
+tests:
+  - it: "a namespace of 26 characters stays whole"
+    set: {customerNamespace: tenant-aaaaaaaaaaaaaaaaaaa, disconnect: true, global: {compositionName: c1}}
+    asserts:
+      - equal: {path: metadata.name, value: git-connection-tenant-aaaaaaaaaaaaaaaaaaa-disconnect}
+        documentSelector: {path: kind, value: ServiceAccount}
+      - equal: {path: metadata.name, value: git-connection-tenant-aaaaaaaaaaaaaaaaaaa-disconnect}
+        documentSelector: {path: kind, value: CronJob}
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: git-connection-tenant-aaaaaaaaaaaaaaaaaaa-disconnect}
+        documentSelector: {path: kind, value: CronJob}
+  - it: "one of 27 characters is shortened, the ending stays"
+    set: {customerNamespace: tenant-aaaaaaaaaaaaaaaaaaaa, disconnect: true, global: {compositionName: c1}}
+    asserts:
+      - equal: {path: metadata.name, value: git-connection-tenant-aaaaaaaaaa-bf825cee-disconnect}
+        documentSelector: {path: kind, value: ServiceAccount}
+      - equal: {path: metadata.name, value: git-connection-tenant-aaaaaaaaaa-bf825cee-disconnect}
+        documentSelector: {path: kind, value: CronJob}
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: git-connection-tenant-aaaaaaaaaa-bf825cee-disconnect}
+        documentSelector: {path: kind, value: CronJob}
+  - it: "one of 63 characters"
+    set: {customerNamespace: tenant-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, disconnect: true, global: {compositionName: c1}}
+    asserts:
+      - equal: {path: metadata.name, value: git-connection-tenant-bbbbbbbbbb-282a4673-disconnect}
+        documentSelector: {path: kind, value: ServiceAccount}
+      - equal: {path: metadata.name, value: git-connection-tenant-bbbbbbbbbb-282a4673-disconnect}
+        documentSelector: {path: kind, value: CronJob}
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: git-connection-tenant-bbbbbbbbbb-282a4673-disconnect}
+        documentSelector: {path: kind, value: CronJob}
+  - it: "the same beginning, another customer, another name"
+    set: {customerNamespace: tenant-a-longer-customer-name-one, disconnect: true, global: {compositionName: c1}}
+    asserts:
+      - equal: {path: metadata.name, value: git-connection-tenant-a-longer-c-fdbb85bb-disconnect}
+        documentSelector: {path: kind, value: ServiceAccount}
+      - equal: {path: metadata.name, value: git-connection-tenant-a-longer-c-fdbb85bb-disconnect}
+        documentSelector: {path: kind, value: CronJob}
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: git-connection-tenant-a-longer-c-fdbb85bb-disconnect}
+        documentSelector: {path: kind, value: CronJob}
+  - it: "the same beginning, another customer, another name (2)"
+    set: {customerNamespace: tenant-a-longer-customer-name-two, disconnect: true, global: {compositionName: c1}}
+    asserts:
+      - equal: {path: metadata.name, value: git-connection-tenant-a-longer-c-897747b6-disconnect}
+        documentSelector: {path: kind, value: ServiceAccount}
+      - equal: {path: metadata.name, value: git-connection-tenant-a-longer-c-897747b6-disconnect}
+        documentSelector: {path: kind, value: CronJob}
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: git-connection-tenant-a-longer-c-897747b6-disconnect}
+        documentSelector: {path: kind, value: CronJob}
+  - it: "a cut that ends in a hyphen leaves one hyphen"
+    set: {customerNamespace: tenant-customers-with-a-long-name, disconnect: true, global: {compositionName: c1}}
+    asserts:
+      - equal: {path: metadata.name, value: git-connection-tenant-customers-6aaecc2a-disconnect}
+        documentSelector: {path: kind, value: ServiceAccount}
+      - equal: {path: metadata.name, value: git-connection-tenant-customers-6aaecc2a-disconnect}
+        documentSelector: {path: kind, value: CronJob}
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: git-connection-tenant-customers-6aaecc2a-disconnect}
+        documentSelector: {path: kind, value: CronJob}
+  - it: "nothing without disconnect"
+    set: {customerNamespace: tenant-a, global: {compositionName: c1}}
+    asserts:
+      - hasDocuments: {count: 0}

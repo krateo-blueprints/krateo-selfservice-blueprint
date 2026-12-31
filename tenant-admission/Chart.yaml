@@ -5,7 +5,7 @@ apiVersion: v2
 # docs/hostile-tenant-review.md. Released by this repo's release workflow alongside
 # selfservice-krateo.
 name: tenant-admission
-description: "Native admission policies for the tenant host namespaces. No hostPath volume in a pod. No LoadBalancer (with a tenant edge) and no externalIPs on a Service that a child syncs."
+description: "Native admission policies for the tenant host namespaces. No hostPath volume in a pod. No LoadBalancer (with a tenant edge) and no externalIPs on a Service that a child syncs. On request: no deletion of a Git connection by hand."
 type: application
 version: CHART_VERSION
 home: https://krateo.io

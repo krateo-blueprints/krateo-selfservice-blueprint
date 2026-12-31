@@ -32,6 +32,7 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         git-provider-token-store: git-token-store
+        git-provider-token-tenants: acme.acme
         git-provider-token-secret: git-token
 
 tests:

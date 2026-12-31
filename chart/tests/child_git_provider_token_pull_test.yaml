@@ -33,6 +33,7 @@ kubernetesProvider:
       data:
         git-provider-token-store: git-token-store
         git-provider-token-secret: git-token
+        git-provider-token-tenants: acme.acme
         registry-pull-secret: pull-src
         agents-enabled: "true"
         llm-gateway-url: https://llm.platform.test/v1
