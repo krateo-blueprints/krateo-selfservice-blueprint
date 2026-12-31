@@ -175,6 +175,9 @@ tenant blue blue '[{"name":"bob"}]' '["notepads"]' | K apply -f - >/dev/null || 
 ready red || { cdiag red; die "team red not Ready"; }; ready blue || { cdiag blue; die "team blue not Ready"; }
 poll 120 is_subjects red ann && ok "red binds ann only (dee and cy have not signed in)" || bad "red subjects: '$(subjects red)'"
 [ "$(K -n team-red get configmap team-members -o jsonpath='{.data.waitingForFirstSignIn}' | tr '\n' ,)" = "cy,dee" ] && ok "red shows cy and dee as waiting for first sign-in" || bad "waitingForFirstSignIn: $(K -n team-red get configmap team-members -o jsonpath='{.data}')"
+uid="$(K -n krateo-system get tenants.composition.krateo.io red -o jsonpath='{.metadata.uid}')"
+report="$(K -n krateo-system get configmaps -l "krateo.io/composition-id=$uid,krateo.io/composition-report=team" -o jsonpath='{.items[*].data.state}|{.items[*].data.notHeld}')"
+[ -n "$uid" ] && [ "$report" = "incomplete|waiting for first sign-in: 2 people" ] && ok "red's report counts two people waiting and names nobody" || bad "red's report: '$report'"
 poll 120 is_subjects blue bob && ok "blue binds bob" || bad "blue subjects: '$(subjects blue)'"
 marks="$(K -n team-red get rolebinding team-member -o jsonpath='{.metadata.labels.app\.kubernetes\.io/managed-by}/{.metadata.annotations.meta\.helm\.sh/release-name}')"
 case "$marks" in Helm/?*) ok "the team's binding carries Helm's own marks ($marks)";; *) bad "marks on the binding: '$marks'";; esac

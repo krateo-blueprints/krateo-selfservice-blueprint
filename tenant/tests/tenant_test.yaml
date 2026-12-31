@@ -3,6 +3,7 @@ templates:
   - namespace.yaml
   - quota.yaml
   - access.yaml
+  - report.yaml
 release:
   name: red
   namespace: krateo-system
@@ -172,6 +173,36 @@ tests:
         documentIndex: 1
       - equal: {path: "rules[1]", value: {apiGroups: [composition.krateo.io], resources: [databases], verbs: [get, list, watch]}}
         documentIndex: 1
+  - it: reports what has no effect yet, with people as a count and never by name
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "core.krateo.io/v1alpha1/CompositionDefinition": {gvr: {group: core.krateo.io, version: v1alpha1, resource: compositiondefinitions}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-ann, annotations: {krateo.io/tenant-username: ann}}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-bo, labels: {identity.krateo.io/access: none}, annotations: {krateo.io/tenant-username: bo}}}
+    set:
+      team: red
+      members: [{name: ann}, {name: bo}, {name: cy}, {name: dee}]
+      services: [webapps, webappz]
+    template: report.yaml
+    asserts:
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: 'metadata.labels["krateo.io/composition-report"]', value: team}
+      - equal:
+          path: data
+          value:
+            state: incomplete
+            message: "Part of the form has no effect yet. The ConfigMap team-members in the team's namespace has the names."
+            notHeld: "waiting for first sign-in: 2 people\naccess closed: 1 person\nwebappz: not offered, no blueprint of that name is registered in krateo-catalog"
+  - it: reports a complete team as complete
+    set:
+      team: red
+    template: report.yaml
+    asserts:
+      - equal: {path: data, value: {state: complete, message: "", notHeld: ""}}
   - it: gives nothing when there is no catalogue namespace
     set:
       team: red

@@ -15,7 +15,7 @@ team's own namespace, and nothing else. The limit is a Kubernetes Role, so it ho
 ## What it creates
 
 The namespace (Pod Security `baseline`), a ResourceQuota, a LimitRange, a ConfigMap `team-members`, and, when at least one service is listed,
-the Role `team-member` with one RoleBinding for the members. Nothing outside the namespace, and no ClusterRole.
+the Role `team-member` with one RoleBinding for the members. No right outside the namespace, and no ClusterRole.
 It creates no NetworkPolicy: whoever wants network rules between namespaces adds them.
 
 ## Who is a member
@@ -24,6 +24,12 @@ A name is bound only after the platform has given that person a namespace of the
 `krateo.io/tenant-username` on it), and only while no namespace of theirs is marked `identity.krateo.io/access: none`. Until then the name stands
 under `waitingForFirstSignIn` in the ConfigMap `team-members` (or under `accessClosed`, if their access is closed). A name nobody has signed in with is never bound. The person is picked up at a later
 reconcile of the team, without an edit.
+
+## What a team still waits for
+
+Beside the team's own record, in the record's namespace, stands a small report (a ConfigMap `<release>-team-report` with the label `krateo.io/composition-report`): how many
+people wait for their first sign-in, how many have their access closed, and which services aren't offered. It counts people and never names them. A
+platform that shows reports puts it in the record's `status.reports`; on any other it is only a ConfigMap. Nothing depends on it.
 
 ## Which blueprints to give
 
