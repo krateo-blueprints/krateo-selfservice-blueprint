@@ -4,6 +4,32 @@
 
 ## Unreleased
 
+## 0.2.177
+
+### Breaking
+
+- **The platform's Git login is only handed to the customers named in the platform settings.** Name them in the key
+  `git-provider-token-tenants` of `selfservice-platform` (comma separated `<owner>.<instance>`) before upgrading; absent or
+  empty, nobody gets it. Adding or removing a name changes no control plane setting.
+
+### Added
+
+- **A platform setting for more kinds the read-only identity in a customer's platform may read** (`childAccess.readResources` in the platform profile, a list of `{group, resource}`, empty by default). With Git connections it must name the repository kinds, or a connection can't be removed. See `docs/child-access.md`.
+- **A new chart, `git-connection`: one customer's own Git organization**, connected after proof of ownership, with a short-lived token only that customer's namespace can read. See `git-connection/README.md`.
+- **`tenant-admission` can keep a Git connection from being deleted by hand** (`gitConnections.enabled`, off by default). Switch it on together with `git-connection`.
+
+### Changed
+
+- **While the break-glass audit records are on, a grant is deleted only after it has ended and its records are accepted.** The grant policy now also judges a deletion when `controller.audit.endpoint` is set: the grant must be `Denied`, `Revoked` or `Expired`, and every step it went through must be in `status.audit.recorded`. To end an access, revoke the grant: that works at any time, also while the collector cannot be reached. Removing the package is not held up. With no endpoint nothing changes.
+- **A Git connection that is being disconnected says what it waits for** (chart `git-connection`): up to five repository objects by name, those already being deleted apart, and what to do about them. See `docs/configuration.md`.
+- **The Git credential follows the customer's connection.** A customer with their own Git connection gets
+  `git-provider-credentials` from that connection, and from nowhere else; when the connection is removed, both copies go with it
+  at the next pass. Customers without a connection get the platform's token (`git-provider-token-store`,
+  `git-provider-token-secret`) when they are named in `git-provider-token-tenants`. After a connection was removed they get it
+  again only when they are also named in the new, optional platform key `git-provider-token-after-disconnect` (a list of
+  `<owner>.<instance>`; absent: nobody). On a platform that offers connections and does not set the two token keys, the mapping
+  into each customer platform is new and restarts its control plane once. See docs/configuration.md.
+
 ## 0.2.176
 
 ### Changed
