@@ -99,7 +99,7 @@ def main():
     p.add_argument("--records", default="krateo-blueprint-records")
     p.add_argument("--console", default="krateo-system")
     p.add_argument("--releases", action="store_true", help="controller: the chart has the policy for the releases (after 0.2.176)")
-    a = p.parse_args()
+    a = p.parse_intermixed_args()  # the file may stand after the options, in every Python version
     text = open(a.file).read() if a.file else sys.stdin.read()
     if a.what == "rendered":
         import yaml
