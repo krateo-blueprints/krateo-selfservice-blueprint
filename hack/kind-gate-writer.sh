@@ -93,11 +93,15 @@ step "the definition ($old) and the composition"
 define() { printf 'apiVersion: core.krateo.io/v1alpha1\nkind: CompositionDefinition\nmetadata: {name: gate-writer, namespace: krateo-system}\nspec: {chart: {url: "http://%s:8097/gate-writer-%s.tgz", version: "%s"}}\n' "$gw" "$1" "$1" | K apply -f - >/dev/null; }
 dget() { K -n krateo-system get compositiondefinition gate-writer -o "jsonpath=$1"; }
 served() { [ "$(dget '{.status.apiVersion}')" = "composition.krateo.io/v${1//./-}" ] && [ "$(dget '{.status.conditions[?(@.type=="Ready")].status}')" = True ]; }
+# The composition is always named with the version the definition serves now. kubectl keeps the list of served versions on disk, and
+# core-provider stops serving the former version some minutes after an update: the bare name is then asked for at a version that is gone.
+at() { local v; v="$(dget '{.status.apiVersion}')"; echo "$(dget '{.status.resource}').${v#*/}.${v%/*}"; }
+comp() { K -n gate-writer get "$(at)" gate-writer "$@"; }
 define "$old"; poll 420 served "$old" || { dget '{.status}'; die "definition"; }
 res="$(dget '{.status.resource}')"; kindname="$(dget '{.status.kind}')"
 printf 'apiVersion: %s\nkind: %s\nmetadata: {name: gate-writer, namespace: gate-writer}\nspec: {enabled: true, interval: 5s, roundDeadline: 15s}\n' "$(dget '{.status.apiVersion}')" "$kindname" | K apply -f - >/dev/null || die "composition"
 runs() { [ "$(K -n gate-writer get deploy gate-writer -o jsonpath='{.spec.template.spec.containers[0].image}|{.status.readyReplicas}|{.status.updatedReplicas}')" = "$image:$1|1|1" ]; }
-poll 480 runs "$old" || { K -n gate-writer get "$res" gate-writer -o yaml | tail -60; die "the program of $old"; }
+poll 480 runs "$old" || { comp -o yaml | tail -60; die "the program of $old"; }
 row "$old: a gate is in force: a person without the level is refused" poll 60 refused del web-delete
 row "$old: the second gate too" poll 60 refused mk shop-create
 row "the refusal names the slot" grep -qE "krateo-bp-gate-slot-0[12]" "$out/refusal.txt"
@@ -140,7 +144,7 @@ watch_rule() { ( n=0; while :; do if refused del web-delete >/dev/null 2>&1; the
 end_watch() { kill "$watchpid" 2>/dev/null; wait "$watchpid" 2>/dev/null; watchpid=""; echo "     $(sort "$1" | uniq -c | tr '\n' ' ')"; }
 move() { # <from> <to>
   ids > "$out/ids-before.txt"; rule_of > "$out/rules-before.txt"; watch_rule "$out/watch-$2.txt"; define "$2"
-  poll 480 served "$2" && poll 480 runs "$2" && ok "$1 -> $2: the program of $2 runs" || { bad "$1 -> $2: the program of $2 runs"; K -n gate-writer get "$res" gate-writer -o yaml | tail -40; }
+  poll 480 served "$2" && poll 480 runs "$2" && ok "$1 -> $2: the program of $2 runs" || { bad "$1 -> $2: the program of $2 runs"; comp -o yaml | tail -40; }
   sleep 20; end_watch "$out/watch-$2.txt"; ids > "$out/ids-after.txt"; rule_of > "$out/rules-after.txt"
   { ! grep -q PASSED "$out/watch-$2.txt"; } && [ "$(grep -c held "$out/watch-$2.txt")" -gt 20 ] && ok "$1 -> $2: the rule held at every question" || bad "$1 -> $2: the rule held at every question"
   [ "$(wc -l < "$out/ids-before.txt")" -eq 40 ] && row "$1 -> $2: the 40 slot objects are the same ones" cmp "$out/ids-before.txt" "$out/ids-after.txt" || bad "$1 -> $2: 40 slot objects before"
@@ -212,11 +216,13 @@ row "without the key every approved gate is written again" poll 60 refused del w
 row "the other one too" poll 60 refused mk shop-create
 
 step "the emergency: the program does not run"
-spec() { K -n gate-writer patch "$res" gate-writer --type=merge -p "$1" >/dev/null; }
+# A change of the composition that does not arrive ends the test: the rows after it would be about another state.
+spec() { poll 60 comp || die "the composition cannot be read: $(comp 2>&1 | tail -3)"
+  K -n gate-writer patch "$(at)" gate-writer --type=merge -p "$1" >/dev/null || die "the composition was not changed: $1"; }
 nopod() { [ -z "$(K -n gate-writer get pods -l app.kubernetes.io/name=gate-writer -o json | jq -r '.items[] | select(any(.status.containerStatuses[]?; .ready)) | .metadata.name')" ] && [ "$(K -n gate-writer get deploy gate-writer -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$image:none" ]; }
 EMPTY='[{"op":"replace","path":"/spec/matchConstraints/resourceRules","value":[{"apiGroups":["gate-slot.invalid"],"apiVersions":["v1"],"operations":["CREATE"],"resources":["nothing"]}]}]'
 grep -qF "$EMPTY" "$here/docs/gate-writer.md" && ok "the command tested here is the one in the documentation" || bad "the command tested here is the one in the documentation"
-spec '{"spec":{"image":{"tag":"none"}}}'; row "the program is down" poll 300 nopod
+spec '{"spec":{"image":{"tag":"none"}}}'; poll 300 nopod || die "the program is still running"; ok "the program is down"
 row "the rule holds without the program" refused del web-delete
 slot="$(grep -oE 'krateo-bp-gate-slot-[0-9]+' "$out/refusal.txt" | head -1)"; echo "     the refusal names $slot"
 REL '{"data":{"web.web-delete":"the rule was wrong"}}' >/dev/null
@@ -225,6 +231,7 @@ row "without the level the release is refused, also now" asked patch configmap g
 row "the refused administrator, without the level, empties the slot" admin patch validatingadmissionpolicy "$slot" --type=json -p "$EMPTY"
 row "the rule is lifted" poll 30 allowed del
 row "the other rule still holds" refused mk shop-create
+row "the program was down until here" nopod
 spec '{"spec":{"image":{"tag":""}}}'; row "the program runs again" poll 300 runs "$new"; sleep 12
 row "with the release the rule stays lifted" allowed del
 owner="$(K get validatingadmissionpolicy "$slot" -o jsonpath='{.metadata.annotations.krateo\.io/gate-owner}')"; [ -z "$owner" ] && ok "and its slot is free again" || bad "and its slot is free again: $owner"
@@ -234,7 +241,7 @@ admin patch validatingadmissionpolicy "$slot" --type=json -p "$EMPTY" >/dev/null
 row "a slot emptied by hand without a release is filled again by the running program" poll 60 refused del web-delete
 
 step "a rule that refuses every write of everybody"
-spec '{"spec":{"image":{"tag":"none"}}}'; poll 300 nopod || bad "the program is down"
+spec '{"spec":{"image":{"tag":"none"}}}'; poll 300 nopod || die "the program is still running"; ok "the program is down"
 K patch validatingadmissionpolicy krateo-bp-gate-slot-20 --type=merge -p '{"spec":{"matchConstraints":{"resourceRules":[{"apiGroups":["*"],"apiVersions":["*"],"operations":["*"],"resources":["*/*"]}]},"validations":[{"expression":"false","message":"everything is refused"}]}}' >/dev/null
 blocked() { local o; o="$(K create configmap probe-$RANDOM --dry-run=server 2>&1)" && return 1; case "$o" in *"everything is refused"*) return 0;; esac; return 1; }
 row "everything is refused, also for the cluster's own administrator" poll 60 blocked
@@ -243,7 +250,8 @@ row "an administrator still empties the slot" admin patch validatingadmissionpol
 row "writes work again" poll 60 K create configmap probe-after --dry-run=server
 row "every slot can be emptied with one loop" bash -c 'for s in $(kubectl --kubeconfig "$1" get validatingadmissionpolicies -o name | grep /krateo-bp-gate-slot-); do kubectl --kubeconfig "$1" --as=admin-a --as-group=test-admins --as-group=system:authenticated patch "$s" --type=json -p "$2" || exit 1; done' _ "$kc" "$EMPTY"
 row "then no rule holds" poll 30 allowed del; row "none at all" allowed mk
-spec '{"spec":{"image":{"tag":""}}}'; poll 300 runs "$new" || bad "the program runs again"
+row "the program was down until here too" nopod
+spec '{"spec":{"image":{"tag":""}}}'; row "the program runs again" poll 300 runs "$new"
 row "the program comes back and, without a release, fills the slots from the records" poll 60 refused del web-delete
 row "the other one too" poll 60 refused mk shop-create
 
