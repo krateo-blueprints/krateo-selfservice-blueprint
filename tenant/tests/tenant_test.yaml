@@ -1,0 +1,92 @@
+suite: a team
+templates:
+  - namespace.yaml
+  - quota.yaml
+  - access.yaml
+release:
+  name: red
+  namespace: krateo-system
+tests:
+  - it: renders a namespace, a quota and no rights when no service and no member is given
+    set:
+      team: red
+      members: []
+      services: []
+    asserts:
+      - equal: {path: metadata.name, value: team-red}
+        template: namespace.yaml
+      - hasDocuments: {count: 2}
+        template: quota.yaml
+      - hasDocuments: {count: 1}
+        template: access.yaml
+      - isKind: {of: ConfigMap}
+        template: access.yaml
+  - it: binds only a member who has signed in, by exact name
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-ann, annotations: {krateo.io/tenant-username: ann}}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-bo, labels: {identity.krateo.io/access: none}, annotations: {krateo.io/tenant-username: bo}}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: not-personal, annotations: {krateo.io/tenant-username: cy}}}
+    set:
+      team: red
+      members: [{name: ann}, {name: bo}, {name: cy}, {name: dee}]
+      services: [webapps]
+    template: access.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - equal: {path: data.added, value: ann}
+        documentIndex: 0
+      - equal: {path: data.waitingForFirstSignIn, value: "cy\ndee"}
+        documentIndex: 0
+      - equal: {path: data.accessClosed, value: bo}
+        documentIndex: 0
+      - equal:
+          path: rules
+          value: [{apiGroups: [composition.krateo.io], resources: [webapps], verbs: [get, list, watch, create, update, patch, delete]}]
+        documentIndex: 1
+      - equal:
+          path: subjects
+          value: [{kind: User, apiGroup: rbac.authorization.k8s.io, name: ann}]
+        documentIndex: 2
+  - it: keeps a withdrawn service readable and nothing more
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "rbac.authorization.k8s.io/v1/Role": {gvr: {group: rbac.authorization.k8s.io, version: v1, resource: roles}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-ann, annotations: {krateo.io/tenant-username: ann}}}
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata: {name: team-member, namespace: team-red}
+          rules: [{apiGroups: [composition.krateo.io], resources: [databases, webapps], verbs: [get, create]}]
+    set:
+      team: red
+      services: [webapps]
+    template: access.yaml
+    asserts:
+      - equal: {path: data.noLongerGiven, value: databases}
+        documentIndex: 0
+      - equal: {path: "rules[1]", value: {apiGroups: [composition.krateo.io], resources: [databases], verbs: [get, list, watch]}}
+        documentIndex: 1
+  - it: refuses a wildcard
+    set:
+      team: red
+      services: ["*"]
+    template: access.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "a wildcard is refused|does not match pattern"}
+  - it: refuses the platform's own kind
+    set:
+      team: red
+      services: [selfservicekrateoes]
+    template: access.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "platform's own kinds"}
+  - it: refuses a reserved team name
+    set:
+      team: x-red
+    template: quota.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "reserved by the platform"}

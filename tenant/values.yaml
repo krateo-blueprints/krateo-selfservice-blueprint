@@ -1,0 +1,16 @@
+# `team` has no default on purpose: it names the team's namespace (team-<team>).
+
+# The people of the team, by user name: [{name: "..."}]. A name is given access only once that person has signed in.
+members: []
+
+# The blueprints the members may create in the team's namespace: resource plurals of composition kinds (group composition.krateo.io).
+services: []
+
+quota:
+  pods: 20
+  requestsCpu: "4"
+  requestsMemory: 8Gi
+  limitsCpu: "8"
+  limitsMemory: 16Gi
+  persistentVolumeClaims: 10
+  services: 10

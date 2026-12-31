@@ -1,0 +1,23 @@
+apiVersion: v2
+# A tenant inside a platform of one's own (a platform with its own tenants): a namespace with a quota, and the right to create the listed
+# blueprints in it for the listed people. The right is a Kubernetes Role: what is not listed is refused by the API server.
+# Nothing happens until the blueprint is registered. See docs/tenant-blueprint.md.
+name: tenant
+description: "A team inside your platform: its own namespace with a quota, its members by user name, and the services (blueprints) they may create there, enforced by Kubernetes access rules."
+type: application
+version: CHART_VERSION
+appVersion: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - tenant
+  - namespace
+  - rbac
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
+annotations:
+  krateo.io/category: environment
+  krateo.io/maturity: alpha
+  krateo.io/display-name: "Team"
+  krateo.io/render-values: render-values.yaml

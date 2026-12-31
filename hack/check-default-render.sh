@@ -35,6 +35,8 @@ declare -A EXPECT_FAIL=(
   # The trial rules (default plan, length) have no default: a wrong silent value either ends tenants that should keep running or never
   # ends any (trial-reaper/values.yaml). The template's own guard refuses (no schema `required`: the schema is the composition CRD); the render gate and core-provider use the values files below.
   [trial-reaper]="trial.defaultPlan is required"
+  # The team's name has no default: it names the team's namespace (tenant/values.yaml). A blueprint with a form, like chart/.
+  [tenant]="missing property 'team'"
   # A test fixture whose defaults violate its own schema ON PURPOSE (its README); the portal's Register/Validate pages need it.
   [fixture-invalid-defaults]="missing property 'message'"
 )

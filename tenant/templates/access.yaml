@@ -1,0 +1,60 @@
+{{- $ns := include "tenant.namespace" . -}}
+{{- $services := include "tenant.services" . | fromJsonArray -}}
+{{- $members := include "tenant.members" . | fromJson -}}
+{{- $withdrawn := include "tenant.withdrawn" (dict "root" . "current" $services) | fromJsonArray -}}
+# Who was given access and who was not. Read by administrators; members have no right on ConfigMaps.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: team-members
+  namespace: {{ $ns }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+data:
+  added: {{ join "\n" $members.added | quote }}
+  waitingForFirstSignIn: {{ join "\n" $members.waiting | quote }}
+  accessClosed: {{ join "\n" $members.closed | quote }}
+  noLongerGiven: {{ join "\n" $withdrawn | quote }}
+  note: "Access starts after a person's first sign-in. Kinds under noLongerGiven stay readable by members, who can't create, change or delete them; what runs keeps running."
+{{- if or $services $withdrawn }}
+---
+# The services of this team, in this namespace only. No ClusterRole: a kind that is not listed is refused by the API server.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: team-member
+  namespace: {{ $ns }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+rules:
+  {{- with $services }}
+  - apiGroups: [composition.krateo.io]
+    resources: {{ . | toJson }}
+    verbs: [get, list, watch, create, update, patch, delete]
+  {{- end }}
+  {{- with $withdrawn }}
+  - apiGroups: [composition.krateo.io]
+    resources: {{ . | toJson }}
+    verbs: [get, list, watch]
+  {{- end }}
+{{- if $members.added }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: team-member
+  namespace: {{ $ns }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: team-member
+subjects:
+  {{- range $u := $members.added }}
+  - kind: User
+    apiGroup: rbac.authorization.k8s.io
+    name: {{ $u | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}

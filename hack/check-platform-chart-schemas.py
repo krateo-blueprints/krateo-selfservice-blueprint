@@ -4,8 +4,8 @@
 A chart installed as a platform component gets `global` injected and its composition CR can be
 entirely empty; the CRD is generated from values.schema.json. A root `required` makes that empty CR
 invalid (even when values.yaml has a default), and a closed root without `global` refuses the
-injected values. Every top-level chart directory is checked, except `chart/` (the catalogue
-blueprint, whose form fields are legitimately required) and the `fixture-*` test fixtures.
+injected values. Every top-level chart directory is checked, except `chart/` and `tenant/` (catalogue
+blueprints, whose form fields are legitimately required) and the `fixture-*` test fixtures.
 
 A third rule applies to EVERY chart, `chart/` included (fixtures excepted): the CRD generated from the schema is
 structural, so a field that is a string in one branch and an array in another cannot be expressed and loses all its
@@ -17,7 +17,7 @@ Usage: check-platform-chart-schemas.py [ROOT]      (default: the repository root
 """
 import json, pathlib, sys, tempfile
 
-EXCLUDED = {"chart"}
+EXCLUDED = {"chart", "tenant"}
 
 
 def structural(node, path, out, f):

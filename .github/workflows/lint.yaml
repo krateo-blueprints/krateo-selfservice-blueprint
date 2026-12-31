@@ -501,6 +501,7 @@ jobs:
           helm unittest blueprint-close
           helm unittest blueprint-sandbox
           helm unittest tenant-onboarding
+          helm unittest tenant
           helm unittest user-layouts
           helm unittest github-property-definitions
           python3 -I github-property-definitions/tests/test_tag_list.py

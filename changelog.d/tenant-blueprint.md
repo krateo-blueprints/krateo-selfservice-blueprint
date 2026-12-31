@@ -1,0 +1,2 @@
+### Added
+- **A new blueprint chart, `tenant`: a team inside a platform of one's own.** It creates the namespace `team-<name>` with a quota and a limit range, and gives the listed people the right to create the listed blueprints there, through a Kubernetes Role: a blueprint that is not listed is refused by the API server. A member is added once they have signed in. Nothing changes until the blueprint is registered. See `docs/tenant-blueprint.md`.
