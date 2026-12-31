@@ -280,3 +280,53 @@ tests:
       childAccess.readResources: [{resource: widgets}]
     asserts:
       - failedTemplate: {errorPattern: "readResources[./]0"}
+
+  # ---- childKrateo.serviceDesk.platform.organizations (hack/check-service-desk-list.sh plants a fault for these)
+  - it: accepts an organization entry
+    set:
+      childKrateo.serviceDesk.platform.organizations:
+        - {namespace: tenant-acme, name: acme, organizationId: 7001}
+    asserts:
+      - equal: {path: 'spec.childKrateo.serviceDesk.platform.organizations[0].organizationId', value: 7001}
+
+  - it: writes the largest organization number unchanged
+    set:
+      childKrateo.serviceDesk.platform.organizations:
+        - {namespace: tenant-acme, name: acme, organizationId: 9007199254740991}
+    asserts:
+      - equal: {path: 'spec.childKrateo.serviceDesk.platform.organizations[0].organizationId', value: 9007199254740991}
+
+  - it: refuses a namespace of several lines in organizations
+    set:
+      childKrateo.serviceDesk.platform.organizations:
+        - {namespace: "tenant-acme\nname: other", name: acme, organizationId: 7001}
+    asserts:
+      - failedTemplate: {errorPattern: "organizations"}
+
+  - it: refuses a cluster name of several lines in organizations
+    set:
+      childKrateo.serviceDesk.platform.organizations:
+        - {namespace: tenant-acme, name: "acme\nname: other", organizationId: 7001}
+    asserts:
+      - failedTemplate: {errorPattern: "organizations"}
+
+  - it: refuses organization number 0
+    set:
+      childKrateo.serviceDesk.platform.organizations:
+        - {namespace: tenant-acme, name: acme, organizationId: 0}
+    asserts:
+      - failedTemplate: {errorPattern: "organizations"}
+
+  - it: refuses an organization number written as text
+    set:
+      childKrateo.serviceDesk.platform.organizations:
+        - {namespace: tenant-acme, name: acme, organizationId: "7001"}
+    asserts:
+      - failedTemplate: {errorPattern: "organizations"}
+
+  - it: refuses an organization entry without its number
+    set:
+      childKrateo.serviceDesk.platform.organizations:
+        - {namespace: tenant-acme, name: acme}
+    asserts:
+      - failedTemplate: {errorPattern: "organizationId"}

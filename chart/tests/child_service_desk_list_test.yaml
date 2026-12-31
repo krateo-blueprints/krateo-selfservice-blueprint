@@ -1,0 +1,49 @@
+# childKrateo.serviceDesk.list, the list of all requests of the customer's organization, in the chart as it is released. The list
+# switched on is tested with a version filled in by hack/check-service-desk-list.sh.
+suite: child service desk list, off by default
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.serviceDesk.platform.organizations:
+    - {namespace: tenant-acme, name: acme, organizationId: 7001}
+tests:
+  - it: "off by default: an entry in the profile alone writes nothing"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '      history: true\n  service-desk-page:'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'zendeskrequestoverviews|organizationId|listReaderGroups|7001|\n      list:'}
+  - it: "switched on while the desk is off: ignored, as the other kinds are"
+    set:
+      childKrateo.serviceDesk.enabled: false
+      childKrateo.serviceDesk.list: true
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?i)zendesk|organizationId'}
+  - it: "a text instead of a boolean is refused by the schema"
+    set:
+      childKrateo.serviceDesk.list: "true"
+    asserts:
+      - failedTemplate: {errorPattern: "childKrateo.serviceDesk.list|childKrateo/serviceDesk/list"}
+  - it: "the order cannot carry the organization: refused by the schema"
+    set:
+      childKrateo.serviceDesk.organizationId: 7001
+    asserts:
+      - failedTemplate: {errorPattern: "organizationId"}
+  # Replace this one when selfservice-krateo.deskListMinInstaller gets its version.
+  - it: "switched on: refused, whatever the inner installer, while no version is known that accepts the settings"
+    set:
+      childKrateo.serviceDesk.list: true
+    profile:
+      childKrateo.installer.version: "99.0.0"
+    asserts:
+      - failedTemplate: {errorPattern: "childKrateo.serviceDesk.list is not available yet: no inner installer accepts its settings"}

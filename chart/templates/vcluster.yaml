@@ -368,7 +368,28 @@ GONE under vcluster's syncer.
 {{-   if semverCompare (printf "<%s" $minInstallerDeskKinds) $ck.installer.version -}}
 {{-     fail (printf "childKrateo.serviceDesk needs childKrateo.installer.version >= %s (the first child installer with components[].requiresKinds, which withholds zendesk-organisations until the zendesk-kog kinds exist)." $minInstallerDeskKinds) -}}
 {{-   end -}}
+{{/* The list of all requests of the customer's organization, whatever way they came in (kind ZendeskRequestOverview, read-only). Off, nothing
+     of it renders. Its readers are the customer's administrators only (selfservice-krateo.customerAdminGroups), never requesterGroups:
+     the list also holds requests that were not raised in this platform. */}}
+{{-   $sdList := eq (toString $sd.list) "true" -}}
+{{-   $sdOrgId := $.Values._deskOrganizationId | default "" -}}
+{{-   if $sdList -}}
+{{-     $minInstallerDeskList := include "selfservice-krateo.deskListMinInstaller" $ -}}
+{{-     if not $minInstallerDeskList -}}
+{{-       fail "childKrateo.serviceDesk.list is not available yet: no inner installer accepts its settings. Leave it off." -}}
+{{-     end -}}
+{{-     if not (regexMatch (include "selfservice-krateo.exactVersion" $) (toString $ck.installer.version)) -}}
+{{-       fail "childKrateo.serviceDesk.list needs a childKrateo.installer.version that is an exact semantic version" -}}
+{{-     end -}}
+{{-     if lt ((semver (toString $ck.installer.version)).Compare (semver $minInstallerDeskList)) 0 -}}
+{{-       fail "childKrateo.serviceDesk.list needs a newer inner installer than this platform has: the present one refuses its settings. Leave it off until the platform has been updated." -}}
+{{-     end -}}
+{{-     if not $sdOrgId -}}
+{{-       fail "childKrateo.serviceDesk.list needs this platform's organization at the service desk, and none is set. The platform's operator sets it (childKrateo.serviceDesk.platform.organizations in the ChildPlatformProfile named default)." -}}
+{{-     end -}}
+{{-   end -}}
 {{-   $serviceDeskComponent = "\n  - name: zendesk-organisations\n    requiresKinds:\n    - zendeskrequestconversations.zendesk.ogen.krateo.io\n    - zendeskrequestreplies.zendesk.ogen.krateo.io\n    - zendeskrequesthistories.zendesk.ogen.krateo.io" -}}
+{{-   if $sdList -}}{{- $serviceDeskComponent = printf "%s\n    - zendeskrequestoverviews.zendesk.ogen.krateo.io" $serviceDeskComponent -}}{{- end -}}
 {{-   $sdVerifyId = toString ((($sd.verifyRequest | default dict).id) | default "") -}}
 {{-   if and $sdVerifyId (not (and $sdConv $sdReply)) -}}
 {{-     fail "childKrateo.serviceDesk.verifyRequest.id needs childKrateo.serviceDesk.conversation and childKrateo.serviceDesk.reply: the Job reads the conversation and replies to the request" -}}
@@ -381,12 +402,14 @@ GONE under vcluster's syncer.
 {{-   if $sdConv -}}{{- $sdRD = printf "%s\n      conversation:\n        enabled: true" $sdRD -}}{{- end -}}
 {{-   if $sdReply -}}{{- $sdRD = printf "%s\n      reply:\n        enabled: true" $sdRD -}}{{- end -}}
 {{-   if $sdHist -}}{{- $sdRD = printf "%s\n      history:\n        enabled: true" $sdRD -}}{{- end -}}
+{{-   if $sdList -}}{{- $sdRD = printf "%s\n      list:\n        enabled: true" $sdRD -}}{{- end -}}
 {{-   if $sdRD -}}{{- $sdKog = printf "%s\n    restDefinitions:%s" $sdKog $sdRD -}}{{- end -}}
 {{-   $sdOrg := printf "\n  zendesk-organisations:\n    zendesk:\n      baseUrl: %s\n    organisations:\n    - name: %s\n      namespace: %s\n      createNamespace: true\n      tokenSecretRef:\n        name: %s\n        key: %s\n      requesterGroups: %s\n      tokenRotation: %v" ($sdBase | toJson) ($sdName | quote) ($sdNs | quote) (($sdSecret.name | default "zendesk-request-token") | quote) (($sdSecret.key | default "token") | quote) ($sdGroups | toJson) $sdRotate -}}
 {{-   if $sdRotate -}}{{- $sdOrg = printf "%s\n      oauthClientId: %s" $sdOrg ($sdClient | toJson) -}}{{- end -}}
 {{-   if $sdConv -}}{{- $sdOrg = printf "%s\n      conversation: true" $sdOrg -}}{{- end -}}
 {{-   if $sdReply -}}{{- $sdOrg = printf "%s\n      reply: true" $sdOrg -}}{{- end -}}
 {{-   if $sdHist -}}{{- $sdOrg = printf "%s\n      history: true" $sdOrg -}}{{- end -}}
+{{-   if $sdList -}}{{- $sdOrg = printf "%s\n      list: true\n      organizationId: %s\n      listReaderGroups: %s" $sdOrg $sdOrgId (include "selfservice-krateo.customerAdminGroups" $) -}}{{- end -}}
 {{-   $serviceDeskValues = printf "%s%s%s" $sdKog $sdOrg (printf "\n  service-desk-page:\n    readerGroups: %s" ($sdGroups | toJson)) -}}
 {{- end -}}
 {{/* Child installer helm values. Mirrors the k3k-validated 0.2.310+ contract:
