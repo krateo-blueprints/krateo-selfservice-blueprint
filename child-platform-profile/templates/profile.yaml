@@ -2,7 +2,12 @@
 The ChildPlatformProfile named `default`: the spec is exactly this chart's values (the same keys the
 selfservice-krateo blueprint read from its own values before the profile existed, plus childAccess).
 `global` is injected by Helm and by the Composition Dynamic Controller and is not part of the profile.
+An empty spec is refused here: every customer platform reads its settings from this object and has no defaults of its own.
 */ -}}
+{{- $spec := omit .Values "global" -}}
+{{- if not $spec -}}
+{{-   fail "the profile would be empty: the values hold no platform setting, and a customer platform has no defaults of its own" -}}
+{{- end -}}
 apiVersion: selfservice.krateo.io/v1alpha1
 kind: ChildPlatformProfile
 metadata:
@@ -11,4 +16,4 @@ metadata:
     app.kubernetes.io/name: child-platform-profile
     app.kubernetes.io/managed-by: {{ .Release.Service }}
 spec:
-{{ toYaml (omit .Values "global") | indent 2 }}
+{{ include "child-platform-profile.yaml" $spec | indent 2 }}
