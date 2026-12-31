@@ -99,6 +99,46 @@
               "type": "string",
               "description": "Chart repository (OCI or HTTP)."
             },
+            "platforms": {
+              "type": "array",
+              "description": "Platforms with their own inner installer. An entry is for the platform of that namespace and cluster name, and replaces version and componentVersions as a whole. Absent or empty: every platform has the default.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "namespace",
+                  "name",
+                  "version",
+                  "componentVersions"
+                ],
+                "properties": {
+                  "namespace": {
+                    "type": "string",
+                    "description": "The platform's namespace."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The platform's cluster name (instanceName, else the release name; lower case, 40 characters)."
+                  },
+                  "version": {
+                    "type": "string",
+                    "description": "Inner installer chart version.",
+                    "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+                  },
+                  "componentVersions": {
+                    "type": "object",
+                    "description": "Held parts of this platform, by name. {} holds nothing.",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "allowDowngradeFrom": {
+                    "type": "string",
+                    "description": "The running installer version, to permit going back from exactly that version."
+                  }
+                }
+              }
+            },
             "componentVersions": {
               "type": "object",
               "description": "Versions for parts of the customer installer, by name. An entry wins over the version the installer itself pins. Absent or empty: nothing is written.",

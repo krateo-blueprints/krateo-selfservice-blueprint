@@ -78,6 +78,101 @@ checked here, each by name, so a half-written profile fails with the missing pat
 {{-     if hasKey $spec $k -}}{{- $_ := set $v $k (get $spec $k) -}}{{- end -}}
 {{-   end -}}
 {{-   include "selfservice-krateo.deepSet" (list $v.childKrateo $spec.childKrateo) -}}
+{{-   include "selfservice-krateo.ownInstaller" . -}}
 {{-   $_ := set $v "_profileApplied" true -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+selfservice-krateo.ownInstaller: childKrateo.installer.platforms (the profile only, never the CR) gives one platform its own inner installer.
+An entry is for this platform when its namespace is the release namespace AND its name is the cluster name. It replaces
+childKrateo.installer.version and .componentVersions AS A WHOLE: nothing of the default is mixed in. Without an entry, nothing changes.
+Run inside applyProfile, so every template and every version floor reads the platform's own values.
+Every refusal is a fixed text: the platform's owner reads it, so it names no other platform and no version.
+*/}}
+{{- define "selfservice-krateo.ownInstaller" -}}
+{{- $v := .Values -}}
+{{- $installer := $v.childKrateo.installer -}}
+{{- $platforms := $installer.platforms | default list -}}
+{{- if not (kindIs "slice" $platforms) -}}
+{{-   fail "childKrateo.installer.platforms must be a list" -}}
+{{- end -}}
+{{- $cluster := include "selfservice-krateo.clusterName" . -}}
+{{- $own := list -}}
+{{- range $e := $platforms -}}
+{{-   if and (kindIs "map" $e) (eq (toString $e.namespace) $.Release.Namespace) (eq (toString $e.name) $cluster) -}}
+{{-     $own = append $own $e -}}
+{{-   end -}}
+{{- end -}}
+{{- $_ := unset $installer "platforms" -}}
+{{- if gt (len $own) 1 -}}
+{{-   fail "childKrateo.installer.platforms has more than one entry for this platform" -}}
+{{- end -}}
+{{- if $own -}}
+{{-   $e := first $own -}}
+{{-   if not (and (kindIs "string" $e.version) (regexMatch (include "selfservice-krateo.exactVersion" .) (toString $e.version))) -}}
+{{-     fail "childKrateo.installer.platforms: the entry for this platform needs a version that is an exact semantic version" -}}
+{{-   end -}}
+{{-   if not (and (hasKey $e "componentVersions") (kindIs "map" $e.componentVersions)) -}}
+{{-     fail "childKrateo.installer.platforms: the entry for this platform needs componentVersions, a map of name to version ({} holds nothing)" -}}
+{{-   end -}}
+{{-   $_ := set $installer "version" $e.version -}}
+{{-   $_ := set $installer "componentVersions" (deepCopy $e.componentVersions) -}}
+{{-   $_ := set $v "_ownInstaller" (dict "version" $e.version "allowDowngradeFrom" ($e.allowDowngradeFrom | default "")) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* An exact semantic version: no range, no "v", no leading zero. */}}
+{{- define "selfservice-krateo.exactVersion" -}}
+^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$
+{{- end -}}
+
+{{/*
+selfservice-krateo.noDowngrade: the inner installer and the held parts never go back by accident. Compares what this render would write
+with what the platform's live Vcluster says, and stops when a version would go down, unless the platform's entry names the running
+installer version in allowDowngradeFrom. Takes (list root installerValues). A hold that is removed goes to the installer's own pin, which
+this chart cannot know: that case is for the check run before a profile change.
+The read is made at every render that can make it, so that the controller is given the right to it.
+*/}}
+{{- define "selfservice-krateo.noDowngrade" -}}
+{{- $root := index . 0 -}}
+{{- $values := index . 1 -}}
+{{- $ck := $root.Values.childKrateo -}}
+{{- if or $root.Release.IsUpgrade ($root.Capabilities.APIVersions.Has "composition.krateo.io/v0-37-9/Vcluster") -}}
+{{-   $list := lookup "composition.krateo.io/v0-37-9" "Vcluster" $root.Release.Namespace "" -}}
+{{-   if and $root.Release.IsUpgrade (not $list) -}}
+{{-     fail "the list of this platform's Vclusters was not answered, so it cannot be told whether a version would go back" -}}
+{{-   end -}}
+{{-   $cluster := include "selfservice-krateo.clusterName" $root -}}
+{{-   $live := dict -}}
+{{-   range $vc := ($list.items | default list) -}}
+{{-     if eq $vc.metadata.name $cluster -}}
+{{-       range $h := (dig "spec" "experimental" "deploy" "vcluster" "helm" (list) $vc) -}}
+{{-         if eq (dig "release" "name" "" $h) $ck.releaseName -}}{{- $live = $h -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $exact := include "selfservice-krateo.exactVersion" $root -}}
+{{-   $running := dig "chart" "version" "" $live | toString -}}
+{{-   if regexMatch $exact $running -}}
+{{-     $allowed := eq (dig "allowDowngradeFrom" "" ($root.Values._ownInstaller | default dict) | toString) $running -}}
+{{-     if not $allowed -}}
+{{-       if lt ((semver (toString $ck.installer.version)).Compare (semver $running)) 0 -}}
+{{-         fail "this would take the platform's installer back to an older version; it stops here. An entry in childKrateo.installer.platforms for this platform must name the running version in allowDowngradeFrom." -}}
+{{-       end -}}
+{{-       $held := dict -}}
+{{-       range $c := (dig "components" (list) ($live.values | default "" | include "selfservice-krateo.parsed" | fromYaml)) -}}
+{{-         if and (hasKey $c "version") (hasKey ($ck.installer.componentVersions | default dict) (toString $c.name)) -}}
+{{-           $_ := set $held (toString $c.name) (toString $c.version) -}}
+{{-         end -}}
+{{-       end -}}
+{{-       range $name, $was := $held -}}
+{{-         $will := get $ck.installer.componentVersions $name | toString -}}
+{{-         if and (regexMatch $exact $was) (lt ((semver $will).Compare (semver $was)) 0) -}}
+{{-           fail "this would take a held part of the platform back to an older version; it stops here. An entry in childKrateo.installer.platforms for this platform must name the running installer version in allowDowngradeFrom." -}}
+{{-         end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
 {{- end -}}
 {{- end -}}
