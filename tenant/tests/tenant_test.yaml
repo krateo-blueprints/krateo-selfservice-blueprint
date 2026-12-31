@@ -90,7 +90,7 @@ tests:
     set:
       team: red
       services: [selfservicekrateoes]
-    template: access.yaml
+    template: report.yaml   # the template that is rendered first, so the refusal is reported there
     asserts:
       - failedTemplate: {errorPattern: "platform's own kinds"}
   - it: refuses a reserved team name
