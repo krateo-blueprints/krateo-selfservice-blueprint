@@ -88,6 +88,8 @@ const (
 	BindingDrift   = "BindingChangedByHand"
 	SlotMissing    = "SlotMissing" // a slot's policy or binding does not exist: only the chart creates it again (a roll or any change of its values)
 	Released       = "Released"    // an administrator's release is in force for this gate
+	AllReleased    = "AllReleased" // an administrator released every gate: all slots are empty and none is filled
+	AllNoReason    = "ReleaseAllWithoutReason" // the key that releases every gate has no reason: it is not followed
 )
 
 // Plan decides what to do. It is pure: the same input gives the same output, and it never lifts a gate for any reason but the two explicit ones:
@@ -229,6 +231,26 @@ func Plan(slots []Slot, records []Record, listed bool, levels Levels, released m
 	for _, s := range stillDirty {
 		finds = append(finds, Finding{Reason: SlotDrift, Detail: s.Name + " is free but holds a rule"})
 		release(s.Name, "")
+	}
+	return acts, finds
+}
+
+// PlanReleaseAll empties every slot and writes none: an administrator released every gate at once. It looks at no record, so it works while the records
+// cannot be read. A slot that is already empty is left alone; its binding is still put back.
+func PlanReleaseAll(slots []Slot, reason string) ([]Action, []Finding) {
+	var acts []Action
+	finds := []Finding{{Reason: AllReleased, Detail: "every gate is released: " + reason}}
+	emptyPrint := Print(EmptySpec())
+	for _, s := range slots {
+		switch {
+		case s.Missing != "":
+			finds = append(finds, Finding{Reason: SlotMissing, Detail: s.Name + " has no " + s.Missing})
+		case s.Owner != "" || s.Print != emptyPrint:
+			acts = append(acts, Action{Kind: Clear, Slot: s.Name, Owner: s.Owner}) // puts the binding back too, after the rule is gone
+		case s.BindingChanged:
+			finds = append(finds, Finding{Reason: BindingDrift, Detail: s.Name})
+			acts = append(acts, Action{Kind: Bind, Slot: s.Name})
+		}
 	}
 	return acts, finds
 }

@@ -3,7 +3,7 @@
 #   run            an id of this run (the pod name of the Job): it is in every line, so lines can be grouped; the Alerts count RUN lines, one per run
 #   params         {abstainAfterSeconds, staleAfterSeconds}
 #   writer         {read: ok|absent|unreadable, status: <parsed gate-writer-status or null>}
-#   releases       {read, keys: [<record>.<capability>]}
+#   releases       {read, keys: [<record>.<capability>], all: true while the key `all` carries a reason (every gate is released)}
 #   slots          [{name, read: ok|missing|unreadable, owner}]      (the policy of each slot, by name)
 #   records        {read: ok|unreadable, items: [{name, data}]}      (the ConfigMaps of the records namespace, name without prefix)
 #   levels         the platform's levels map {<requiresAcr key>: {acr, group}}
@@ -43,11 +43,12 @@ def declaration:
 | ($in.slots | map(select(.read == "missing")) | length) as $missOwn
 | (($s.missing // 0) | if . > $missOwn then . else $missOwn end) as $missing
 | ($reasons | map(select(. == "SlotChangedByHand" or . == "BindingChangedByHand" or . == "ForeignObject" or . == "SlotsFull"))) as $bad
+| ($in.releases.all == true) as $all
 | ($in.records.read != "ok" or ($in.slots | any(.read == "unreadable")) or $w.read == "unreadable") as $recUnreadable
 | [
     {event: "krateo.gate.writer", result: $wres, ageSeconds: $age, staleAfterSeconds: $staleAfter, abstainingSeconds: $abst,
      abstainedTooLong: ($wres == "abstaining" and $abst > $abstainAfter),
-     missing: $missing, missingSeen: $missOwn, findings: $reasons, badFindings: $bad},
+     missing: $missing, missingSeen: $missOwn, allReleased: $all, findings: $reasons, badFindings: $bad},
 
     # ---- every approved gate has a slot (the program writes it within one interval; the Alert waits for waitRuns runs); a declaration that cannot be used is its own state
     ( ($in.slots | map(select(.owner != null and .owner != "") | .owner) | unique) as $placed
@@ -61,7 +62,7 @@ def declaration:
             ( $in.records.items[] | approved | .name as $r | select($invalid | index($r) | not) | (declaration).list[] | (.capability // "") as $c
               | ($r + "/" + $c) as $owner
               | {event: "krateo.gate.record", record: $r, capability: $c,
-                 state: (if ($rel | index($r + "." + $c)) != null then "released" elif ($placed | index($owner)) != null then "placed" else "notPlaced" end)} )
+                 state: (if $all or ($rel | index($r + "." + $c)) != null then "released" elif ($placed | index($owner)) != null then "placed" else "notPlaced" end)} )
         end ),
     # ---- the OpenStack consoles: one line per approved record that carries a console and per customer. The state is the one of the customer's last render: the
     # object has no time of its own. A customer with OpenStack sign-in whose object is missing gives no line while other customers have one.
@@ -97,4 +98,5 @@ def declaration:
   {event: "krateo.gate.run", run: $run, result: (if $unread then "unknown" else "success" end),
    writerResult: $wres, stale: $stale, abstainedTooLong: ($wres == "abstaining" and $abst > $abstainAfter),
    slotsTrouble: ($missing > 0 or ($bad | length) > 0), notPlaced: $np, invalid: $inv, consoleNotOk: $conBad, consoleNotConfirmed: $conWait,
+   allReleased: $all,
    unreadable: ($unread or $wres == "absent")}

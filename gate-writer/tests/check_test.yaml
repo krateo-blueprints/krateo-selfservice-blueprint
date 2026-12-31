@@ -81,11 +81,11 @@ tests:
     asserts:
       - matchRegex: {path: 'data["check.sh"]', pattern: 'krateo.gate.run'}
       - matchRegex: {path: 'data["evaluate.jq"]', pattern: 'krateo.gate.console'}
-  - it: nine Alerts, in the namespace the alert provider reads; each counts the run lines of the check
+  - it: ten Alerts, in the namespace the alert provider reads; each counts the run lines of the check
     set: {check: {enabled: true, alerts: {enabled: true}}}
     template: templates/check-alerts.yaml
     asserts:
-      - hasDocuments: {count: 9}
+      - hasDocuments: {count: 10}
       - equal: {path: metadata.namespace, value: krateo-system}
         documentIndex: 0
       - equal: {path: metadata.name, value: gate-writer-abstaining}
@@ -98,10 +98,16 @@ tests:
         documentIndex: 3
       - matchRegex: {path: spec.where, pattern: "JSONExtractBool\\(Body, 'stale'\\) = 1"}
         documentIndex: 1
+      - equal: {path: metadata.name, value: gate-all-released}
+        documentIndex: 8
+      - matchRegex: {path: spec.where, pattern: "JSONExtractBool\\(Body, 'allReleased'\\) = 1"}
+        documentIndex: 8
+      - equal: {path: spec.threshold, value: 0}
+        documentIndex: 8
       - equal: {path: metadata.name, value: gate-check-silent}
-        documentIndex: 8
+        documentIndex: 9
       - equal: {path: spec.thresholdType, value: below}
-        documentIndex: 8
+        documentIndex: 9
   - it: the Alerts that fire at once look back two runs and have threshold 0; the ones that wait look back waitRuns runs plus a minute and count waitRuns minus 1
     set: {check: {enabled: true, alerts: {enabled: true}}}
     template: templates/check-alerts.yaml

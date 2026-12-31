@@ -43,6 +43,14 @@ out=$(run); check "a gate in a slot is placed" "$(echo "$out" | line krateo.gate
 echo '{"data":{"web.web-delete":"released"}}' > $FIX/releases.json; slots3 ""
 out=$(run); check "a released gate is released, not notPlaced" "$(echo "$out" | line krateo.gate.record | jq -c .state)" '"released"'
 echo '{"data":{}}' > $FIX/releases.json
+# every gate released: the key `all` with a reason. Without a reason it releases nothing.
+check "no run says every gate is released while the key is absent" "$(echo "$out" | line krateo.gate.run | jq -c .allReleased)" 'false'
+echo '{"data":{"all":"maintenance"}}' > $FIX/releases.json
+allout=$(run); check "every gate released: the run line and the writer line say so" "$(echo "$allout" | jq -c 'select(.event=="krateo.gate.run" or .event=="krateo.gate.writer") | .allReleased' | sort -u)" 'true'
+check "and an approved gate is released, not notPlaced" "$(echo "$allout" | line krateo.gate.record | jq -c .state)" '"released"'
+echo '{"data":{"all":"  "}}' > $FIX/releases.json
+allout=$(run); check "the key without a reason releases nothing" "$(echo "$allout" | jq -c 'select(.event=="krateo.gate.run") | [.allReleased,.notPlaced]')" '[false,1]'
+echo '{"data":{}}' > $FIX/releases.json
 check "a run where everything was read ends in success" "$(echo "$out" | jq -c 'select(.event=="krateo.gate.run") | .result')" '"success"'
 
 # the writer

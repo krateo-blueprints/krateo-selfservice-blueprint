@@ -25,6 +25,10 @@ import (
 const (
 	ReleasesName = "gate-writer-releases"
 	StatusName   = "gate-writer-status"
+	// ReleaseAllKey is the key of the releases ConfigMap that releases every gate. It has no dot, so it can never be the key of one gate. Its value
+	// is the reason and must not be empty.
+	ReleaseAllKey = "all"
+	maxReason     = 200
 )
 
 // Writer is the gate writer.
@@ -49,6 +53,7 @@ type Round struct {
 	Wrote, Cleared int
 	Findings       []Finding
 	Abstained      string
+	AllReleased    string        // the reason, while every gate is released
 	Took           time.Duration // reads and writes of the round, without the status write
 }
 
@@ -85,15 +90,32 @@ func bindingChanged(b *admv1.ValidatingAdmissionPolicyBinding) bool {
 		b.Spec.ParamRef != nil || b.Spec.MatchResources != nil
 }
 
-func (w *Writer) readReleases(ctx context.Context) (map[string]bool, error) {
+// Releases is what an administrator decided in the releases ConfigMap.
+type Releases struct {
+	Gates       map[string]bool // the owners of the gates released one by one
+	All         string          // the reason every gate is released for; empty: not released
+	AllNoReason bool            // the key is there without a reason
+}
+
+func (w *Writer) readReleases(ctx context.Context) (Releases, error) {
 	cm, err := w.Core.CoreV1().ConfigMaps(w.Namespace).Get(ctx, ReleasesName, metav1.GetOptions{})
 	if err != nil {
-		return nil, kube.NewAbstain("read releases", err)
+		return Releases{}, kube.NewAbstain("read releases", err)
 	}
-	out := map[string]bool{}
-	for k := range cm.Data {
-		if i := strings.Index(k, "."); i > 0 {
-			out[k[:i]+"/"+k[i+1:]] = true
+	out := Releases{Gates: map[string]bool{}}
+	for k, v := range cm.Data {
+		if k == ReleaseAllKey {
+			if r := []rune(strings.TrimSpace(v)); len(r) > maxReason {
+				out.All = string(r[:maxReason])
+			} else {
+				out.All = string(r)
+			}
+			out.AllNoReason = out.All == ""
+			continue
+		}
+		// a capability has no dot, a record's name may have one: the last dot separates them
+		if i := strings.LastIndex(k, "."); i > 0 {
+			out.Gates[k[:i]+"/"+k[i+1:]] = true
 		}
 	}
 	return out, nil
@@ -150,24 +172,43 @@ func (w *Writer) round(ctx context.Context) (Round, []Slot) {
 		rd.Abstained = err.Error()
 		return rd, slots
 	}
-	rs, err := w.Records.List(ctx)
-	if err != nil {
-		rd.Abstained = err.Error()
-		return rd, slots
-	}
 	released, err := w.readReleases(ctx)
 	if err != nil {
 		rd.Abstained = err.Error()
 		return rd, slots
 	}
+	if released.All != "" {
+		acts, finds := PlanReleaseAll(slots, released.All)
+		rd.AllReleased = released.All
+		rd.Findings = finds
+		w.applyAll(ctx, acts, &rd)
+		w.report(ctx, nil, finds)
+		return rd, slots
+	}
+	rs, err := w.Records.List(ctx)
+	if err != nil {
+		rd.Abstained = err.Error()
+		return rd, slots
+	}
 	built := w.buildRecords(rs)
-	acts, finds := Plan(slots, built, true, w.Levels, released)
+	acts, finds := Plan(slots, built, true, w.Levels, released.Gates)
+	if released.AllNoReason {
+		finds = append(finds, Finding{Reason: AllNoReason, Detail: "the key " + ReleaseAllKey + " of " + ReleasesName + " needs a reason; no gate was released by it"})
+	}
 	// a declaration that cannot be used is reported even when no slot holds it yet
 	for _, r := range built {
 		if r.State == StateInvalid && !hasFinding(finds, KeptInvalid, r.Name) {
 			finds = append(finds, Finding{Reason: KeptInvalid, Record: r.Name, Owner: r.Name + "/", Detail: r.Err})
 		}
 	}
+	w.applyAll(ctx, acts, &rd)
+	rd.Findings = finds
+	w.report(ctx, rs, finds)
+	return rd, slots
+}
+
+// applyAll does the actions in order and stops at the first that fails.
+func (w *Writer) applyAll(ctx context.Context, acts []Action, rd *Round) {
 	for _, a := range acts {
 		updated, err := w.apply(ctx, a)
 		// a slot that was updated is counted even when the step after it (the binding) failed: the gate IS in force then
@@ -181,12 +222,9 @@ func (w *Writer) round(ctx context.Context) (Round, []Slot) {
 		}
 		if err != nil {
 			rd.Abstained = err.Error()
-			break
+			return
 		}
 	}
-	rd.Findings = finds
-	w.report(ctx, rs, finds)
-	return rd, slots
 }
 
 func hasFinding(fs []Finding, reason, rec string) bool {
@@ -311,7 +349,7 @@ func (w *Writer) status(ctx context.Context, slots []Slot, rd Round) {
 	}
 	b, _ := json.Marshal(map[string]any{
 		"at": now, "slots": w.Slots, "used": used, "missing": missing, "wrote": rd.Wrote, "cleared": rd.Cleared,
-		"findings": rd.Findings, "abstained": rd.Abstained, "abstainingSince": since, "tookMillis": rd.Took.Milliseconds(),
+		"findings": rd.Findings, "abstained": rd.Abstained, "abstainingSince": since, "tookMillis": rd.Took.Milliseconds(), "allReleased": rd.AllReleased,
 	})
 	if cm.Data == nil {
 		cm.Data = map[string]string{}
