@@ -180,7 +180,7 @@ administrative, and the control plane restarts once. Switching the key off later
    should be an ordinary person into `tenant`, **before** the key is set.
 2. Members of `tenant` are managed only by the platform's administrators (in Keycloak); the customer's own administrators cannot add people to either group.
 3. Do not strip credentials (authn `expiredCredentials.strip`) while exact names are off; switch exact names on first. This chart never sets it.
-4. Set the key. Nobody has to sign in again and nothing is deleted: authn restarts once, adds the marks to the existing session Secrets, tenant onboarding then creates one
+4. Set the key and check that it stands in the ConfigMap `selfservice-platform`: on an installation that already exists, a Helm value may not arrive (`docs/configuration.md`, "Platform settings"). Nobody has to sign in again and nothing is deleted: authn restarts once, adds the marks to the existing session Secrets, tenant onboarding then creates one
    namespace for each person in `tenant` who has a session. The owner keeps the administrator right throughout (`member` stays the administrators' group). The control plane
    restarts once.
 5. What tenants may create: the platform key `child-tenancy-compositions` (comma-separated plurals of the `composition.krateo.io` group, never `*`, empty by default

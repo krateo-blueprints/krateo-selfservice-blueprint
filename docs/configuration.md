@@ -191,6 +191,11 @@ is active.
 
 Some settings belong to the platform, not to a tenant: the domain, the certificate issuer, the LLM broker, the agent registry credential and the network isolation ranges. A platform admin puts them in a ConfigMap `selfservice-platform` in `childKrateo.agents.parentBrokerNamespace` (default `krateo-system`) on the parent. Tenants can edit their own SelfserviceKrateo, so **on a platform the per-deployment fields never come from the CR**: each takes its key from this ConfigMap, else the chart default (empty domain, issuer and broker URL; GatewayClass `agentgateway`; key Secret `llm-gateway-key`; a generated client key; plan from the [trial lifecycle](trial-lifecycle.md) sources). A platform is recognised by `selfservice-platform` or `tenant-onboarding` in `krateo-system`. Without either (a standalone install) the CR is the whole configuration, a key present in a `selfservice-platform` in its broker namespace still winning.
 
+**Setting a key through the installer.** On a new installation the installer's Helm values under `selfservicePlatform` arrive in this ConfigMap. On one that already exists, they can be ignored without an error, depending on the installer's
+version. There, write the key on the Installer object, at the version it is served at:
+`kubectl patch installers.<version>.composition.krateo.io installer -n krateo-system --type merge -p '{"spec":{"selfservicePlatform":{"<key>":"<value>"}}}'`. A key that only a newer installer knows is dropped without an error
+until the installer is updated. In every case, read the ConfigMap afterwards: a key that isn't there has no effect.
+
 | Key | Sets |
 |---|---|
 | `ingress-domain`, `cluster-issuer`, `gateway-class` | `childKrateo.ingress.domain`, `.clusterIssuer`, `.gatewayClassName` |
