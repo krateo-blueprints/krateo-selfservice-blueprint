@@ -30,4 +30,42 @@ metadata:
 spec:
   policyName: git-connection-disconnect
   validationActions: ["Deny"]
+---
+{{/*
+The Git server that customers' connections are for (key serverHost of the ConfigMap git-connection-platform, in the namespace of the
+connections) is one bare host name, or absent (github.com). Refused where it is entered: the git-connection chart and the order of a
+connected customer read it later and stop on anything else.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: git-connection-server-host
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["configmaps"]
+  matchConditions:
+    - name: the-platform-settings-of-connections
+      expression: "object.metadata.name == 'git-connection-platform'"
+  validations:
+    - expression: >-
+        !has(object.data) || !('serverHost' in object.data) || object.data['serverHost'] == ''
+        || object.data['serverHost'].matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$')
+      message: "serverHost is one bare host name in lower case, for example git.example.org: no scheme, port, path, list or wildcard. Leave it out for github.com."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: git-connection-server-host
+spec:
+  policyName: git-connection-server-host
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Values.gitConnections.namespace | quote }}
 {{- end }}

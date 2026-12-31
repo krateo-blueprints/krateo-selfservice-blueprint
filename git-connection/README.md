@@ -15,7 +15,7 @@ only their namespace can read it. `selfservice-krateo` delivers it into the cust
    |---|---|
    | `appID` | the App's ID, as a string |
    | `keySecretName` | the Secret with the private key |
-   | `serverHost` | optional, default `github.com`: the exact host the token is for |
+   | `serverHost` | optional, default `github.com`: the host the token is for, one bare host name such as `git.example.org`. A scheme, port, path, list or wildcard is refused |
    | `url` | optional: the API address of a GitHub Enterprise Server |
 
 3. **External Secrets Operator, and `github-provider-kog` with the kinds `CustomProperty` and `OrgInfo`**, on the main platform. The chart
@@ -31,8 +31,9 @@ only their namespace can read it. `selfservice-krateo` delivers it into the cust
          resource: repositories
    ```
 
-5. **The rule that a connection is not deleted by hand**: `gitConnections.enabled: true` in the `tenant-admission` chart, before the first
-   connection is made.
+5. **The rules for connections**: `gitConnections.enabled: true` in the `tenant-admission` chart, before the first connection is made. A
+   connection is then not deleted by hand, and a `serverHost` that is not a bare host name is refused when the ConfigMap of step 2 is
+   written. Without the rules the connection itself refuses such a value.
 6. **The definition** of this chart, so that a connection is an object of kind `GitConnection`:
 
    ```yaml
