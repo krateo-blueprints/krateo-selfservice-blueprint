@@ -87,7 +87,7 @@ spec:
     - name: data
       expression: >-
         object.?data.orValue({})
-    # The tenant namespaces, sorted, not being deleted: the label {{ .Values.tenantLabel }} or the name prefix {{ .Values.tenantNamespacePrefix }}
+    # The tenant namespaces, sorted, not being deleted: the label tenantLabel or the name prefix tenantNamespacePrefix
     # (the same rule the reaper applies).
     - name: names
       expression: >-

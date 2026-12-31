@@ -58,7 +58,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: trial-reaper-credit
-  namespace: {{ .Values.creditNamespace }}
+  namespace: {{ .Values.creditNamespace | quote }}
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
@@ -75,7 +75,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: trial-reaper-credit
-  namespace: {{ .Values.creditNamespace }}
+  namespace: {{ .Values.creditNamespace | quote }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

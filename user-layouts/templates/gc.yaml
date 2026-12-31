@@ -59,7 +59,7 @@ spec:
         resources: [roles, rolebindings]
     namespaceSelector:
       matchLabels:
-        kubernetes.io/metadata.name: {{ .Values.namespace }}
+        kubernetes.io/metadata.name: {{ .Values.namespace | quote }}
     objectSelector:
       matchExpressions:
         - key: generate.kyverno.io/policy-name
@@ -107,7 +107,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: krateo-user-layouts:kyverno-cleanup
-  namespace: {{ .Values.namespace }}
+  namespace: {{ .Values.namespace | quote }}
 rules:
   - apiGroups: [""]
     resources: [configmaps]
@@ -120,15 +120,15 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: krateo-user-layouts:kyverno-cleanup
-  namespace: {{ .Values.namespace }}
+  namespace: {{ .Values.namespace | quote }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: krateo-user-layouts:kyverno-cleanup
 subjects:
   - kind: ServiceAccount
-    name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name }}
-    namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace }}
+    name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name | quote }}
+    namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace | quote }}
 ---
 # The trigger lookup: `get` on Secrets in krateo-system, nothing else. A Role, not a ClusterRole, and
 # never list or watch.
@@ -153,15 +153,15 @@ roleRef:
   name: krateo-user-layouts:kyverno-cleanup-trigger-read
 subjects:
   - kind: ServiceAccount
-    name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name }}
-    namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace }}
+    name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name | quote }}
+    namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace | quote }}
 ---
 # The ledger, by name: one ConfigMap in its namespace, `get` only (user-layouts.noAccessVariables).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: krateo-user-layouts:kyverno-cleanup-ledger-read
-  namespace: {{ .Values.noAccess.ledger.namespace }}
+  namespace: {{ .Values.noAccess.ledger.namespace | quote }}
 rules:
   - apiGroups: [""]
     resources: [configmaps]
@@ -172,15 +172,15 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: krateo-user-layouts:kyverno-cleanup-ledger-read
-  namespace: {{ .Values.noAccess.ledger.namespace }}
+  namespace: {{ .Values.noAccess.ledger.namespace | quote }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: krateo-user-layouts:kyverno-cleanup-ledger-read
 subjects:
   - kind: ServiceAccount
-    name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name }}
-    namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace }}
+    name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name | quote }}
+    namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace | quote }}
 ---
 # The person's namespace (the access mark) is read by name, and a namespace is cluster-scoped: `get` on namespaces, nothing else.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -202,6 +202,6 @@ roleRef:
   name: krateo-user-layouts:kyverno-cleanup-namespace-read
 subjects:
   - kind: ServiceAccount
-    name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name }}
-    namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace }}
+    name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name | quote }}
+    namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace | quote }}
 {{- end }}

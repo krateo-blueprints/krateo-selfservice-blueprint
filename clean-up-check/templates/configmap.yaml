@@ -3,7 +3,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "clean-up-check.fullname" . }}
+  name: {{ include "clean-up-check.fullname" . | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "clean-up-check.labels" . | nindent 4 }}

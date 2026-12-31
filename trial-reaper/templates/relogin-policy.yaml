@@ -82,7 +82,7 @@ spec:
       expression: object.metadata.name.substring(0, size(object.metadata.name) - size('-clientconfig'))
     # null when the ledger does not exist (NotFound); a CEL runtime error on any other read error (failurePolicy Ignore allows).
     - name: ledger
-      expression: resource.Get('v1', 'configmaps', {{ .Values.creditNamespace | quote }}, 'trial-ledger')
+      expression: {{ printf "resource.Get('v1', 'configmaps', %q, 'trial-ledger')" .Values.creditNamespace | quote }}
     - name: expired
       expression: dyn(variables.ledger).?data[?variables.user].orValue('')
     # The stored Secret before this write (null on CREATE).

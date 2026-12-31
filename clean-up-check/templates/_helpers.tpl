@@ -22,7 +22,7 @@
 {{- define "clean-up-check.serviceName" -}}krateo-clean-up-check{{- end -}}
 
 {{- define "clean-up-check.labels" -}}
-app.kubernetes.io/name: {{ include "clean-up-check.name" . }}
+app.kubernetes.io/name: {{ include "clean-up-check.name" . | quote }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/part-of: krateo-platform
 app.kubernetes.io/component: clean-up-check

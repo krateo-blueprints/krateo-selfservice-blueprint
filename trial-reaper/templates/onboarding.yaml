@@ -107,7 +107,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: tenant-onboarding
-  namespace: {{ $cmNs }}
+  namespace: {{ $cmNs | quote }}
   annotations:
     # Uninstalling the chart must not remove the rules: without them no trial ends, and selfservice-krateo, which takes this
     # ConfigMap as the sign of a platform, would honour a tenant's own plan.

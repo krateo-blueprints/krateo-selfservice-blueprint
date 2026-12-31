@@ -24,7 +24,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {"type": "boolean", "description": "Render the DeletingPolicy that removes a removed person's layout objects."},
-        "schedule": {"type": "string", "minLength": 1, "description": "Cron schedule of the sweep (default every 5 minutes)."}
+        "schedule": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$", "minLength": 1, "description": "Cron schedule of the sweep (default every 5 minutes)."}
       }
     },
     "noAccess": {
@@ -35,9 +35,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "namespace": {"type": "string", "minLength": 1, "description": "Namespace of the trial ledger ConfigMap."},
-            "configMap": {"type": "string", "minLength": 1, "description": "Name of the trial ledger ConfigMap. Read by name only."},
-            "adminGroups": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "Administrator groups, exempt from the ledger, with or without the leading slash."}
+            "namespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "minLength": 1, "description": "Namespace of the trial ledger ConfigMap."},
+            "configMap": {"type": "string", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "minLength": 1, "description": "Name of the trial ledger ConfigMap. Read by name only."},
+            "adminGroups": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$", "minLength": 1}, "description": "Administrator groups, exempt from the ledger, with or without the leading slash."}
           }
         }
       }
@@ -62,16 +62,16 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "name": {"type": "string", "minLength": 1},
-            "namespace": {"type": "string", "minLength": 1}
+            "name": {"type": "string", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "minLength": 1},
+            "namespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "minLength": 1}
           }
         },
         "backgroundControllerServiceAccount": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "name": {"type": "string", "minLength": 1},
-            "namespace": {"type": "string", "minLength": 1}
+            "name": {"type": "string", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "minLength": 1},
+            "namespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "minLength": 1}
           }
         }
       }
