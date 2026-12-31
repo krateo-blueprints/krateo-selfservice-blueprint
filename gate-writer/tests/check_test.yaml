@@ -157,7 +157,7 @@ tests:
       - equal: {path: spec.threshold, value: 3}
         documentIndex: 4
       - matchRegex: {path: spec.where, pattern: 'INTERVAL 2400 SECOND'}
-        documentIndex: 8
+        documentIndex: 9
   - it: no Alert carries a Handlebars bracket
     set: {check: {enabled: true, alerts: {enabled: true}}}
     template: templates/check-alerts.yaml

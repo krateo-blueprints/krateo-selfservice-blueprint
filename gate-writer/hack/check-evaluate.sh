@@ -26,6 +26,8 @@ chmod +x "$work/bin/kubectl"
 export FIX="$work/fix" KUBECTL="$work/bin/kubectl" WORK_DIR="$work/w" EVALUATE_JQ="$files/evaluate.jq" GW_NS=gw SLOTS=3 NOW_EPOCH=1800000000 RUN_ID=run-1 STALE_AFTER=300
 export LEVELS_JSON='{"urn:krateo:loa:2":{"acr":"gold","group":"g"}}'; echo '{"items":[]}' > "$work/fix/consoles.json"
 run() { bash "$files/check.sh" 2>"$work/err"; }
+# the program's status with these fields
+st() { echo "{\"data\":{\"status\":\"{$1}\"}}" > $FIX/status.json; }
 status_ok() { echo '{"data":{"status":"{\"at\":\"2027-01-15T07:59:30Z\",\"abstained\":\"\",\"abstainingSince\":\"\",\"missing\":0,\"findings\":[]}"}}' > $FIX/status.json; }
 slots3() { for i in 01 02 03; do echo "{\"metadata\":{\"annotations\":{\"krateo.io/gate-owner\":\"${1:-}\"}}}" > "$FIX/slot-krateo-bp-gate-slot-$i.json"; done; }
 rec() { # name gate [console]
@@ -72,7 +74,6 @@ rm $FIX/status.fail; status_ok
 
 
 # a status that is old, has no time, or has a time that is not one: stale, never ok (a stopped, crash-looping or hung program leaves its last status behind)
-st() { echo "{\"data\":{\"status\":\"{$1}\"}}" > $FIX/status.json; }
 st '\"at\":\"2027-01-15T07:50:00Z\",\"abstained\":\"\",\"abstainingSince\":\"\",\"missing\":0,\"findings\":[]'
 out=$(run); check "a status 10 minutes old is stale" "$(echo "$out" | line krateo.gate.writer | jq -c '[.result,.ageSeconds]')" '["stale",600]'
 check "and the run line says stale" "$(echo "$out" | line krateo.gate.run | jq -c '.stale')" 'true'
