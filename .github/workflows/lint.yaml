@@ -191,6 +191,7 @@ jobs:
         run: |
           python3 -I hack/check-checked-yaml.py --self-test
           python3 -I hack/check-checked-yaml.py
+          python3 -I hack/check-checked-yaml.py child-platform-profile/templates
 
       - name: Every schema holds only characters the generator of the definition can write (hack/check-schema-readable.py)
         run: |
@@ -201,6 +202,20 @@ jobs:
         run: |
           bash hack/check-text-fields.sh --self-test
           bash hack/check-text-fields.sh
+
+      - name: Text fields of the platform charts hold one line and are written as one text, with planted controls (hack/check-platform-text-fields.py)
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 hack/check-platform-text-fields.py --self-test
+          python3 hack/check-platform-text-fields.py
+
+      - name: The profile is never empty and holds each text as given, or is not written (hack/check-profile-writer.sh)
+        run: |
+          bash hack/check-profile-writer.sh --self-test
+          bash hack/check-profile-writer.sh
+
+      - name: The check of platforms with their own inner installer finds each planted fault (hack/check-own-installers.py)
+        run: python3 hack/check-own-installers.py --self-test
 
       - name: Error messages are fixed text (hack/check-error-message-text.py)
         run: |
@@ -619,6 +634,11 @@ jobs:
       # with its guards, and what the Installer CR carries; two planted controls must fail.
       - name: the pinned installer renders the child values
         run: bash hack/check-child-installer-render.sh
+      # Authoritative. The two checks above for every other version a platform may be given of its own (chart/ci/installer-versions).
+      - name: the other inner installer versions take the child values (hack/check-installer-versions.sh)
+        run: |
+          bash hack/check-installer-versions.sh --self-test
+          bash hack/check-installer-versions.sh
       # Authoritative. Every tool server and database the assistants bring (inventory chart/ci/assistants-tool-servers.yaml, held to the
       # pinned installer's component pins) is covered by a network rule and left out of the every-pod policy; planted controls must fail.
       - name: every assistants tool server is covered by a network rule

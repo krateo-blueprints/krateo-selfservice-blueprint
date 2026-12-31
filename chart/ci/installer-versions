@@ -1,0 +1,4 @@
+# Inner installer versions, besides the default of the profile, that a platform may be given through childKrateo.installer.platforms.
+# One exact version per line. CI renders the installer values for each and checks them against that installer's own schema and guards
+# (hack/check-installer-versions.sh). The checks of the default version run in their own steps.
+0.3.1095
