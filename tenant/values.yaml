@@ -3,7 +3,8 @@
 # The people of the team, by user name: [{name: "..."}]. A name is given access only once that person has signed in.
 members: []
 
-# The blueprints the members may create in the team's namespace: resource plurals of composition kinds (group composition.krateo.io).
+# The blueprints the members may create in the team's namespace: resource plurals of composition kinds (group composition.krateo.io) whose
+# definition is in the namespace krateo-catalog.
 services: []
 
 quota:
@@ -14,3 +15,6 @@ quota:
   limitsMemory: 16Gi
   persistentVolumeClaims: 10
   services: 10
+  requestsStorage: 20Gi
+  loadBalancers: 0
+  nodePorts: 0

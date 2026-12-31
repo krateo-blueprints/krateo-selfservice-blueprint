@@ -8,12 +8,3 @@ spec:
   chart:
     url: oci://ghcr.io/krateo-blueprints/charts/tenant
     version: CHART_VERSION
-  # status.membersState says when a team has nobody, or when the platform's list of people who left is old (annotation written by the platform); status.memberNotes shows the sentences the platform writes about members.
-  statusDataTemplate:
-    - forPath: membersState
-      type: string
-      expression: |-
-        ${ (.self.metadata.annotations["krateo.io/members-list-checked-at"] // "") as $t | if $t == "never" then "Leaver list never received: nobody can be added to a team" elif $t != "" and (now - ($t | fromdateiso8601)) > 1200 then "Leaver list not updated since \($t): nobody is removed or added until it is" elif ((.self.spec.members // []) | length) == 0 then "no members" else "members listed" end }
-    - forPath: memberNotes
-      preserveUnknownFields: true
-      expression: ${ (.self.metadata.annotations["krateo.io/members-notes"] // "{}") | fromjson }

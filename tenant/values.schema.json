@@ -57,7 +57,7 @@
       "title": "Services",
       "default": [],
       "maxItems": 50,
-      "description": "Blueprints the members may create in the team's namespace, named by the plural of their kind (for example webapps). Empty: they can create none. Add only blueprints that create nothing outside the namespace. Removing one stops new and changed requests; what runs stays until it is deleted.",
+      "description": "Blueprints the members may create in the team's namespace, named by the plural of their kind (for example webapps). Only blueprints registered in the namespace krateo-catalog can be given; another name is refused. Empty: they can create none. Removing one stops new and changed requests; what runs stays until it is deleted.",
       "items": {
         "type": "string",
         "minLength": 1,
@@ -65,7 +65,7 @@
         "pattern": "^[a-z][-a-z0-9]*$",
         "x-kubernetes-validations": [
           {
-            "rule": "!(self in ['selfservicekrateoes', 'selfservicekrateos', 'selfservicekrateo', 'tenants', 'vclusters', 'openstacks', 'novas', 'compositiondefinitions', 'krateoauthbasics'])",
+            "rule": "!(self in ['selfservicekrateoes', 'selfservicekrateos', 'selfservicekrateo', 'tenants', 'vclusters', 'installers', 'compositiondefinitions'])",
             "message": "This kind can't be given to a team: it is one of the platform's own."
           }
         ]
@@ -121,6 +121,26 @@
           "maximum": 100000,
           "default": 10,
           "description": "Maximum number of Kubernetes Services."
+        },
+        "requestsStorage": {
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$",
+          "default": "20Gi",
+          "description": "Total size of all persistent volume claims (20Gi)."
+        },
+        "loadBalancers": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 0,
+          "description": "Maximum number of Services of type LoadBalancer. Each can be a paid load balancer."
+        },
+        "nodePorts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 0,
+          "description": "Maximum number of node ports used by Services. A Service of type LoadBalancer usually needs one per port."
         }
       }
     }

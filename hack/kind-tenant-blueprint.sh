@@ -16,8 +16,20 @@ httppid=""; pfpid=""
 cleanup() { [ -n "$httppid" ] && kill "$httppid" 2>/dev/null; [ -n "$pfpid" ] && kill "$pfpid" 2>/dev/null; kind delete cluster --name "$cluster" --kubeconfig "$kc" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
 pass=0; fail=0; T0=$(date +%s)
-ok()   { pass=$((pass+1)); echo "PASS [$(( $(date +%s)-T0 ))s] $*"; }
-bad()  { fail=$((fail+1)); echo "FAIL [$(( $(date +%s)-T0 ))s] $*"; }
+# The list of rows is this script's own text: every line that makes a row must have made one by the end. Lines marked "(helper)" only serve other lines.
+row_helpers=" ok bad refused allowed formok formrefused "
+declare -A rows_seen=()
+mark() { local i=1; while [[ "$row_helpers" == *" ${FUNCNAME[i]:-main} "* ]]; do i=$((i+1)); done; rows_seen[${BASH_LINENO[i-1]}]=1; }  # (helper)
+row_lines() { grep -nE '(^|&& |\|\| |then |\) |; |\| )(ok "|(refused|allowed|formok|formrefused) ")' "$1" | grep -vE '# \(helper\)$|^[0-9]+: *#' | cut -d: -f1; }  # (helper)
+rows_missing() { local n; row_lines "$1" | while read -r n; do [ -n "${rows_seen[$n]:-}" ] || echo "$n: $(sed -n "${n}p" "$1" | cut -c1-150)"; done; }  # (helper)
+rows_check() { # every row ran, and the check itself sees a row that did not
+  local first missing n; n="$(row_lines "$1" | wc -l | tr -d ' ')"; first="$(row_lines "$1" | head -1)"; missing="$(rows_missing "$1")"
+  echo "rows: $((pass+fail)) made, by $n row lines of this script"
+  [ -z "$missing" ] || { fail=$((fail+1)); echo "FAIL rows that never ran:"; echo "$missing"; }
+  unset "rows_seen[${first:-0}]"; [ -n "$first" ] && [ -n "$(rows_missing "$1")" ] || { fail=$((fail+1)); echo "FAIL the row check does not see a missing row"; }
+}
+ok()   { mark; pass=$((pass+1)); echo "PASS [$(( $(date +%s)-T0 ))s] $*"; }  # (helper)
+bad()  { mark; fail=$((fail+1)); echo "FAIL [$(( $(date +%s)-T0 ))s] $*"; }  # (helper)
 diag() { # why something did not become ready: Kyverno inside the vcluster, what it became on the host, the node's room, the syncer
   echo "--- inside the vcluster: pods"; K get pods -A -o wide 2>&1 | cut -c1-220
   echo "--- inside: events of kyverno"; K -n kyverno get events --sort-by=.lastTimestamp 2>&1 | tail -30 | cut -c1-320
@@ -56,7 +68,7 @@ mkchart "$root/tenant-onboarding" "$work/onb"
 for _ in $(seq 1 12); do VH upgrade --install tenant-onboarding "$work/onb" -n krateo-system --set-json "tenantGroups=[\"$TG\"]" --wait --timeout 5m > "$work/onb.log" 2>&1 && break; sleep 10; done
 poll 300 sh -c "[ \"\$(kubectl --kubeconfig $vkc get generatingpolicies.policies.kyverno.io krateo-tenant-onboarding -o jsonpath='{.status.conditionStatus.ready}')\" = true ]" && echo "tenant onboarding ready" || { tail -20 "$work/onb.log"; die "tenant-onboarding not ready"; }
 
-step "blueprints: the Tenant of this checkout, and two small ones (webshop, notepad)"
+step "blueprints: the Tenant of this checkout, three small ones for teams (webshop, notepad, scrap) and one that is not offered (ledger)"
 small() { # <name> <template file content>
   local d="$work/src/$1"; mkdir -p "$d/templates"
   printf 'apiVersion: v2\nname: %s\ndescription: test blueprint\ntype: application\nversion: 0.0.1\n' "$1" > "$d/Chart.yaml"
@@ -79,19 +91,27 @@ spec:
 small notepad 'apiVersion: v1
 kind: ConfigMap
 metadata: {name: {{ .Release.Name }}-note}'
+small scrap 'apiVersion: v1
+kind: ConfigMap
+metadata: {name: {{ .Release.Name }}-scrap}'
+small ledger 'apiVersion: v1
+kind: ConfigMap
+metadata: {name: {{ .Release.Name }}-ledger}'
 mkchart "$root/tenant" "$work/tenantchart"; helm package "$work/tenantchart" -d "$srv" >/dev/null
 gw="$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | head -1)"; [ -n "$gw" ] || die "no gateway"
 ( cd "$srv" && exec python3 -m http.server 8099 --bind 0.0.0.0 </dev/null >"$work/http.log" 2>&1 ) & httppid=$!
 poll 20 curl -fsI "http://$gw:8099/" || die "chart server"
-for n in webshop notepad; do
-  printf 'apiVersion: core.krateo.io/v1alpha1\nkind: CompositionDefinition\nmetadata: {name: %s, namespace: krateo-system}\nspec:\n  chart: {url: "http://%s:8099/%s-0.0.1.tgz", version: 0.0.1}\n' "$n" "$gw" "$n" | K apply -f - >/dev/null || die "definition $n"
+K create namespace krateo-catalog >/dev/null || die "the catalogue namespace"
+catns() { case "$1" in webshop|notepad|scrap) echo krateo-catalog;; *) echo krateo-system;; esac; }
+for n in webshop notepad scrap ledger; do
+  printf 'apiVersion: core.krateo.io/v1alpha1\nkind: CompositionDefinition\nmetadata: {name: %s, namespace: %s}\nspec:\n  chart: {url: "http://%s:8099/%s-0.0.1.tgz", version: 0.0.1}\n' "$n" "$(catns "$n")" "$gw" "$n" | K apply -f - >/dev/null || die "definition $n"
 done
-# the Tenant is registered with the chart's own definition (its status fields are under test); only the chart's address is this run's
+# the Tenant is registered with the chart's own definition; only the chart's address is this run's
 sed -e "s#url: oci://.*#url: http://$gw:8099/tenant-0.0.1.tgz#" -e "s/CHART_VERSION/0.0.1/" "$root/tenant/compositiondefinition.yaml" | K apply -f - >/dev/null || die "definition tenant"
-for n in tenant webshop notepad; do
-  K -n krateo-system wait compositiondefinitions.core.krateo.io "$n" --for=condition=Ready --timeout=600s >/dev/null || { K -n krateo-system get compositiondefinitions.core.krateo.io "$n" -o yaml | tail -30; die "definition $n not Ready"; }
+for n in tenant webshop notepad scrap ledger; do
+  K -n "$(catns "$n")" wait compositiondefinitions.core.krateo.io "$n" --for=condition=Ready --timeout=600s >/dev/null || { K -n "$(catns "$n")" get compositiondefinitions.core.krateo.io "$n" -o yaml | tail -30; die "definition $n not Ready"; }
 done
-ok "the three definitions are Ready"
+ok "the five definitions are Ready"
 
 claim='["oidc","https://issuer.example/realms/x","00000000-0000-0000-0000-000000000001"]'
 signin() { # <user>: the session Secret as authn writes it, placeholder data
@@ -123,11 +143,11 @@ app() { # <Kind> <name> <namespace> [replicas]
 }
 as() { local u=$1; shift; K --as="$u" --as-group="$TG" --as-group=system:authenticated "$@"; }
 allowed() { # <label> <user> <Kind> <name> <ns> [replicas]
-  local out; out="$(app "$3" "$4" "$5" "${6:-1}" | as "$2" create -f - 2>&1)" && ok "$1" || bad "$1: $out"
+  local out; out="$(app "$3" "$4" "$5" "${6:-1}" | as "$2" create -f - 2>&1)" && ok "$1" || bad "$1: $out"  # (helper)
 }
 refused() { # <label> <user> <Kind> <plural> <ns>
   local out; if out="$(app "$3" "no-$RANDOM" "$5" | as "$2" create -f - 2>&1)"; then bad "$1: it was ACCEPTED"; return; fi
-  case "$out" in *'(Forbidden)'*"cannot create resource \"$4\""*) ok "$1 (refused by the API server: cannot create resource \"$4\")";; *) bad "$1: refused for another reason: $out";; esac
+  case "$out" in *'(Forbidden)'*"cannot create resource \"$4\""*) ok "$1 (refused by the API server: cannot create resource \"$4\")";; *) bad "$1: refused for another reason: $out";; esac  # (helper)
 }
 subjects() { K -n "team-$1" get rolebinding team-member -o jsonpath='{.subjects[*].name}' 2>/dev/null; }
 is_subjects() { [ "$(subjects "$1")" = "$2" ]; }
@@ -137,15 +157,15 @@ cdiag() { K -n krateo-system get tenants.composition.krateo.io "$1" -o yaml | se
 step "what the API server refuses in the form, each beside an accepted twin (server dry run)"
 formrefused() { # <label> <text that must be in the refusal> <json>
   local out; if out="$(echo "$3" | K create --dry-run=server -f - 2>&1)"; then bad "$1: accepted"; return; fi
-  case "$out" in *"$2"*) ok "$1";; *) bad "$1: refused for another reason: $out";; esac
+  case "$out" in *"$2"*) ok "$1";; *) bad "$1: refused for another reason: $out";; esac  # (helper)
 }
-formok() { local out; out="$(echo "$2" | K create --dry-run=server -f - 2>&1)" && ok "$1" || bad "$1: $out"; }
+formok() { local out; out="$(echo "$2" | K create --dry-run=server -f - 2>&1)" && ok "$1" || bad "$1: $out"; }  # (helper)
 formok "control: a team with one service is accepted" "$(tenant c1 red '[{"name":"ann"}]' '["webshops"]')"
 formok "empty lists for members and services are accepted" "$(tenant c2 red '[]' '[]')"
 formrefused "the platform's own kind as a service" "platform's own" "$(tenant c3 red '[]' '["selfservicekrateoes"]')"
 formrefused "a wildcard as a service" "services" "$(tenant c4 red '[]' '["*"]')"
 formrefused "the Tenant itself as a service" "platform's own" "$(tenant c5 red '[]' '["tenants"]')"
-formrefused "account blueprints as a service" "platform's own" "$(tenant c7 red '[]' '["krateoauthbasics"]')"
+formrefused "the platform's installer as a service" "platform's own" "$(tenant c7 red '[]' '["installers"]')"
 formrefused "a reserved team name (x-...)" "reserved by the platform" "$(tenant c6 x-ray '[]' '[]')"
 
 step "two teams: red (ann, dee who has not signed in, and a made-up cy) gets webshop; blue (bob) gets notepad"
@@ -179,15 +199,6 @@ echo "  $got"
 nsref() { local out; out="$(as ann get "$@" 2>&1)" && return 1; case "$out" in *'(Forbidden)'*'resource "namespaces"'*) echo "  $out";; *) echo "  other: $out"; return 1;; esac; }
 K get namespace team-red team-blue >/dev/null && nsref namespaces && nsref namespace team-blue && nsref namespace team-red && ok "a member can't list or read Namespace objects, their own included (control: an administrator reads both teams')" || bad "a member's rights on Namespace objects are not as expected"
 
-step "the sentence about the platform's list of people who left, from an annotation the platform writes"
-state() { K -n krateo-system get tenants.composition.krateo.io blue -o jsonpath='{.status.membersState}'; }
-state_is() { case "$(state)" in $1) return 0;; *) return 1;; esac; }
-mark() { K -n krateo-system annotate tenants.composition.krateo.io blue --overwrite "krateo.io/members-list-checked-at$1" >/dev/null; }
-mark "=never"; poll 420 state_is "Leaver list never received*" && ok "'never' is shown as never received" || bad "membersState: '$(state)'"
-mark "=$(date -u -d '1020 seconds ago' +%Y-%m-%dT%H:%M:%SZ)"; poll 150 state_is "members listed" || bad "a time not yet old: '$(state)'"
-poll 600 state_is "Leaver list not updated since *" && ok "the same annotation turns old by time alone, with no change to the object, and the status says so" || bad "membersState did not change by time: '$(state)'"
-mark "-"; poll 420 state_is "members listed" && ok "without the annotation there is no sentence about the list" || bad "membersState: '$(state)'"
-
 step "what the Tenant's operator may do: the operator hands on the kinds with the rights it has by design, none added for this"
 sa="$(K -n krateo-system get serviceaccounts -o name | grep -E '/(tenants-v0-0-1$|cdc-pool-)' | head -1)"; sa="${sa#serviceaccount/}"
 [ -n "$sa" ] && ok "the Tenant operator runs as $sa" || bad "no operator ServiceAccount found"
@@ -205,7 +216,7 @@ for q in "escalate roles.rbac.authorization.k8s.io" "bind roles.rbac.authorizati
   r="$(can $q)"; echo "  can-i $q: ${r:-no answer}"; done
 # Deny is on: the operator's own identity is refused a role that grants escalate, and allowed the same role without it
 asc() { K --as="system:serviceaccount:krateo-system:$sa" --as-group=system:serviceaccounts --as-group=system:authenticated "$@"; }
-out="$(asc create role probe -n default --verb=escalate --resource=roles.rbac.authorization.k8s.io --dry-run=server 2>&1)" && bad "the policy admits a role with escalate" || case "$out" in *ValidatingAdmissionPolicy*cdc-rbac*) echo "$out"; ok "control: the policy (Deny) refuses the controller a role with escalate (it judges the WRITING of roles and bindings only; it says nothing about reading Secrets)";; *) bad "refused for another reason: $out";; esac
+out="$(asc create role probe -n default --verb=escalate --resource=roles.rbac.authorization.k8s.io --dry-run=server 2>&1)" && bad "the policy admits a role with escalate" || case "$out" in *ValidatingAdmissionPolicy*cdc-rbac*) echo "$out"; ok "control: the policy (Deny) refuses the operator a role with escalate (it judges the WRITING of roles and bindings only; it says nothing about reading Secrets)";; *) bad "refused for another reason: $out";; esac
 asc create role probe -n default --verb=get --resource=roles.rbac.authorization.k8s.io --dry-run=server >/dev/null 2>&1 && ok "control: the same role without escalate is admitted" || bad "the plain role is refused too"
 [ "$(can '*' '*')" = no ] && ok "it is not an administrator of everything" || bad "the operator may do everything"
 
@@ -213,9 +224,6 @@ step "a team with nobody: accepted, no binding, and it says so"
 tenant empty empty '[]' '["webshops"]' | K apply -f - >/dev/null || bad "team empty"
 ready empty || cdiag empty
 [ "$(K -n team-empty get role team-member -o name 2>/dev/null)" = role.rbac.authorization.k8s.io/team-member ] && ! K -n team-empty get rolebinding team-member >/dev/null 2>&1 && ok "the Role team-member, no binding for it" || bad "empty team: $(K -n team-empty get role,rolebinding -o name)"
-poll 180 sh -c "[ \"\$(kubectl --kubeconfig $vkc -n krateo-system get tenants.composition.krateo.io empty -o jsonpath='{.status.membersState}')\" = 'no members' ]" && ok "status says: no members" || { bad "no status.membersState"; cdiag empty; }
-K -n krateo-system annotate tenants.composition.krateo.io red 'krateo.io/members-notes={"zed":"left out: a sentence of the platform"}' >/dev/null
-poll 600 sh -c "kubectl --kubeconfig $vkc -n krateo-system get tenants.composition.krateo.io red -o jsonpath='{.status.memberNotes.zed}' | grep -c 'left out' | grep -qv '^0'" && ok "status shows the platform's note about a member" || { bad "no status.memberNotes"; cdiag red; }
 
 step "the blueprint enabled for red only"
 allowed "ann (red) creates a webshop in team-red, asking for 3 replicas" ann Webshop shop team-red 3
@@ -228,6 +236,30 @@ refused "ann is refused a webshop in her personal namespace" ann Webshop webshop
 refused "dee, listed but never signed in, is refused" dee Webshop webshops team-red
 poll 300 K -n team-red get deployment -l app --no-headers || true
 K -n team-red wait webshops.composition.krateo.io shop --for=condition=Ready --timeout=300s >/dev/null 2>&1 || echo "note: the webshop is not Ready (its quota allows 1 of 3 pods)"
+
+step "only blueprints of krateo-catalog can be given"
+message() { K -n krateo-system get tenants.composition.krateo.io "$1" -o jsonpath='{.status.conditions[*].message}'; }
+says() { case "$(message "$1")" in *"$2"*) return 0;; *) return 1;; esac; }
+[ "$(can list compositiondefinitions.core.krateo.io -n krateo-catalog)" = yes ] && [ "$(can create compositiondefinitions.core.krateo.io -n krateo-catalog)" = no ] && ok "the Tenant's operator may read the definitions of krateo-catalog and may not create one" || bad "rights on definitions: list $(can list compositiondefinitions.core.krateo.io -n krateo-catalog), create $(can create compositiondefinitions.core.krateo.io -n krateo-catalog)"
+tenant plain plain '[{"name":"ann"}]' '["ledgers","notepads"]' | K apply -f - >/dev/null || bad "team plain"
+poll 300 says plain "isn't registered in the namespace krateo-catalog" && ! K get namespace team-plain >/dev/null 2>&1 && ok "a team whose form names a blueprint registered elsewhere isn't created, and its status says why" || bad "plain says: $(message plain)"
+tenant plain plain '[{"name":"ann"}]' '["notepads","scraps"]' | K apply -f - >/dev/null || bad "team plain"
+poll 600 is_subjects plain ann && ready plain && ok "with the form corrected the team is created" || { bad "plain is not Ready"; cdiag plain; }
+refused "ann is refused a ledger in team-plain" ann Ledger ledgers team-plain
+allowed "control: ann creates a notepad in team-plain" ann Notepad pad team-plain
+allowed "control: ann creates a scrap in team-plain" ann Scrap one team-plain
+K -n krateo-catalog delete compositiondefinitions.core.krateo.io scrap --timeout=300s >/dev/null || bad "definition scrap not deleted"
+gone_scrap() { [ "$(K -n team-plain get configmap team-members -o jsonpath='{.data.notOffered}')" = scraps ]; }
+poll 900 gone_scrap && ready plain && [ "$(K -n team-plain get role team-member -o jsonpath='{.rules[0].resources}')" = '["notepads"]' ] && ok "a blueprint that leaves krateo-catalog is named as not offered; the team stays Ready" || { bad "after scrap left: $(K -n team-plain get configmap team-members -o jsonpath='{.data}')"; cdiag plain; }
+allowed "and ann goes on with what is still offered" ann Notepad pad-after team-plain
+K -n team-plain create service loadbalancer lb --tcp=80 >"$work/lb.txt" 2>&1 && bad "a load balancer was accepted" || case "$(cat "$work/lb.txt")" in *"exceeded quota: team"*loadbalancers*) ok "no load balancer: exceeded quota";; *) bad "load balancer: $(cat "$work/lb.txt")";; esac
+K -n team-plain create service nodeport np --tcp=80 >"$work/np.txt" 2>&1 && bad "a node port was accepted" || case "$(cat "$work/np.txt")" in *"exceeded quota: team"*nodeports*) ok "no node port: exceeded quota";; *) bad "node port: $(cat "$work/np.txt")";; esac
+printf '{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"name":"big","namespace":"team-plain"},"spec":{"accessModes":["ReadWriteOnce"],"resources":{"requests":{"storage":"21Gi"}}}}' | K create -f - >"$work/pvc.txt" 2>&1 && bad "21 Gi of storage were accepted" || case "$(cat "$work/pvc.txt")" in *"exceeded quota: team"*requests.storage*) ok "no more storage than the quota: exceeded quota";; *) bad "storage: $(cat "$work/pvc.txt")";; esac
+K -n team-plain create service clusterip plain --tcp=80 >/dev/null && ok "control: an ordinary Service is accepted" || bad "an ordinary Service was refused"
+printf '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"tenant-ann-old","labels":{"identity.krateo.io/access":"none"},"annotations":{"krateo.io/tenant-username":"ann"}}}' | K create -f - >/dev/null || bad "the closed namespace"
+poll 900 is_subjects plain "" && [ "$(K -n team-plain get configmap team-members -o jsonpath='{.data.accessClosed}')" = ann ] && ok "one closed namespace of a person closes the name, although another one is open" || bad "plain subjects: '$(subjects plain)'"
+K delete namespace tenant-ann-old --wait=true --timeout=300s >/dev/null; poll 900 is_subjects red ann || bad "ann did not come back in red"
+K -n krateo-system delete tenants.composition.krateo.io plain --timeout=400s >/dev/null || bad "team plain not deleted"
 
 step "quota: red allows 1 pod"
 pods() { K -n "team-$1" get pods --no-headers 2>/dev/null | wc -l | tr -d ' '; }
@@ -278,8 +310,6 @@ print(" ".join(sorted(i["metadata"].get("namespace","-")+"/"+i["metadata"]["name
 allowed "bob still creates in team-blue" bob Notepad pad2 team-blue
 
 echo; echo "versions: vcluster $vcv, core-provider $cpv (cdcRBACPolicy Deny), kyverno chart 3.9.2"
-# every row of this script ran: one that is missing would otherwise pass unseen
-expected=56; actual=$((pass+fail))
-echo "rows: expected $expected, actual $actual"; [ "$actual" = "$expected" ] || bad "the number of rows is not the expected one"
+rows_check "$0"
 echo "$pass passed, $fail failed"; [ "$fail" = 0 ] && echo "ALL PASSED" || echo "RED"
 [ "$fail" = 0 ]

@@ -1,5 +1,6 @@
 {{- $ns := include "tenant.namespace" . -}}
-{{- $services := include "tenant.services" . | fromJsonArray -}}
+{{- $asked := include "tenant.services" . | fromJson -}}
+{{- $services := $asked.offered -}}
 {{- $members := include "tenant.members" . | fromJson -}}
 {{- $withdrawn := include "tenant.withdrawn" (dict "root" . "current" $services) | fromJsonArray -}}
 # Who was given access and who was not. Read by administrators; members have no right on ConfigMaps.
@@ -14,8 +15,9 @@ data:
   added: {{ join "\n" $members.added | quote }}
   waitingForFirstSignIn: {{ join "\n" $members.waiting | quote }}
   accessClosed: {{ join "\n" $members.closed | quote }}
+  notOffered: {{ join "\n" $asked.notOffered | quote }}
   noLongerGiven: {{ join "\n" $withdrawn | quote }}
-  note: "Access starts after a person's first sign-in. Kinds under noLongerGiven stay readable by members, who can't create, change or delete them; what runs keeps running."
+  note: "Access starts after a person's first sign-in. Kinds under noLongerGiven stay readable by members, who can't create, change or delete them; what runs keeps running. Kinds under notOffered can't be created any more: their blueprint is no longer registered in krateo-catalog."
 {{- if or $services $withdrawn }}
 ---
 # The services of this team, in this namespace only. No ClusterRole: a kind that is not listed is refused by the API server.

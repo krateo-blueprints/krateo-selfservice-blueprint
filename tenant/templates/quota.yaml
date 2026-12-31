@@ -14,6 +14,9 @@ spec:
     limits.memory: {{ .Values.quota.limitsMemory | quote }}
     persistentvolumeclaims: {{ .Values.quota.persistentVolumeClaims | quote }}
     services: {{ .Values.quota.services | quote }}
+    requests.storage: {{ .Values.quota.requestsStorage | quote }}
+    services.loadbalancers: {{ .Values.quota.loadBalancers | quote }}
+    services.nodeports: {{ .Values.quota.nodePorts | quote }}
 ---
 # What a container gets when it declares nothing, so the quota does not refuse it for that alone.
 apiVersion: v1

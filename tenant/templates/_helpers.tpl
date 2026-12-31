@@ -33,26 +33,56 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{/*
-The services, checked: explicit kinds only, never a wildcard, never one of the platform's own.
+The services. "offered" may be given: the kind's CompositionDefinition is in the namespace krateo-catalog, where an administrator registers the
+blueprints meant for teams, and has been read by the platform (status). A name that is not there is refused, with one exception: a kind this team already
+had, whose definition has left the namespace since, is "notOffered". It gives no right to create, and the rest of the team goes on. Without a cluster
+(helm template) nothing can be looked up: every name is "notOffered". A name that is no kind is refused, and so are kinds that are never given, wherever
+they are registered (the same list as in values.schema.json: tests/check_refused_kinds.py).
 */}}
 {{- define "tenant.services" -}}
-{{- $out := list -}}
+{{- $catalog := dict -}}
+{{- $had := dict -}}
+{{- range $rule := ((lookup "rbac.authorization.k8s.io/v1" "Role" (include "tenant.namespace" .) "team-member") | default dict).rules | default list -}}
+{{- range $r := $rule.resources -}}
+{{- $_ := set $had $r true -}}
+{{- end -}}
+{{- end -}}
+{{- $cluster := false -}}
+{{- range $ns := ((lookup "v1" "Namespace" "" "") | default dict).items | default list -}}
+{{- $cluster = true -}}
+{{- if eq $ns.metadata.name "krateo-catalog" -}}
+{{- range $d := ((lookup "core.krateo.io/v1alpha1" "CompositionDefinition" "krateo-catalog" "") | default dict).items | default list -}}
+{{- $status := $d.status | default dict -}}
+{{- if and $status.resource (hasPrefix "composition.krateo.io/" ($status.apiVersion | default "")) -}}
+{{- $_ := set $catalog $status.resource true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $offered := list -}}
+{{- $notOffered := list -}}
 {{- range $s := .Values.services | default list -}}
 {{- if not (regexMatch "^[a-z][-a-z0-9]*$" (toString $s)) -}}
 {{- fail "services: each entry must be the plural of a composition kind (lowercase letters, digits and '-'); a wildcard is refused" -}}
 {{- end -}}
-{{- if has $s (list "selfservicekrateoes" "selfservicekrateos" "selfservicekrateo" "tenants" "vclusters" "openstacks" "novas" "compositiondefinitions") -}}
+{{- if has $s (list "selfservicekrateoes" "selfservicekrateos" "selfservicekrateo" "tenants" "vclusters" "installers" "compositiondefinitions") -}}
 {{- fail "services lists one of the platform's own kinds, which can't be given to a team" -}}
 {{- end -}}
-{{- $out = append $out $s -}}
+{{- if hasKey $catalog $s -}}
+{{- $offered = append $offered $s -}}
+{{- else if and $cluster (not (hasKey $had $s)) -}}
+{{- fail "services names a blueprint that isn't registered in the namespace krateo-catalog, so it can't be given to a team: register it there, or correct the name in the form" -}}
+{{- else -}}
+{{- $notOffered = append $notOffered $s -}}
 {{- end -}}
-{{- $out | uniq | sortAlpha | toJson -}}
+{{- end -}}
+{{- dict "offered" ($offered | uniq | sortAlpha) "notOffered" ($notOffered | uniq | sortAlpha) | toJson -}}
 {{- end -}}
 
 {{/*
 The members, split in two: "added" may be bound, "waiting" may not (yet). A name is bound only when the platform has given that exact name
 a namespace of its own at sign-in (annotation krateo.io/tenant-username on a tenant-* namespace, written by tenant onboarding) and that
-namespace is not marked as without access. A name nobody has signed in with is never bound: a binding would reserve it.
+namespace is not marked as without access; if one of several is marked, the name is closed. A name nobody has signed in with is never bound: a binding would reserve it.
 */}}
 {{- define "tenant.members" -}}
 {{- $known := dict -}}
@@ -70,10 +100,10 @@ namespace is not marked as without access. A name nobody has signed in with is n
 {{- $closed := list -}}
 {{- range $m := .Values.members | default list -}}
 {{- $name := required "members: each entry needs a name" $m.name -}}
-{{- if hasKey $known $name -}}
-{{- $added = append $added $name -}}
-{{- else if hasKey $shut $name -}}
+{{- if hasKey $shut $name -}}
 {{- $closed = append $closed $name -}}
+{{- else if hasKey $known $name -}}
+{{- $added = append $added $name -}}
 {{- else -}}
 {{- $waiting = append $waiting $name -}}
 {{- end -}}
