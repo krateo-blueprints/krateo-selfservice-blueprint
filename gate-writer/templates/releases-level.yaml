@@ -29,7 +29,7 @@ spec:
         resources: [configmaps]
   matchConditions:
     - name: the-releases
-      expression: "(object != null ? object.metadata.name : oldObject.metadata.name) == 'gate-writer-releases'"
+      expression: "object != null ? has(object.metadata.name) && object.metadata.name == 'gate-writer-releases' : oldObject.metadata.name == 'gate-writer-releases'"
     - name: a-person
       expression: {{ printf "!(%s)" (join " || " $exempt) | quote }}
   validations:

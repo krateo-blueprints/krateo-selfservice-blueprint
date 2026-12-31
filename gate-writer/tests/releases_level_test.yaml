@@ -26,7 +26,7 @@ tests:
       - equal:
           path: spec.matchConditions
           value:
-            - {name: the-releases, expression: "(object != null ? object.metadata.name : oldObject.metadata.name) == 'gate-writer-releases'"}
+            - {name: the-releases, expression: "object != null ? has(object.metadata.name) && object.metadata.name == 'gate-writer-releases' : oldObject.metadata.name == 'gate-writer-releases'"}
             - {name: a-person, expression: "!(request.userInfo.username.startsWith('system:') || (has(request.userInfo.groups) && [\"system:masters\"].exists(g, g in request.userInfo.groups)))"}
         documentIndex: 0
       - equal:

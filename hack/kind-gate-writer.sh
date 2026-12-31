@@ -4,7 +4,7 @@
 # in CI, never on a person's laptop. The cluster is created and deleted inside the script (trap), every call names its own kubeconfig, no Secret is read.
 # Rights are asked for (SubjectAccessReview), never tried out. Every row prints PASS or FAIL; a failed row makes the script end red.
 #
-# Env: KIND_NODE_IMAGE, CORE_PROVIDER_VERSION (2.13.194), OLD_VERSION (0.2.176: a released gate-writer), PLANTED=1 (a check that must fail),
+# Env: KIND_NODE_IMAGE, CORE_PROVIDER_VERSION (2.13.194), OLD_VERSION (0.2.176: a released gate-writer), PLANTED=1 (two checks that must fail),
 #      KEEP_OUT=<dir> (where the evidence is copied).
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -62,7 +62,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata: {name: test-admins}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
-subjects: [{kind: Group, name: test-admins, apiGroup: rbac.authorization.k8s.io}]
+subjects: [{kind: Group, name: test-admins, apiGroup: rbac.authorization.k8s.io}, {kind: ServiceAccount, name: test-machine, namespace: default}]
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -143,14 +143,43 @@ move() { # <from> <to>
   [ "$(wc -l < "$out/ids-before.txt")" -eq 40 ] && row "$1 -> $2: the 40 slot objects are the same ones" cmp "$out/ids-before.txt" "$out/ids-after.txt" || bad "$1 -> $2: 40 slot objects before"
   row "$1 -> $2: the rules were not rewritten" cmp "$out/rules-before.txt" "$out/rules-after.txt"
 }
-move "$old" "$new"; rights "$new" --releases; move "$new" "$old"; move "$old" "$new"
+move "$old" "$new"; rights "$new" --releases
 
-step "the ordinary ways: an approval without the action, and a release by name"
+step "who writes a release"
 REL() { level -n gate-writer patch configmap gate-writer-releases --type=merge -p "$1"; }
 asked() { local o; o="$(admin -n gate-writer "$@" --dry-run=server 2>&1)" && return 1; case "$o" in *"krateo:step-up-required acr=gold capability=gate-writer.release;"*) return 0;; esac; echo "another answer: $o"; return 1; }
 row "a person without the level is asked for it before writing a release" poll 60 asked patch configmap gate-writer-releases --type=merge -p '{"data":{"a.b":"c"}}'
 row "and before deleting the releases" asked delete configmap gate-writer-releases
 row "another ConfigMap of the namespace is not concerned" admin -n gate-writer create configmap other --dry-run=server
+DENIED="krateo:step-up-required acr=gold capability=gate-writer.release;"
+denied() { local o; o="$("$@" 2>&1)" && return 1; case "$o" in *"$DENIED"*) return 0;; esac; echo "another answer: $o"; return 1; }
+row "deleting every ConfigMap of the namespace asks for it" denied admin -n gate-writer delete configmaps --all --dry-run=server
+row "deleting them by label too" denied admin -n gate-writer delete configmaps -l app.kubernetes.io/name=gate-writer --dry-run=server
+CMS=/api/v1/namespaces/gate-writer/configmaps
+row "deleting them as one collection request too" denied admin delete --raw "$CMS?dryRun=All"
+row "deleting the collection by label too" denied admin delete --raw "$CMS?dryRun=All&labelSelector=app.kubernetes.io%2Fname%3Dgate-writer"
+row "and the ConfigMaps are all still there" K -n gate-writer get configmap gate-writer-releases gate-writer-status
+machine() { K --as=system:serviceaccount:default:test-machine --as-group=system:serviceaccounts --as-group=system:serviceaccounts:default --as-group=system:authenticated "$@"; }
+generated() { printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {generateName: made-, namespace: gate-writer}\n' | "$1" create --dry-run=server -f -; }
+row "a ConfigMap with a generated name goes through for a person" generated admin
+row "and for a service account" generated machine
+row "a service account writes the releases without the level" machine -n gate-writer patch configmap gate-writer-releases --type=merge -p '{"data":{"a.b":"c"}}' --dry-run=server
+row "a person with the level writes an entry" REL '{"data":{"kept.entry":"written before the way back"}}'
+
+step "the way back to $old and forward again"
+kept() { [ "$(K -n gate-writer get configmap gate-writer-releases -o jsonpath='{.data.kept\.entry}')" = "written before the way back" ]; }
+guard() { K get validatingadmissionpolicies,validatingadmissionpolicybindings -o name | grep -c '/krateo-gate-releases-level$'; }
+[ "$(guard)" = 2 ] && ok "control: $new has the policy for the releases and its binding" || bad "control: $new has the policy for the releases and its binding"
+move "$new" "$old"
+noguard() { [ "$(guard)" = 0 ]; }
+row "$new -> $old: the policy for the releases and its binding are gone" poll 60 noguard
+row "$new -> $old: the releases are still there with their content" kept
+move "$old" "$new"
+row "$old -> $new: the releases still have their content" kept
+row "$old -> $new: the level is asked for again" poll 60 asked patch configmap gate-writer-releases --type=merge -p '{"data":{"a.b":"c"}}'
+REL '{"data":{"kept.entry":null}}' >/dev/null || bad "the entry can be removed"
+
+step "the ordinary ways: an approval without the action, and a release by name"
 status() { K -n gate-writer get configmap gate-writer-status -o jsonpath='{.data.status}'; }
 record shop '[]'; row "an approval that names no critical action lifts the rule" poll 60 allowed mk
 record shop "$(gate shop-create 'Creating a widget' create)"; row "and the next approval brings it back" poll 60 refused mk shop-create
@@ -234,4 +263,10 @@ row "it is lifted" poll 30 allowed del; sleep 15; row "and nothing writes it aga
 spec '{"spec":{"enabled":true}}'; row "switched on, the approved gate is back" poll 300 refused del web-delete
 
 [ -z "${PLANTED:-}" ] || row "PLANTED: a rule that is in force passes a person without the level" allowed del
+if [ -n "${PLANTED:-}" ]; then
+  K delete validatingadmissionpolicybinding krateo-gate-releases-level >/dev/null
+  passes() { admin -n gate-writer patch configmap gate-writer-releases --type=merge -p '{"data":{"a.b":"c"}}' --dry-run=server; }
+  poll 60 passes || echo "     the policy still answers 60 s after its binding was taken out"
+  row "PLANTED: without its binding, a person without the level is asked for it before writing a release" asked patch configmap gate-writer-releases --type=merge -p '{"data":{"a.b":"c"}}'
+fi
 echo; echo "== END pass=$pass fail=$fail"; [ "$fail" -eq 0 ]
