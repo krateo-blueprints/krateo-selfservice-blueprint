@@ -101,16 +101,30 @@ tests:
   - it: "a hold of the daemonset collector goes onto the entry the chart writes, once"
     documentSelector: {path: kind, value: Vcluster}
     profile:
-      childKrateo.installer.componentVersions: {otel-collector-daemonset: "0.1.57"}
+      childKrateo.installer.componentVersions: {otel-collector-daemonset: "0.1.60"}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n    version: "0\.1\.57"\n  - name: openstack\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n    version: "0\.1\.60"\n  - name: openstack\n'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'name: "otel-collector-daemonset"'}
   - it: "0.1.40 is the lowest"
     documentSelector: {path: kind, value: Vcluster}
     profile:
+      childKrateo.installer.version: "0.3.989"
       childKrateo.installer.componentVersions: {otel-collector-daemonset: "0.1.40"}
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'name: otel-collector-daemonset\n    version: "0\.1\.40"'}
+  - it: "from installer 0.3.990 on, 0.1.59 is the lowest: below it is refused"
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.990", componentVersions: {otel-collector-daemonset: "0.1.58"}}
+    asserts:
+      - failedTemplate: {errorPattern: 'otel-collector-daemonset below 0\.1\.59 does not start with the settings an installer from 0\.3\.990 on gives it'}
+  - it: "from installer 0.3.990 on, 0.1.59 is the lowest: 0.1.59 is taken"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.990", componentVersions: {otel-collector-daemonset: "0.1.59"}}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'name: otel-collector-daemonset\n    version: "0\.1\.59"'}
   - it: "below 0.1.40 is refused, in the default"
     profile:
       childKrateo.installer.componentVersions: {otel-collector-daemonset: "0.1.36"}
@@ -261,7 +275,7 @@ tests:
     release: {upgrade: true}
     profile:
       childKrateo.installer.platforms:
-        - {namespace: tenant-acme, name: acme, version: "0.3.1000", componentVersions: {otel-collector-daemonset: "0.1.57"}}
+        - {namespace: tenant-acme, name: acme, version: "0.3.1000", componentVersions: {otel-collector-daemonset: "0.1.60"}}
     kubernetesProvider:
       objects:
         - apiVersion: composition.krateo.io/v0-37-9

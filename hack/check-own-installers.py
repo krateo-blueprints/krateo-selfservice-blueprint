@@ -17,7 +17,8 @@ import argparse, copy, io, json, pathlib, re, sys, tarfile, tempfile, urllib.req
 import yaml
 
 EXACT = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?")
-DAEMONSET, DAEMONSET_MIN = "otel-collector-daemonset", "0.1.40"
+DAEMONSET = "otel-collector-daemonset"
+DAEMONSET_MIN = [("0.0.0", "0.1.40"), ("0.3.990", "0.1.59")]    # (inner installer from, collector at least); as chart/templates/vcluster.yaml
 CHART = "krateo-platformops/charts/installer"
 
 
@@ -103,8 +104,10 @@ def judge(profile, platforms, pins_of):
                 red("%s: %s is no part of installer %s" % (label, part, version))
             if not exact(v):
                 red("%s: %s is not held at an exact version" % (label, part))
-            elif part == DAEMONSET and older(v, DAEMONSET_MIN):
-                red("%s: %s is held below %s" % (label, part, DAEMONSET_MIN))
+            elif part == DAEMONSET:
+                least = [m for since, m in DAEMONSET_MIN if not older(version, since)][-1]
+                if older(v, least):
+                    red("%s: %s is held below %s, the lowest that starts with installer %s" % (label, part, least, version))
         if p is None:
             continue
         now, held = live(p, kr["releaseName"])
@@ -124,7 +127,7 @@ def judge(profile, platforms, pins_of):
 
 
 def self_test():
-    P = {"1.0.0": {"a": "1.0.0", "b": "1.0.0", DAEMONSET: "0.1.60"}, "1.1.0": {"a": "1.1.0", "b": "1.1.0", DAEMONSET: "0.1.70"}}
+    P = {"1.0.0": {"a": "1.0.0", "b": "1.0.0", DAEMONSET: "0.1.60"}, "1.1.0": {"a": "1.1.0", "b": "1.1.0", DAEMONSET: "0.1.70"}, "0.3.989": {"a": "1.0.0", DAEMONSET: "0.1.57"}}
     def vc(ns, name, version, held=()):
         values = "components:\n" + "".join("  - name: %s\n    version: %s\n" % h for h in held) if held else ""
         return {"metadata": {"namespace": ns, "name": name}, "spec": {"experimental": {"deploy": {"vcluster": {"helm": [
@@ -143,7 +146,8 @@ def self_test():
         ("two entries for one platform", run([entry(), entry()]), "more than one entry"),
         ("a version that is not exact", run([entry(version="v1.1.0")]), "not an exact version"),
         ("a part the installer does not know", run([entry(componentVersions={"nope": "1.0.0"})]), "nope is no part of installer 1.1.0"),
-        ("the daemonset collector too old", run([entry(componentVersions={DAEMONSET: "0.1.39"})]), "is held below 0.1.40"),
+        ("the daemonset collector too old", run([entry(version="0.3.989", componentVersions={DAEMONSET: "0.1.39"})]), "is held below 0.1.40"),
+        ("the daemonset collector too old for this installer", run([entry(componentVersions={DAEMONSET: "0.1.58"})]), "is held below 0.1.59"),
         ("the entry was removed and the default is older", run([], [vc("tenant-a", "a", "1.1.0")]), "the installer would go back from 1.1.0 to 1.0.0"),
         ("a permission for another version", run([entry(version="1.0.0", allowDowngradeFrom="1.0.9")], [vc("tenant-a", "a", "1.1.0")]), "the installer would go back"),
         ("a removed hold was newer than the pin", run([entry()], [vc("tenant-a", "a", "1.1.0", [("b", "1.2.0")])]), "b would go back from 1.2.0 to 1.1.0"),

@@ -875,6 +875,10 @@ componentValues:
 {{-       if lt ((semver $version).Compare (semver "0.1.40")) 0 -}}
 {{-         fail "otel-collector-daemonset below 0.1.40 exits at start-up inside a customer platform" -}}
 {{-       end -}}
+{{- /* From 0.3.990 on the installer itself writes config.addressMinimisation for this part, a key the collector below 0.1.59 does not start with. */ -}}
+{{-       if and (lt ((semver $version).Compare (semver "0.1.59")) 0) (ge ((semver (toString $ck.installer.version)).Compare (semver "0.3.990")) 0) -}}
+{{-         fail "otel-collector-daemonset below 0.1.59 does not start with the settings an installer from 0.3.990 on gives it: hold it at 0.1.59 or later, or take the hold out" -}}
+{{-       end -}}
 {{-       $entry := "\n  - name: otel-collector-daemonset\n" -}}
 {{-       if not (contains $entry $installerValues) -}}
 {{-         fail "the installer values have no otel-collector-daemonset entry to hold" -}}
