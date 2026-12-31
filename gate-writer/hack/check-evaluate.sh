@@ -33,7 +33,7 @@ rec() { # name gate [console]
 vcl() { # the console strings as JSON text, or empty for an object with no data; the object carries a secret-like extra key that must never be read
   jq -nc --arg a "$1" '{items:[{metadata:{namespace:"krateo-system",name:"tenant-a-a-console-state",labels:{"krateo.io/purpose":"console-state","selfservice.krateo.io/customer-namespace":"tenant-a","selfservice.krateo.io/cluster":"a"}},
     data:((if $a != "" then ($a | (try fromjson catch {found:$a})) else {} end) + {secret:"PLANTED-SECRET-VALUE"})}]}' > $FIX/consoles.json; }
-G='[{"capability":"web-delete"}]'; C='{"clientId":"horizon","requiresAcr":"urn:krateo:loa:2"}'
+G='[{"capability":"web-delete"}]'; C='{"clientId":"keystone","requiresAcr":"urn:krateo:loa:2"}'
 line() { jq -c "select(.event == \"$1\")" | head -1; }
 
 status_ok; slots3 ""; echo '{"data":{}}' > $FIX/releases.json; rec web "$G"
@@ -147,8 +147,17 @@ vcl '{"clientId":"c","found":"yes","written":"gold","confirmed":"not confirmed"}
 vcl '';                                                                              check "console: an object with no data is unreadable, never ok" "$(state)" '"unreadable"'
 vcl 'not json {';                                                                    check "console: a found that is none of the four values is unreadable, never ok" "$(state)" '"unreadable"'
 vcl '{"clientId":"c","found":"maybe"}';                                              check "console: an unknown found is unreadable, never ok" "$(state)" '"unreadable"'
-rec web "$G" '{"clientId":"horizon","requiresAcr":"urn:other"}'; vcl '{"clientId":"c","found":"yes","written":"gold","confirmed":"gold"}'
+rec web "$G" '{"clientId":"keystone","requiresAcr":"urn:other"}'; vcl '{"clientId":"c","found":"yes","written":"gold","confirmed":"gold"}'
 check "console: a level the platform does not know is unknownLevel" "$(state)" '"unknownLevel"'
+rec web "$G" "$C"
+# the console's names: keystone, and horizon for one version; any other name is reported and counted on its own, not for the Alert, with or without a customer's object
+vcl '{"clientId":"c","found":"yes","written":"off","confirmed":"off"}'
+for name in keystone horizon; do rec web "$G" '{"clientId":"'$name'","requiresAcr":"urn:krateo:loa:2"}'
+  check "console: $name is looked at" "$(state)" '"levelDiffers"'; done
+rec web "$G" '{"clientId":"planted","requiresAcr":"urn:krateo:loa:2"}'; out=$(run)
+check "console: an unknown name is reported once, by name" "$(echo "$out" | line krateo.gate.console | jq -c '[.console,.state]')" '["planted","unknownConsole"]'
+check "and counted on its own, not for an Alert" "$(echo "$out" | line krateo.gate.run | jq -c '[.consoleUnknown,.consoleNotOk,.consoleNotConfirmed]')" '[1,0,0]'
+echo '{"items":[]}' > $FIX/consoles.json; check "console: an unknown name is reported without any customer's object too" "$(state)" '"unknownConsole"'
 rec web "$G" "$C"
 # the run line sums the consoles up, one line per run
 vcl '{"clientId":"c","found":"none","written":"","confirmed":""}'; out=$(run)
@@ -203,5 +212,16 @@ plant_console() { # a changed console rule must be caught
   status_ok; rec web "$G"; slots3 ""
 }
 plant_console "a missing client is read as ok" 's/elif (\$c.found \/\/ "") == "none" then "clientMissing"/elif ($c.found \/\/ "") == "none" then "ok"/'
+plant_name() { # name, sed-expression, the console's name in the record, the state the right program gives
+  sed "$2" "$files/evaluate.jq" > "$work/planted.jq"
+  if cmp -s "$files/evaluate.jq" "$work/planted.jq"; then echo "FAIL control $1: the change did not apply"; fail=1; return; fi
+  rec web "$G" '{"clientId":"'$3'","requiresAcr":"urn:krateo:loa:2"}'; vcl '{"clientId":"c","found":"none","written":"","confirmed":""}'
+  got=$(EVALUATE_JQ="$work/planted.jq" bash "$files/check.sh" 2>/dev/null | line krateo.gate.console | jq -c .state)
+  if [ "$got" = "$4" ]; then echo "FAIL control $1 survived"; fail=1; else echo "ok   control $1 killed"; fi
+  status_ok; rec web "$G"; slots3 ""
+}
+plant_name "only the former name is known" 's/\["keystone", "horizon"\]/["horizon"]/' keystone '"clientMissing"'
+plant_name "the former name is no longer known" 's/\["keystone", "horizon"\]/["keystone"]/' horizon '"clientMissing"'
+plant_name "an unknown name is not reported" 's/"unknownConsole"}/"notVisible"}/' planted '"unknownConsole"'
 plant "a gate in no slot is read as placed" 's/else "notPlaced" end/else "placed" end/'
 exit $fail

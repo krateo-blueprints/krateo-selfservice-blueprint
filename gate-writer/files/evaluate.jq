@@ -14,6 +14,9 @@
 def secs($t): (try ($t | fromdateiso8601) catch null);
 
 def approved: select((.data["approved.digest"] // "") != "");
+# the names of the platform's console in an approved mark (the clientId of the blueprint contract). `horizon` is the former name, accepted for one version only:
+# the version after the one that brings `keystone` takes it out here, together with the label chart/templates/_console-state.tpl still accepts.
+def consoleNames: ["keystone", "horizon"];
 # the declaration of a record: ok false when it is present and cannot be used as a list of gates, each with a capability
 def console: (try (.data["approved.console"] | fromjson) catch null) | if type == "object" then . else null end;
 def declaration:
@@ -74,12 +77,14 @@ def declaration:
         else $in.records.items[] | approved | .name as $r | (console) as $con | select($con != null)
              | ($levels[$con.requiresAcr // ""].acr // null) as $want
              | if $in.consoles.read == "unreadable" then {event: "krateo.gate.console", record: $r, state: "unreadable"}
+               elif (consoleNames | any(. == $con.clientId) | not) then
+                 {event: "krateo.gate.console", record: $r, console: ($con.clientId // "" | tostring | .[0:63]), state: "unknownConsole"}
                elif ($in.consoles.items | length) == 0 then {event: "krateo.gate.console", record: $r, state: "notVisible"}
                else $in.consoles.items[] as $v
                  | (try ($v.console | fromjson) catch null) as $c0
                  | (if ($c0 | type) == "object" then $c0 else null end) as $c
                  | {event: "krateo.gate.console", record: $r, customer: ($v.namespace + "/" + $v.name),
-                    state: (if $c == null or $con.clientId != "horizon" then "notVisible"
+                    state: (if $c == null then "notVisible"
                             elif $want == null then "unknownLevel"
                             elif ($c.found // "") == "none" then "clientMissing"
                             elif ($c.found // "") == "many" then "clientAmbiguous"
@@ -97,9 +102,11 @@ def declaration:
 | ($ev | map(select(.event == "krateo.gate.record" and .state == "invalid")) | length) as $inv
 | ($ev | map(select(.event == "krateo.gate.console" and (.state | IN("clientMissing", "clientAmbiguous", "clientMismatch", "levelDiffers", "unknownLevel")))) | length) as $conBad
 | ($ev | map(select(.event == "krateo.gate.console" and (.state | IN("notConfirmed", "unreadable")))) | length) as $conWait
+# an approved mark for a console the platform does not have: a fact about the record, said here and in its own line. No Alert counts it: an approver may approve such a mark.
+| ($ev | map(select(.event == "krateo.gate.console" and .state == "unknownConsole")) | length) as $conUnknown
 | ($ev[] | . + {run: $run}),
   {event: "krateo.gate.run", run: $run, result: (if $unread then "unknown" else "success" end),
    writerResult: $wres, stale: $stale, abstainedTooLong: ($wres == "abstaining" and $abst > $abstainAfter),
-   slotsTrouble: ($missing > 0 or ($bad | length) > 0), notPlaced: $np, invalid: $inv, consoleNotOk: $conBad, consoleNotConfirmed: $conWait,
+   slotsTrouble: ($missing > 0 or ($bad | length) > 0), notPlaced: $np, invalid: $inv, consoleNotOk: $conBad, consoleNotConfirmed: $conWait, consoleUnknown: $conUnknown,
    allReleased: $all, allReleasedReason: $allReason, allReleasedSince: $allSince,
    unreadable: ($unread or $wres == "absent")}
