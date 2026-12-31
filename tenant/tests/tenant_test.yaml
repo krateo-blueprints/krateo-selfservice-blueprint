@@ -89,7 +89,7 @@ tests:
   - it: refuses a reserved team name
     set:
       team: x-red
-    template: quota.yaml
+    template: report.yaml
     asserts:
       - failedTemplate: {errorPattern: "reserved by the platform"}
   - it: gives only a blueprint registered in the catalogue namespace
