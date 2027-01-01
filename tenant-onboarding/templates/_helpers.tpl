@@ -171,6 +171,18 @@ resources in tenantRole.compositionResources (the read verbs on every compositio
 {{- end -}}
 {{- end -}}
 
+{{- /* A Person object that keeps only the username of a deleted account. */ -}}
+{{- define "tenant-onboarding.retired" -}}
+(object.?status.state.orValue("") == "Blocked" && object.?status.retiredAt.orValue("") != "")
+{{- end -}}
+
+{{- /* The labels of the person's namespace. A label holds at most 63 characters; the annotation krateo.io/tenant-username always has the whole name. */ -}}
+{{- define "tenant-onboarding.nsLabels" -}}
+size(variables.user) <= 63
+                ? {{ "{" }}{{ .Values.tenantMark.label | quote }}: {{ .Values.tenantMark.value | quote }}, "krateo.io/tenant-user": variables.user}
+                : {{ "{" }}{{ .Values.tenantMark.label | quote }}: {{ .Values.tenantMark.value | quote }}}
+{{- end -}}
+
 {{- /* Who is onboarded, the same for both triggers: (dict "ctx" . "person" <true = Person>). */ -}}
 {{- define "tenant-onboarding.conditions" -}}
 {{- $user := include "tenant-onboarding.username" .person -}}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The onboarding rule started by a Person object (values trigger: person), with the kyverno CLI on PATH (CI pins v1.19.2).
 # tests/kyverno-person/people.tsv has one line per case. The CLI can't assert "nothing generated", so this counts the objects in its output:
-# five for everybody who must have them, none for anybody else. Planted faults follow: each broken copy of the policy must turn it red.
+# five for everybody who must have them, one (the namespace) for a retired username, none for anybody else. Planted faults follow: each broken copy of the policy must turn it red.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
@@ -14,6 +14,7 @@ build(){ # <directory> <policy file>
   python3 - "$here/tests" "$1" <<'PY'
 import hashlib, json, sys
 tests, out = sys.argv[1:3]
+WHEN = "2026-12-31T10:00:00Z"
 ISS, ONE, TWO = "https://id.example.test/realms/one", "0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e", "11111111-2222-4333-8444-555555555555"
 base = open(tests + "/kyverno/generated/example-user.yaml").read()
 people, context, results = [], [], []
@@ -22,6 +23,7 @@ def ns(user, kind):
     if kind in ("marked", "closed", "deleting"):
         notes.update({"krateo.io/tenant-account-issuer": ISS, "krateo.io/tenant-account-id": ONE})
     m = {"name": "tenant-" + user, "labels": {"krateo.io/tenant": "true", "krateo.io/tenant-user": user}, "annotations": notes}
+    if kind == "retired": notes["krateo.io/tenant-retired"] = WHEN
     if kind == "closed": m["labels"]["identity.krateo.io/access"] = "none"
     if kind == "deleting": m.update(deletionTimestamp="2026-01-01T00:00:00Z", finalizers=["example.test/hold"])
     return {"apiVersion": "v1", "kind": "Namespace", "metadata": m}
@@ -29,6 +31,7 @@ for line in open(tests + "/kyverno-person/people.tsv"):
     if line.startswith("#") or not line.strip(): continue
     user, state, principal, strategy, account, until, ended, group, area, expected = line.rstrip("\n").split("\t")
     st = {"state": state, "principal": principal, "issuedGroups": [group]}
+    if state == "Retired": st = {"state": "Blocked", "retiredAt": WHEN}
     if strategy != "-": st["strategy"] = strategy
     if account != "-": st["account"] = {"issuer": ISS, "id": {"one": ONE, "two": TWO, "quote": 'a"b'}[account]}
     if until != "-": st["credentialUntil"] = {"future": "2099-01-01T00:00:00Z", "past": "2026-01-01T00:00:00Z"}[until]
@@ -40,12 +43,16 @@ for line in open(tests + "/kyverno-person/people.tsv"):
     r = {"isGeneratingPolicy": True, "kind": "Person", "policy": "krateo-tenant-onboarding", "resources": [name], "result": "pass"}
     if expected == "none":
         # a condition that does not match is a skip; a matching person for whom nothing is written is a pass without objects
-        if state != "Active" or principal != "human" or group != "tenants": r["result"] = "skip"
+        if state == "Retired": pass
+        elif state != "Active" or principal != "human" or group != "tenants": r["result"] = "skip"
     else:
         lines = base.replace("example-user", user).split("\n")
         at = next(i for i, l in enumerate(lines) if l.strip().startswith("krateo.io/tenant-username:"))
         add = [] if expected == "plain" else ["    krateo.io/tenant-account-issuer: " + ISS, "    krateo.io/tenant-account-id: " + ONE]
         if expected == "conflict": add.append("    krateo.io/tenant-account-conflict: 'true'")
+        if expected == "retired":
+            add = ["    krateo.io/tenant-retired: '%s'" % WHEN]
+            lines = lines[:lines.index("---")] if "---" in lines else lines
         lines[at + 1:at + 1] = add
         open("%s/generated/%s.yaml" % (out, user), "w").write("\n".join(lines))
         r["generatedResource"] = "generated/%s.yaml" % user
@@ -67,14 +74,14 @@ write("kyverno-test.yaml", [{"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "T
 PY
 }
 judge(){ # <directory>: 0 = every case as the table says
-  local rc=0 user rest expected n
+  local rc=0 user rest expected n want
   kyverno test "$1" --detailed-results > "$1/out" 2>&1 || rc=1
   while IFS=$'\t' read -r user rest; do
     case "$user" in ''|\#*) continue;; esac
     expected="${rest##*$'\t'}"
     n="$(grep -cE "/tenant-$user( |\$)|/tenant-$user/tenant-(composition-role|composition-rolebinding|default-requests|quota)( |\$)" "$1/out" || true)"
-    if [ "$expected" = none ]; then [ "$n" = 0 ] || { echo "RED $user: $n objects, none expected"; rc=1; }
-    else [ "$n" = 5 ] || { echo "RED $user: $n objects, 5 expected"; rc=1; }; fi
+    case "$expected" in none) want=0;; retired) want=1;; *) want=5;; esac
+    [ "$n" = "$want" ] || { echo "RED $user: $n objects, $want expected"; rc=1; }
   done < "$here/tests/kyverno-person/people.tsv"
   return $rc
 }
@@ -99,3 +106,5 @@ planted unknown-counts '!object.?status.signInEnded.hasValue() ? "sign-in-unknow
 planted any-account '&& size(variables.stamp) != 2 ? "account-not-confirmed"' '&& false ? "account-not-confirmed"' xunconfirmed
 planted blocked-counts '== "Active"' '!= "Reserved"' xblocked
 planted machine-counts '.orValue("") == "human"' '.orValue("") != ""' xmachine
+planted retired-area-is-free ' && variables.retiredMark == "")' ')' xsamenamelater
+planted retired-not-seen 'object.?status.retiredAt.orValue("") != ""' 'false' goneowner

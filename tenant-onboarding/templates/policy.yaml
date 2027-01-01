@@ -31,6 +31,11 @@ Trigger person (value `trigger`; docs/sign-in-trigger.md): the same rule, starte
 generated is the same text. In addition it creates a namespace only while the person's sign-in is known to be open, and it leaves a
 namespace with account marks alone when the sign-in names no account (the variable `reason`).
 
+A retired username (Person: Blocked with status.retiredAt; authn keeps the name and nothing else of a deleted account). The one thing written for
+it: the person's existing namespace gets the annotation krateo.io/tenant-retired with that time, and the account's issuer and id leave it in the same
+update. Role, quota and everything in the namespace stay. From then on the namespace is nobody's (the variable `owned`, for both triggers): a later
+person of the same name gets nothing until an administrator has removed it.
+
 compare.enabled adds two policies from this same text, one per trigger. They touch no tenant namespace: each records, in one ConfigMap per
 person, what it would do and why (the variable `record`).
 */}}
@@ -85,7 +90,15 @@ spec:
 {{- $isTrigger := include "tenant-onboarding.triggerConditions" $person }}
 {{- $isOnboarded := include "tenant-onboarding.conditions" (dict "ctx" . "person" $person) }}
 {{- $unmet := "" }}
-{{- if not $run.compare }}
+{{- if and $person (not $run.compare) }}
+  matchConditions:
+    # A retired username passes the first three, which ask for what authn no longer keeps (the state Active, the principal, the groups).
+{{- range concat ($isTrigger | fromYamlArray) ($isOnboarded | fromYamlArray) }}
+    - name: {{ .name }}
+      expression: >-
+        {{ if has .name (list "is-active" "is-human" "is-tenant") }}{{ include "tenant-onboarding.retired" $ }} || {{ end }}({{ .expression | replace "\n" " " }})
+{{- end }}
+{{- else if not $run.compare }}
   matchConditions:
 {{ $isTrigger | indent 4 }}
 {{ $isOnboarded | indent 4 }}
@@ -176,10 +189,16 @@ spec:
 {{- end }}
     # Nobody gets anything NEW while this is true (the ledger or the mark on the namespace): see tenant-onboarding.noAccessVariables.
 {{ include "tenant-onboarding.noAccessVariables" (dict "ctx" . "person" $person) | indent 4 }}
+    # A namespace with the retired mark is nobody's, also for a person of the very same name.
+    - name: retiredMark
+      expression: >-
+        variables.existing != null
+        ? dyn(variables.existing).?metadata.annotations[?"krateo.io/tenant-retired"].orValue("")
+        : ""
     - name: owned
       expression: >-
         variables.existing == null ||
-        variables.existing.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == variables.user
+        (variables.existing.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == variables.user && variables.retiredMark == "")
     # The owner's membership is bound to the account's id. The session Secret's claim annotation (authn: a JSON array of exactly three
     # strings, [strategy, issuer, subject id]) is read, never the Secret's data. Only an oidc Secret whose claim has exactly that shape
     # and whose id is not empty, at most 255 characters and free of control characters counts; anything else is "not known" and stamps nothing. The pair is written to the namespace once: a
@@ -281,9 +300,7 @@ spec:
             "kind": dyn("Namespace"),
             "metadata": dyn({
               "name": dyn(variables.ns),
-              "labels": dyn(size(variables.user) <= 63
-                ? {{ "{" }}{{ .Values.tenantMark.label | quote }}: {{ .Values.tenantMark.value | quote }}, "krateo.io/tenant-user": variables.user}
-                : {{ "{" }}{{ .Values.tenantMark.label | quote }}: {{ .Values.tenantMark.value | quote }}}),
+              "labels": dyn({{ include "tenant-onboarding.nsLabels" . }}),
               "annotations": dyn(
 {{- if .Values.acceptedRequest.enabled }}
                 variables.requestStamp != "" ? ({{ include "tenant-onboarding.nsAnnotations" ", \"krateo.io/tenant-request-uid\": variables.requestStamp" }}) :
@@ -321,14 +338,43 @@ spec:
             "spec": dyn({"hard": {{ include "tenant-onboarding.hard" . }}})
           }
         ]
+{{- if and $person (not $run.compare) }}
+    - name: retired
+      expression: {{ include "tenant-onboarding.retired" . }}
+    # The mark goes onto the namespace of exactly this name, and once there it is sent back unchanged at every scan. The account's annotations
+    # are left out of the same object, so server-side apply removes them with the same write (templates/account-marks.yaml allows it only so).
+    - name: retire
+      expression: >-
+        variables.retired && variables.existing != null && !has(variables.existing.metadata.deletionTimestamp) &&
+        variables.existing.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == variables.user
+    - name: retiredNamespace
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("Namespace"),
+            "metadata": dyn({
+              "name": dyn(variables.ns),
+              "labels": dyn({{ include "tenant-onboarding.nsLabels" . }}),
+              "annotations": dyn(
+{{- if .Values.acceptedRequest.enabled }}
+                variables.requestStamp != "" ? {"krateo.io/tenant-username": variables.user, "krateo.io/tenant-retired": variables.retiredMark != "" ? variables.retiredMark : string(object.status.retiredAt), "krateo.io/tenant-request-uid": variables.requestStamp} :
+{{- end }}
+                {"krateo.io/tenant-username": variables.user, "krateo.io/tenant-retired": variables.retiredMark != "" ? variables.retiredMark : string(object.status.retiredAt)})
+            })
+          }
+        ]
+{{- end }}
 {{- if or $person $run.compare }}
     # Why nothing is written, or "". One question after the other, so a read that fails is an error and never an answer.
     - name: reason
       expression: >-
 {{- if $run.compare }}
         {{ $unmet }}
+{{- else }}
+        variables.retired ? "retired" :
 {{- end }}
-        !variables.owned ? "area-of-another-name" :
+        !variables.owned ? "area-not-theirs" :
         variables.noAccess ? "no-access" :
 {{- if $person }}
         variables.existing != null
@@ -375,7 +421,7 @@ spec:
     - expression: 'generator.Apply({{ .Values.compare.namespace | toJson }}, variables.record)'
 {{- else }}
 {{- $write := ternary "variables.reason == \"\"" "variables.owned && !variables.noAccess" $person }}
-    - expression: 'generator.Apply("", {{ $write }} ? variables.namespace : [])'
+    - expression: 'generator.Apply("", {{ if $person }}variables.retire ? variables.retiredNamespace : {{ end }}{{ $write }} ? variables.namespace : [])'
     - expression: 'generator.Apply(variables.ns, {{ $write }} ? variables.inNamespace : [])'
 {{- end }}
 {{- end }}

@@ -35,3 +35,12 @@ tests:
       - equal:
           path: "spec.variables[4].expression"
           value: 'request.userInfo.username in ["system:serviceaccount:kyverno:kyverno-background-controller","an-administrator"]'
+  - it: the retired mark is written by the writers only, like the account marks, and has three rules for everybody
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: "spec.variables[0].expression", pattern: "krateo.io/tenant-retired"}
+      - lengthEqual: {path: spec.validations, count: 5}
+      - equal: {path: "spec.validations[2].expression", value: 'variables.retiredBefore == "" || variables.retiredAfter == variables.retiredBefore'}
+      - notMatchRegex: {path: "spec.validations[2].expression", pattern: "writer"}
+      - notMatchRegex: {path: "spec.validations[3].expression", pattern: "writer"}
+      - notMatchRegex: {path: "spec.validations[4].expression", pattern: "writer"}

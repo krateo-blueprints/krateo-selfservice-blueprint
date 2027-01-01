@@ -1,8 +1,9 @@
 # user	state	principal	strategy	account	until	ended	group	area	expected
 # One Person object per line; hack/kyverno-person-test.sh builds the objects, the existing namespaces and the expected result.
 # account: one | two | quote | - (none). until: future | past | - (none). ended: false | true | - (missing). area: none | plain (no account
-# marks) | marked (marks of account one) | other (another owner) | closed (marked, no access) | deleting.
-# expected: none | plain | marked | conflict.
+# marks) | marked (marks of account one) | other (another owner) | closed (marked, no access) | deleting | retired (carries the retired mark).
+# state Retired: Blocked, retiredAt and nothing else, as authn leaves a deleted account.
+# expected: none | plain | marked | conflict | retired (the namespace alone, with the mark and without the account).
 newoidc	Active	human	oidc	one	future	false	tenants	none	marked
 newpassword	Active	human	basic	-	future	false	tenants	none	plain
 newldap	Active	human	ldap	-	future	false	tenants	none	plain
@@ -30,3 +31,9 @@ xotherowner	Active	human	oidc	one	future	false	tenants	other	none
 xclosed	Active	human	oidc	one	future	false	tenants	closed	none
 xdeleting	Active	human	oidc	one	future	false	tenants	deleting	none
 xledger	Active	human	oidc	one	future	false	tenants	none	none
+goneowner	Retired	-	-	-	-	-	-	marked	retired
+goneagain	Retired	-	-	-	-	-	-	retired	retired
+goneclosed	Retired	-	-	-	-	-	-	closed	retired
+xgonenoarea	Retired	-	-	-	-	-	-	none	none
+xgoneother	Retired	-	-	-	-	-	-	other	none
+xsamenamelater	Active	human	oidc	two	future	false	tenants	retired	none
