@@ -90,7 +90,7 @@ sep=$(cat "$here/tenant-separation-expression.jq")
 sepof() { # <annotations json>: the status for a rule with these annotations
   local p; p=$(rule c1-tenant-isolation-tenants k '["krateo-system"]' | jq -c --argjson a "$1" '.metadata.annotations += $a' | listed | jq -c "$policy_filter")
   jq -cn --argjson p "$p" '{api:{tenantPolicy:$p}}' | jq -c "$sep"; }
-E=acme.up/0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+E=owner.up/0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
 kept='{"krateo.io/separation":"kept","krateo.io/separation-end-entry":"'$E'"}'
 check "separation: no rule -> off, without words" "$(jq -cn --argjson p "$off" '{api:{tenantPolicy:$p}}' | jq -c "$sep")" '{"state":"off","endEntry":"","wouldBeTenants":[],"message":""}'
 check "separation: off -> the namespaces that aren't the platform's own are named" "$(jq -cn --argjson p "$off" '{api:{tenantPolicy:$p,childFleet:{innerNamespaces:["krateo-system","kyverno","shop","books"]}}}' | jq -c "$sep" | jq -c .wouldBeTenants)" '["shop","books"]'
@@ -98,10 +98,14 @@ check "separation: on -> none is named here (status.tenantIsolation does it)" "$
 check "separation: a read that failed -> nothing is published" "$(jq -cn --argjson p "${off/true/false}" '{api:{tenantPolicy:$p}}' | jq -c "$sep")" ''
 check "separation: the rule without notes -> on, without words" "$(sepof '{}')" '{"state":"on","endEntry":"","wouldBeTenants":[],"message":""}'
 check "separation: kept -> says it is still on and gives the entry that ends it" "$(sepof "$kept" | jq -c --arg e "$E" '[.state,.endEntry==$e,(.message|contains("still on")),(.message|endswith("child-tenancy-ended: "+$e))]')" '["kept",true,true,true]'
-check "separation: kept with an entry that isn't used -> named, with the reason" "$(sepof "$(jq -c '. + {"krateo.io/separation-ignored-entries":"acme.up/old"}' <<<"$kept")" | jq -c '[(.message|contains("The entry acme.up/old of child-tenancy-ended is not used: it isn\u0027t the entry for this separation"))]')" '[true]'
-check "separation: on with an entry that isn't used -> the key wins and says so" "$(sepof '{"krateo.io/separation-ignored-entries":"acme.up/old"}' | jq -c '[.state,(.message|contains("names this platform"))]')" '["on",true]'
+check "separation: kept with an entry that isn't used -> named, with the reason" "$(sepof "$(jq -c '. + {"krateo.io/separation-ignored-entries":"owner.up/old"}' <<<"$kept")" | jq -c '[(.message|contains("The entry owner.up/old of child-tenancy-ended is not used: it isn\u0027t the entry for this separation"))]')" '[true]'
+check "separation: on with an entry that isn't used -> the key wins and says so" "$(sepof '{"krateo.io/separation-ignored-entries":"owner.up/old"}' | jq -c '[.state,(.message|contains("names this platform"))]')" '["on",true]'
+named='{"krateo.io/separation":"kept","krateo.io/separation-key":"set","krateo.io/separation-internet":"off","krateo.io/separation-ignored-entries":"'$E'"}'
+check "separation: the key names the platform but the switch isn't complete -> says so, never that the key is gone; no entry ends it" "$(sepof "$named" | jq -c '[.state,.endEntry,(.message|contains("names this platform, but its tenant isolation isn\u0027t complete")),(.message|contains("any more")),(.message|contains("no internet access")),(.message|endswith("the platform key child-tenancy-tenants names this platform"))]')" '["kept","",true,false,true,true]'
+check "separation: the key names the platform but the parent sign-in is off -> that is said" "$(sepof "$(jq -c 'del(.["krateo.io/separation-internet"])' <<<"$named")" | jq -c '.message|contains("the parent sign-in is off") and (contains("internet")|not)')" 'true'
+check "separation: kept with complete isolation -> nothing about the internet" "$(sepof "$kept" | jq -c '.message|contains("internet")')" 'false'
 check "separation: entries that can't be read are counted, not shown" "$(sepof "$(jq -c '. + {"krateo.io/separation-unreadable-entries":"2"}' <<<"$kept")" | jq -c '[(.message|contains("not used: 2."))]')" '[true]'
-check "separation: a namespace that isn't used is named, one that can't be read is counted" "$(sepof '{"krateo.io/separation-ignored-namespaces":"acme.up/team-x","krateo.io/separation-unreadable-namespaces":"1"}' | jq -c '[.state,(.message|contains("Not used in child-tenancy-own-namespaces: acme.up/team-x.") and contains("are not used: 1."))]')" '["on",true]'
+check "separation: a namespace that isn't used is named, one that can't be read is counted" "$(sepof '{"krateo.io/separation-ignored-namespaces":"owner.up/team-x","krateo.io/separation-unreadable-namespaces":"1"}' | jq -c '[.state,(.message|contains("Not used in child-tenancy-own-namespaces: owner.up/team-x.") and contains("are not used: 1."))]')" '["on",true]'
 check "separation: a setting without effect is named" "$(sepof "$(jq -c '. + {"krateo.io/separation-setting-off":"x.y.enabled"}' <<<"$kept")" | jq -c '[(.message|contains("The setting x.y.enabled has no effect"))]')" '[true]'
 
 # The objects the stage tenantRules reads are the ones Kyverno generated, selected by a label SELECTOR on the server. The fixture holds two REAL generated objects

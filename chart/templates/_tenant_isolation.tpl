@@ -234,14 +234,14 @@ records: krateo-incident-records
 {{/*
 Tenancy rules of the host namespace, as JSON (docs/tenant-network-isolation.md). "on": the callers render the rules between the tenants.
 It is true when the platform key child-tenancy-tenants names this instance (it also turns on the tenants' identity) AND isolation is full (podCIDRs set).
-It stays true when the key doesn't name the instance any more, as long as the tenants' rule <instance>-tenant-isolation-tenants exists in the release
-namespace, until the platform key child-tenancy-ended names it: <owner>.<instance>/<uid of that rule>. The uid is new each time the rule is made, so an
+It stays true when that is no longer so (the key doesn't name the instance, isolation isn't complete, the parent sign-in is off), as long as the tenants' rule <instance>-tenant-isolation-tenants exists in the release
+namespace, until the key doesn't name the instance and the platform key child-tenancy-ended names the rule: <owner>.<instance>/<uid of that rule>. The uid is new each time the rule is made, so an
 entry ends one separation and never a later one. An entry that can't be used ends nothing and stops nothing; the rule's annotations say so ("notes",
 read by selfservice-status). A platform that never had tenants has no such rule, and nothing changes for it.
 The rule is read from the cluster, as a list and on every render, whatever the key says: chart-inspector derives this controller's rights from the calls a
 render makes (see vcluster.yaml), so a read made only without the key would not be granted. An answer that is refused stops the render. On an upgrade "no
 such rule" counts only when the release namespace itself can be read.
-  kept      the rules stand without the key.   internet  the tenants' rule has its internet part (full isolation only).
+  kept      the rules stand without the switch.   internet  the tenants' rule has its internet part (full isolation only).
   syncOff   vcluster.yaml writes sync.toHost.networkPolicies.enabled false: with the key it is refused, without the key the setting has no effect.
   platNs    the platform's own namespaces: the values' list, the two incident-provider namespaces and the service desk's namespace when it is on,
             and the customer's own namespaces that the platform key child-tenancy-own-namespaces names (they keep the traffic of a platform without tenants;
@@ -280,15 +280,19 @@ such rule" counts only when the release namespace itself can be read.
 {{- end -}}
 {{- $notes := dict -}}
 {{- $ownNs := list -}}
+{{- $named := $on -}}
+{{- $internet := and $ti.enabled $full -}}
 {{- if or $on $kept -}}
 {{-   $p := dict -}}
 {{-   with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}{{- $p = .data | default dict -}}{{- end -}}
+{{-   /* The key itself, not the switch: the rules can also stand because isolation isn't complete or the parent sign-in is off. The key wins over an entry. */ -}}
+{{-   if $kept -}}{{- $named = has $tn (include "selfservice-krateo.tenantList" (list $ $p "child-tenancy-tenants") | fromJson).tenants -}}{{- end -}}
 {{-   $ignored := list -}}
 {{-   $unreadable := 0 -}}
 {{-   range $e := splitList "," (include "selfservice-krateo.platformKey" (list $ $p "child-tenancy-ended") | trim) -}}
 {{-     $e = trim $e -}}
 {{-     if not $e -}}
-{{-     else if and $kept $uid (eq $e (printf "%s/%s" $tn $uid)) -}}
+{{-     else if and $kept (not $named) $uid (eq $e (printf "%s/%s" $tn $uid)) -}}
 {{-       $kept = false -}}
 {{-     else if or (eq $e $tn) (hasPrefix (printf "%s/" $tn) $e) -}}
 {{-       $ignored = append $ignored (trunc 200 $e) -}}
@@ -320,10 +324,10 @@ such rule" counts only when the release namespace itself can be read.
 {{- end -}}
 {{- if $kept -}}
 {{-   $_ := set $notes "krateo.io/separation" "kept" -}}
-{{-   $_ := set $notes "krateo.io/separation-end-entry" (printf "%s/%s" $tn $uid) -}}
+{{-   if $named -}}{{- $_ := set $notes "krateo.io/separation-key" "set" -}}{{- else -}}{{- $_ := set $notes "krateo.io/separation-end-entry" (printf "%s/%s" $tn $uid) -}}{{- end -}}
+{{-   if not $internet -}}{{- $_ := set $notes "krateo.io/separation-internet" "off" -}}{{- end -}}
 {{-   if $syncNp -}}{{- $_ := set $notes "krateo.io/separation-setting-off" "vcluster.sync.toHost.networkPolicies.enabled" -}}{{- end -}}
 {{- end -}}
-{{- $internet := and $ti.enabled $full -}}
 {{- $nsLabel := "vcluster.loft.sh/namespace" -}}
 {{- $platNs := concat ($tp.platformNamespaces | default list) (values (include "selfservice-krateo.incidentNamespaces" . | include "selfservice-krateo.parsed" | fromYaml) | sortAlpha) -}}
 {{- $sdc := (.Values.childKrateo.serviceDesk | default dict) -}}

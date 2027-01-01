@@ -56,7 +56,7 @@ The platform never starts a connection to a tenant: no rule admits a platform po
   (label `krateo.io/composition-id`). With tenancy off the rule doesn't exist, and that is no error: before the first rule the field is absent. After tenancy is
   switched off, the field keeps its last value and is listed in `status.unrefreshedFields`.
 - `status.tenantSeparation {state, endEntry, wouldBeTenants, message}`: `off` (no rules between tenants), `on` (the key names the platform) or `kept` (it doesn't any more and the rules
-  stay). `endEntry` is the entry for `child-tenancy-ended`; `message` also names an entry that isn't used and a setting without effect.
+  stay; or it does, but isolation isn't complete or the parent sign-in is off: no entry ends the rules then, and `endEntry` is empty). `endEntry` is the entry for `child-tenancy-ended`; `message` also names an entry that isn't used and a setting without effect.
   While `off`, `wouldBeTenants` names the namespaces with running pods that aren't the platform's own: read it before the key is written, because they count as tenants
   from then on. The service desk's namespace is named too; it counts as the platform's own when the service desk is on. A namespace without running pods isn't seen, and one that
   `child-tenancy-own-namespaces` names is still listed while the key `child-tenancy-tenants` is absent.
