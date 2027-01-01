@@ -23,6 +23,7 @@ case "$(cd "$copy" && pwd)" in "$root/chart") echo "::error::refusing to shim th
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 cp -R "$root/child-platform-profile" "$tmp/profile"
 sed -i.bak 's/CHART_VERSION/0.0.0-shim/g' "$tmp/profile/Chart.yaml"; rm -f "$tmp/profile/Chart.yaml.bak"
+[ -z "${INSTALLER_VERSION:-}" ] || set -- --set "childKrateo.installer.version=$INSTALLER_VERSION" "$@"   # hack/lib-profile.sh
 helm template child-platform-profile "$tmp/profile" "$@" -s templates/profile.yaml > "$tmp/cr.yaml"
 python3 -I - "$tmp/cr.yaml" "$copy/profile-stub.json" <<'P'
 import json, sys, yaml

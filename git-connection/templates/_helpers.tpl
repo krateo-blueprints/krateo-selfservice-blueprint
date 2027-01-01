@@ -40,6 +40,10 @@ only ever read as "not proven": it never takes away what the record says exists.
 {{- $challenge := $gh.challenge | default "" | toString -}}
 {{- $s := dict "state" "Waiting" "reason" "" "namespace" $cn "base" (printf "git-connection-%s" $cn) "observe" (list) "token" false "store" false "record" (dict) "recordName" "" "use" (dict) "typed" (dict "organization" $org "installationID" $inst "challenge" $challenge) "app" (dict) -}}
 {{- $app := (lookup "v1" "ConfigMap" $ns "git-connection-platform").data | default dict -}}
+{{/*  One bare host name, or absent (github.com). Anything else stops the render, so nothing of an existing connection changes. The value is not repeated. */}}
+{{- if and $app.serverHost (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" ($app.serverHost | toString))) -}}
+{{-   fail "key serverHost of the ConfigMap git-connection-platform must be one bare host name in lower case, for example git.example.org: no scheme, port, path, list or wildcard. Leave it out for github.com. Nothing is changed until it is corrected." -}}
+{{- end -}}
 {{- $nsObj := lookup "v1" "Namespace" "" $cn -}}
 {{- $uid := ((($nsObj | default dict).metadata | default dict).uid) | default "" -}}
 {{- if not $cn -}}

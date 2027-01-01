@@ -6,10 +6,10 @@ tests:
   - it: renders nothing by default
     asserts:
       - hasDocuments: {count: 0}
-  - it: renders one policy and one binding, fail-closed, on delete of a connection only
+  - it: renders the rule against deleting by hand, fail-closed, on delete of a connection only
     set: {gitConnections: {enabled: true}}
     asserts:
-      - hasDocuments: {count: 2}
+      - hasDocuments: {count: 4}
       - isKind: {of: ValidatingAdmissionPolicy}
         documentIndex: 0
       - isKind: {of: ValidatingAdmissionPolicyBinding}
@@ -42,3 +42,26 @@ tests:
     set: {gitConnections: {on: true}}
     asserts:
       - failedTemplate: {}
+  - it: takes only a bare host name as the Git server of the connections, on create and update of that one ConfigMap
+    set: {gitConnections: {enabled: true}}
+    asserts:
+      - isKind: {of: ValidatingAdmissionPolicy}
+        documentIndex: 2
+      - equal: {path: metadata.name, value: git-connection-server-host}
+        documentIndex: 2
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 2
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: ["v1"]
+              operations: ["CREATE", "UPDATE"]
+              resources: ["configmaps"]
+        documentIndex: 2
+      - equal: {path: 'spec.matchConditions[0].expression', value: "object.metadata.name == 'git-connection-platform'"}
+        documentIndex: 2
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 3
+      - equal: {path: 'spec.matchResources.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]', value: krateo-system}
+        documentIndex: 3

@@ -37,8 +37,8 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "name": {"type": "string", "minLength": 1},
-            "namespace": {"type": "string", "minLength": 1}
+            "name": {"type": "string", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "minLength": 1},
+            "namespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "minLength": 1}
           }
         }
       }
@@ -50,7 +50,7 @@
         "writers": {
           "type": "array",
           "minItems": 1,
-          "items": {"type": "string", "minLength": 1},
+          "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$", "minLength": 1},
           "description": "Accounts allowed to set, change or remove the account marks on a tenant namespace (templates/account-marks.yaml)."
         }
       }
@@ -63,7 +63,7 @@
       "items": {
         "type": "string",
         "minLength": 1,
-        "pattern": "^[^\\n\"\\\\]+$"
+        "pattern": "^[^\"\\\\\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]+$"
       }
     },
     "role": {
@@ -85,13 +85,15 @@
               "apiGroups": {
                 "type": "array",
                 "items": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
                 }
               },
               "resources": {
                 "type": "array",
                 "items": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
                 }
               },
               "verbs": {
@@ -99,6 +101,7 @@
                 "minItems": 1,
                 "items": {
                   "type": "string",
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
                   "not": {
                     "enum": [
                       "*",
@@ -152,7 +155,8 @@
             "memory"
           ],
           "additionalProperties": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
           }
         }
       }
@@ -165,7 +169,8 @@
           "type": "object",
           "minProperties": 1,
           "additionalProperties": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
           }
         },
         "overrides": {
@@ -235,9 +240,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "namespace": {"type": "string", "minLength": 1, "description": "Namespace of the trial ledger ConfigMap."},
-            "configMap": {"type": "string", "minLength": 1, "description": "Name of the trial ledger ConfigMap. Read by name only."},
-            "adminGroups": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "Administrator groups, exempt from the ledger, with or without the leading slash."}
+            "namespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "minLength": 1, "description": "Namespace of the trial ledger ConfigMap."},
+            "configMap": {"type": "string", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "minLength": 1, "description": "Name of the trial ledger ConfigMap. Read by name only."},
+            "adminGroups": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$", "minLength": 1}, "description": "Administrator groups, exempt from the ledger, with or without the leading slash."}
           }
         }
       }
@@ -248,14 +253,14 @@
       "additionalProperties": false,
       "properties": {
         "label": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$", "maxLength": 317},
-        "value": {"type": "string", "maxLength": 63},
+        "value": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$", "maxLength": 63},
         "guard": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "enabled": {"type": "boolean"},
-            "writerUsers": {"type": "array", "items": {"type": "string"}},
-            "writerGroups": {"type": "array", "items": {"type": "string"}}
+            "writerUsers": {"type": "array", "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}},
+            "writerGroups": {"type": "array", "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}}
           }
         }
       }
@@ -266,8 +271,8 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {"type": "boolean"},
-        "platformNamespaces": {"type": "array", "items": {"type": "string"}},
-        "namePrefix": {"type": "string"}
+        "platformNamespaces": {"type": "array", "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}},
+        "namePrefix": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}
       }
     },
     "kyvernoRbac": {

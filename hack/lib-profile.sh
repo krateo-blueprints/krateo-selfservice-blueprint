@@ -11,7 +11,10 @@ profile_chart() {
   rm -rf "$dest"; cp -R chart "$dest"
   bash hack/profile-shim.sh "$dest" "$@"
 }
+# INSTALLER_VERSION=<version> in the environment stands in for childKrateo.installer.version, here and in the stubbed profile: the checks
+# that read the pinned installer then judge a version that one platform gets through childKrateo.installer.platforms.
 profile_value() {
+  if [ "$1" = childKrateo.installer.version ] && [ -n "${INSTALLER_VERSION:-}" ]; then echo "$INSTALLER_VERSION"; return; fi
   python3 -I -c '
 import sys, yaml
 v = yaml.safe_load(open("child-platform-profile/values.yaml"))

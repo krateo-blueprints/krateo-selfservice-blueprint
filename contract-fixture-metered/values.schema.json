@@ -6,19 +6,23 @@
   "properties": {
     "image": {
       "type": "string",
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
       "title": "Image"
     },
     "collectorEndpoint": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
     },
     "usage": {
       "type": "object",
       "properties": {
         "name": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]*$"
         },
         "unit": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
         },
         "value": {
           "type": "number"

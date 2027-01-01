@@ -6,7 +6,7 @@ uninstall (helm.sh/resource-policy: keep) so removing the chart never deletes an
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: {{ .Values.namespace }}
+  name: {{ .Values.namespace | quote }}
   annotations:
     helm.sh/resource-policy: keep
   labels:

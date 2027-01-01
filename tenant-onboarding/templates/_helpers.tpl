@@ -154,7 +154,7 @@ A third source later (authn's Person object, state Blocked) is one more variable
 */ -}}
 {{- define "tenant-onboarding.noAccessVariables" -}}
 - name: ledger
-  expression: dyn(resource.Get("v1", "configmaps", {{ .Values.noAccess.ledger.namespace | toJson }}, {{ .Values.noAccess.ledger.configMap | toJson }}))
+  expression: {{ printf "dyn(resource.Get(\"v1\", \"configmaps\", %s, %s))" (.Values.noAccess.ledger.namespace | toJson) (.Values.noAccess.ledger.configMap | toJson) | quote }}
 - name: ledgered
   expression: >-
     dyn(variables.ledger).?data[?object.metadata.name.substring(0, size(object.metadata.name) - size("-clientconfig"))].orValue("") != ""

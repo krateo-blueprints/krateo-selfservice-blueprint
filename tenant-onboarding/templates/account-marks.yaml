@@ -33,7 +33,7 @@ spec:
     - name: changed
       expression: 'variables.marks.exists(k, variables.before[?k].orValue("") != variables.after[?k].orValue(""))'
     - name: writer
-      expression: 'request.userInfo.username in {{ .Values.accountMarks.writers | toJson }}'
+      expression: {{ printf "request.userInfo.username in %s" (.Values.accountMarks.writers | toJson) | quote }}
     - name: nameChanged
       expression: 'oldObject != null && variables.before[?"krateo.io/tenant-username"].orValue("") != variables.after[?"krateo.io/tenant-username"].orValue("")'
   validations:
