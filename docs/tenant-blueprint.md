@@ -50,7 +50,7 @@ names the kind under `noLongerGiven`. What runs keeps running until an administr
 Some services can only be ordered by the platform's administrators: the platform's own kinds, account blueprints, and OpenStack with its components. The form
 refuses them, and a team that already has one loses every right on it, reading too. The list is `files/never-offered.yaml` in the chart; no order can change it.
 The list also holds general names, such as `redis`, `mariadbs`, `memcacheds` and `rabbitmqs`. These names are reserved for OpenStack's components; a blueprint of your own with the same kind name can't be
-given to a team.
+given to a team: give it another kind name. The same list holds for the platform key `child-tenancy-compositions` and for the Role `tenant-onboarding` writes.
 
 ## Removing a person
 

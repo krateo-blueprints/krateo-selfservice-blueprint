@@ -24,16 +24,21 @@ if not onboarding: sys.exit("FAIL refused kinds: tenant-onboarding's list was no
 onboarding = set(re.findall(r"^    - (\S+)$", onboarding.group(1), re.M))
 
 
+chart = set(re.findall(r"^- ([a-z][-a-z0-9]*)$", (root.parent / "chart/files/never-offered.yaml").read_text(), re.M))  # the platform key child-tenancy-compositions
+
+
 def onboarding_differs(listed, there): return sorted((listed - ALLOWED_THERE) ^ there)
 
 
 if "--self-test" in sys.argv:
     if not (onboarding_differs(listed - {"nova"}, onboarding) and onboarding_differs(listed, onboarding - {"nova"}) and onboarding_differs(listed, onboarding | ALLOWED_THERE)):
         sys.exit("FAIL refused kinds: a planted difference of tenant-onboarding was not seen")
+    if not (listed ^ (chart - {"nova"})): sys.exit("FAIL refused kinds: a planted difference of chart/files/never-offered.yaml was not seen")
     less = listed - {"tenants"}
     if not (differences(less, schema, tested) and differences(listed, less, tested) and differences(listed, schema, less) and differences(set(), schema, tested)):
         sys.exit("FAIL refused kinds: a planted difference was not seen")
 wrong = differences(listed, schema, tested)
 if wrong: sys.exit("FAIL refused kinds, not the same as in files/never-offered.yaml: " + "; ".join(wrong))
 if onboarding_differs(listed, onboarding): sys.exit("FAIL refused kinds, tenant-onboarding refusedCompositionResources differs: " + ", ".join(onboarding_differs(listed, onboarding)))
-print("refused kinds: the same %d in the list, the form's rule and the unit tests; tenant-onboarding refuses them too, except selfservicekrateoes" % len(listed))
+if listed != chart: sys.exit("FAIL refused kinds, chart/files/never-offered.yaml differs: " + ", ".join(sorted(listed ^ chart)))
+print("refused kinds: the same %d in the list, the form's rule and the unit tests, and in chart/; tenant-onboarding refuses them too, except selfservicekrateoes" % len(listed))

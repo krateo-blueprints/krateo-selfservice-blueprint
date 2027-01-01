@@ -5,3 +5,4 @@
   without tenants renders as before.
 - **Namespaces of a customer's own can stay with the platform when it gets tenants.** The new platform key `child-tenancy-own-namespaces` names them exactly;
   every other namespace counts as a tenant, as before. `tenant-onboarding` now refuses the same kinds in a tenant's Role as the `tenant` chart never offers.
+  The platform key `child-tenancy-compositions` refuses them too.

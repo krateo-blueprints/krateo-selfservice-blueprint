@@ -66,4 +66,4 @@ tests:
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'child-tenancy-compositions: the platform''s own kind is not allowed in this list'
+          errorPattern: "child-tenancy-compositions, entry [0-9]+: This service can only be ordered by the platform's administrators"
