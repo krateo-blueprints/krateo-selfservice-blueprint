@@ -2,17 +2,14 @@ suite: user-layouts sign-in trigger
 templates:
   - templates/policy.yaml
   - templates/rbac.yaml
-  - templates/relabel.yaml
 release: {name: user-layouts, namespace: krateo-system}
 tests:
-  - it: at the defaults nothing of the Person trigger, the comparison or the job is rendered (planted control)
+  - it: at the defaults nothing of the Person trigger or the comparison is rendered (planted control)
     asserts:
       - hasDocuments: {count: 2}
         template: templates/policy.yaml
       - hasDocuments: {count: 6}
         template: templates/rbac.yaml
-      - hasDocuments: {count: 0}
-        template: templates/relabel.yaml
       - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [secrets]}
         template: templates/policy.yaml
         documentIndex: 0
@@ -62,32 +59,6 @@ tests:
         documentIndex: 7
       - equal: {path: rules, value: [{apiGroups: [person.authn.krateo.io], resources: [people], verbs: [get, list, watch]}]}
         documentIndex: 6
-  - it: a relabel towards the trigger that is not set is refused in mode apply
-    template: templates/policy.yaml
-    set: {relabel.mode: apply, relabel.target: person, person.namespace: people}
-    asserts:
-      - failedTemplate: {errorPattern: "relabel.mode is apply and relabel.target is not the value of trigger"}
-  - it: the job in mode report holds no right to change anything and has no admission rule
-    template: templates/relabel.yaml
-    set: {relabel.mode: report, person.namespace: people}
-    asserts:
-      - containsDocument: {kind: Job, apiVersion: batch/v1, any: true}
-        documentSelector: {path: kind, value: Job}
-      - equal: {path: "rules[0].verbs", value: [get, list]}
-        documentIndex: 1
-      - hasDocuments: {count: 7}
-  - it: the job in mode apply comes with the admission rule that leaves it the trigger labels only
-    template: templates/relabel.yaml
-    set: {trigger: person, relabel.mode: apply, person.namespace: people}
-    asserts:
-      - equal: {path: spec.failurePolicy, value: Fail}
-        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
-      - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: ["*"]}
-        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
-      - equal: {path: "spec.matchConditions[0].expression", value: 'request.userInfo.username == "system:serviceaccount:krateo-system:krateo-user-layouts-relabel"'}
-        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
-      - equal: {path: "spec.validationActions", value: [Deny]}
-        documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
   - it: with every setting in place the Person trigger renders (planted control of the refusals below)
     template: templates/policy.yaml
     set: {trigger: person, person.namespace: people}

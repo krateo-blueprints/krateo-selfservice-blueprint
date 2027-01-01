@@ -25,11 +25,11 @@ noAccess:
       - admins
 
 # What starts the policies: "secret" (the default) = the session Secret a sign-in writes; "person" = authn's Person object, with which
-# the policies need fewer rights. Change it only as docs/sign-in-trigger.md says: existing objects must be relabelled, or they are never updated
-# again. Nothing is deleted by a change, in either direction.
+# the policies need fewer rights. Objects that exist already stay as they are and are no longer updated after a change:
+# read docs/sign-in-trigger.md first. Nothing is deleted by a change, in either direction.
 trigger: secret
 
-# Where the Person objects are. Needed by trigger person, by the comparison and by a relabel towards person. The render then also reads, on a
+# Where the Person objects are. Needed by trigger person and by the comparison. The render then also reads, on a
 # real cluster, authn's Person definition and its settings, and stops with a clear sentence when one is missing.
 person:
   # authn's own value people.namespace.
@@ -39,19 +39,10 @@ person:
   authnConfigMap: authn
 
 # Two more policies, one per trigger, that change no layout: each records what it would do, one ConfigMap per person, in a namespace of
-# its own. relabel.mode report compares the records. Off again, the policies and the namespace are removed.
+# its own. docs/sign-in-trigger.md says how to read them. Off again, the policies and the namespace are removed.
 compare:
   enabled: false
   namespace: krateo-layouts-compare
-
-# A one-off Job that points the existing objects at the other trigger. It changes the trigger labels only and can't delete anything.
-relabel:
-  # "off" | "report" (writes nothing; also reads the comparison) | "apply" (only towards the trigger that is set above)
-  mode: "off"
-  target: person
-  # Raise it to run the same setting again.
-  run: 1
-  image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 
 kyvernoRbac:
   # Kyverno 1.19.2 reports a GeneratingPolicy ready only if its REPORTS controller can get, list and

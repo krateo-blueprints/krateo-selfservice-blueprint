@@ -50,50 +50,51 @@ A missing Person object means "unknown", not "gone": a write may have failed and
 restore is under way. Nothing generated is deleted or changed because of it; only nothing new is created until the object is there.
 
 A Person object that was deleted and made again, by a restore for example, has another uid. Kyverno then no longer updates what it generated from the
-earlier one, and reports nothing: an edited quota doesn't arrive, and the mark of a deleted account isn't written. So after a restore of the people
-namespace, when authn has logged `people reconcile done`, run the job once in both charts: `relabel.target: person`, `relabel.mode: apply` and a
-higher `relabel.run`. Then set `relabel.mode: "off"`.
+earlier one, and reports nothing: an edited quota doesn't arrive there. Nothing is deleted. Kyverno lets nobody else change the labels that name the
+trigger, so this can't be repaired on the existing objects: with `person`, restore the people namespace only when it can't be avoided.
 
 Restore the session Secrets too, or before the Person objects: the layouts' clean-up removes the saved layout of a person whose Person object
 exists and whose session Secret doesn't. That is so with both triggers.
 
-## Change from `secret` to `person`
+## Objects that exist already
 
-Kyverno updates an object it generated only while the label `generate.kyverno.io/trigger-uid` names today's trigger. So existing objects must be
-relabelled after the change, or they are never updated again. Do each step in both charts.
+Kyverno updates an object it generated only while the label `generate.kyverno.io/trigger-uid` names today's trigger, and from Kyverno 1.19.2
+on only Kyverno itself may change that label. So after a change of `trigger`, in either direction:
 
-1. **Compare.** Wait until authn has logged `people reconcile done`. Set `person.namespace`, `compare.enabled: true` and `relabel.mode: report`.
-   Two more policies record what each trigger would do, one ConfigMap per person, in `compare.namespace`. They change no tenant namespace and no
-   layout. When the records are there, raise `relabel.run` and read the log of the Job `...-relabel-report-...`.
-2. **Read the result.** `EXPLAINED` lines are the intended differences listed above. Continue only with `0 UNEXPLAINED` and `0 failed`, and with every
-   `LEFT` line understood: that object will not follow.
-3. **Change.** Set `trigger: person` and `compare.enabled: false`. `relabel.mode: apply` may be set in the same step.
-4. **Check.** The Job's last line says how many objects it changed. Run it again with a higher `relabel.run`: it must find `0 changed`.
-   Then set `relabel.mode: "off"`.
-5. **Rights, last.** When no other policy on the cluster starts from a Secret or reads one, set `kyvernoRbac.backgroundControllerSecretRead: false` and
-   `kyvernoRbac.reportsControllerSecretRead: false`, and restart both Kyverno controllers.
+- nothing is deleted, and nobody loses an area or a layout;
+- tenant namespaces and layouts that exist stay as they are and are **no longer updated**: a changed quota, role or annotation doesn't arrive there;
+- only what is created afterwards follows the new trigger.
 
-### What the job may do
+Use `person` on a platform that has no tenant namespaces yet. Where there are some, leave `secret`. If `trigger` was changed there by mistake, set it back:
+what was generated before the change is updated again at the person's next sign-in, as long as their session Secret is still the same object.
 
-It changes the six labels `generate.kyverno.io/trigger-*`, and only where the policy name, the old trigger and the username name exactly one
-new trigger. Kubernetes lets an account change a Role's labels only if it holds the rights in that Role, so the job's account holds them while the
-mode is `apply`. An admission policy that comes with it refuses everything but a change of those labels, deletes included.
+## Turn `person` on
 
-Helm creates that admission policy after the Job. So before its first change the job asks for a change that must be refused (a dry run), until the policy
-has refused it five times in a row. If that hasn't happened after two minutes it ends with code 2 and has changed nothing: raise `relabel.run`.
+Do each step in both charts.
 
-The job's log names tenant namespaces, and so usernames. It goes wherever the cluster's logs go.
+1. Install authn's definitions, then authn with the values above, and wait until it has logged `people reconcile done`.
+2. If Kyverno was started before authn's definitions were installed, restart its background controller. It learns new kinds only when it starts; until
+   then it sees people who sign in, but not those who were there before.
+3. Set `person.namespace` and `trigger: person`.
+4. **Rights, last.** When no other policy on the cluster starts from a Secret or reads one, set `kyvernoRbac.backgroundControllerSecretRead: false` and
+   `kyvernoRbac.reportsControllerSecretRead: false` in both charts, and restart both Kyverno controllers.
 
-`NO LABEL person-...` names a Person object without the label `authn.krateo.io/username-label`. The policies never see such a person, a retired
-one included. The job then ends with code 1.
+If a setting is missing, the render stops and names it. Installed through core-provider, the composition's condition `ChartRenderable` says only which
+template refused; the sentence itself is in the output of `helm template` or `helm upgrade --dry-run=server` with the same values.
 
-The comparison's records name usernames too. They live in `compare.namespace`, which each chart creates for itself: give the two charts two different
-namespaces (the defaults are), because Helm refuses one that another release owns. With `compare.enabled: false` the namespace is removed, and the records with it.
+## Compare the two triggers
 
-## Way back
+`compare.enabled: true` with `person.namespace` adds two policies that record what each trigger would do, one ConfigMap per person and trigger, in
+`compare.namespace`. They change no tenant namespace and no layout. The records are named `secret-...` and `person-...` with the same ending for the same
+person, and carry the label `krateo.io/trigger-compare`. This lists the people whose two records differ, or who have only one:
 
-Set the Secret rights to `true` again, then `trigger: secret` with `relabel.target: secret` and `relabel.mode: apply`. Leave `person.namespace` set until the
-job is done, so that the layouts' clean-up knows both triggers. The session Secrets were never touched.
+```sh
+kubectl get configmaps -n krateo-onboarding-compare -l krateo.io/trigger-compare -o json | jq -r '
+  .items | group_by(.metadata.name | sub("^(secret|person)-"; ""))[]
+  | select(length != 2 or .[0].data != .[1].data)
+  | map(.metadata.labels["krateo.io/trigger-compare"] + ": " + (.data | tojson)) | join("\n") + "\n"'
+```
 
-Towards `secret` the job's account may `get` every Secret in `krateo-system` by name, because it needs the uid of each session Secret (it asks for nothing
-else). Set `relabel.mode: "off"` at once when the job has ended: that removes the account and its rights.
+A difference is expected where "What is different with `person`" names it; `reason` says which rule it was. The records name usernames. Each chart creates
+its own namespace for them: give the two charts two different ones (the defaults are), because Helm refuses one that another release owns. With
+`compare.enabled: false` the namespace is removed, and the records with it.

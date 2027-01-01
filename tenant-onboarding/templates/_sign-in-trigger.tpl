@@ -1,12 +1,12 @@
 {{- /*
 What starts the policies of this chart: the session Secret of a sign-in (trigger: secret, the default) or authn's Person object
-(trigger: person). THE SAME FILE stands in tenant-onboarding and user-layouts, and so does files/relabel.py
+(trigger: person). THE SAME FILE stands in tenant-onboarding and user-layouts
 (hack/check-sign-in-trigger-copies.sh compares them). See docs/sign-in-trigger.md.
 */ -}}
 
-{{- /* "true" when anything of this release reads Person objects: the trigger, the comparison, or the relabel job towards Person. */ -}}
+{{- /* "true" when anything of this release reads Person objects: the trigger or the comparison. */ -}}
 {{- define "sign-in-trigger.usesPerson" -}}
-{{- if or (eq .Values.trigger "person") .Values.compare.enabled (and (ne .Values.relabel.mode "off") (eq .Values.relabel.target "person")) -}}true{{- end -}}
+{{- if or (eq .Values.trigger "person") .Values.compare.enabled -}}true{{- end -}}
 {{- end -}}
 
 {{- /* The policies to render: the one that writes, then, while the comparison is on, one per trigger that only records what it would do. */ -}}
@@ -24,19 +24,14 @@ Refuses a setting that would leave people out without a word. The first part loo
 bites on a real install and never under `helm template` (there kube-system is not found, and nothing can be checked).
 */ -}}
 {{- define "sign-in-trigger.check" -}}
-{{- range $k := list "trigger" "person" "compare" "relabel" }}
+{{- range $k := list "trigger" "person" "compare" }}
 {{- if not (hasKey $.Values $k) }}{{ fail (printf "%s is required (the chart's values.yaml sets it; an override must not remove it)" $k) }}{{ end }}
 {{- end }}
 {{- if not (has .Values.trigger (list "secret" "person")) }}{{ fail "trigger must be \"secret\" or \"person\"" }}{{ end }}
-{{- if not (has (toString .Values.relabel.mode) (list "off" "report" "apply")) }}{{ fail "relabel.mode must be \"off\", \"report\" or \"apply\" (with the quotes: a bare off is read as false)" }}{{ end }}
-{{- if not (has .Values.relabel.target (list "secret" "person")) }}{{ fail "relabel.target must be \"secret\" or \"person\"" }}{{ end }}
-{{- if and (eq .Values.relabel.mode "apply") (ne .Values.relabel.target .Values.trigger) }}
-{{- fail "relabel.mode is apply and relabel.target is not the value of trigger: the policy would stop updating every object the job changes. Set trigger first, or use report. Nothing was changed." }}
-{{- end }}
 {{- if include "sign-in-trigger.usesPerson" . }}
 {{- $p := .Values.person }}
 {{- range $k := list "namespace" "authnNamespace" "authnConfigMap" }}
-{{- if not (index $p $k) }}{{ fail (printf "person.%s is required by trigger person, compare.enabled and a relabel towards person. Nothing was changed." $k) }}{{ end }}
+{{- if not (index $p $k) }}{{ fail (printf "person.%s is required by trigger person and compare.enabled. Nothing was changed." $k) }}{{ end }}
 {{- end }}
 {{- if lookup "v1" "Namespace" "" "kube-system" }}
 {{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "people.person.authn.krateo.io" }}
@@ -144,172 +139,6 @@ subjects:
   - kind: ServiceAccount
     name: {{ .Values.kyvernoRbac.backgroundControllerServiceAccount.name }}
     namespace: {{ .Values.kyvernoRbac.backgroundControllerServiceAccount.namespace }}
-{{- end }}
-{{- end }}
-{{- end -}}
-
-{{- /*
-The relabel job (relabel.mode): see files/relabel.py. Nothing is rendered while it is off.
-(dict "ctx" . "prefix" <name prefix> "objects" "areas"|"layouts" "policies" <names> "namespace" <"" = cluster-wide> "read" <rules> "write" <rules>)
-"write" is granted in mode apply only. Kubernetes lets an account change a Role, even only its labels, if it holds every right in that
-Role: "write" therefore carries those rights too. So that the job can use none of them, an admission policy comes with it: whatever its
-account holds, it may only change the trigger labels of an object; every other change, every create and every delete is refused.
-Helm creates kinds it doesn't know, this one included, after the Job: the program waits until the policy answers before it writes.
-*/ -}}
-{{- define "sign-in-trigger.relabelJob" -}}
-{{- $a := . }}
-{{- with .ctx }}
-{{- if ne .Values.relabel.mode "off" }}
-{{- $r := .Values.relabel }}
-{{- $script := .Files.Get "files/relabel.py" }}
-{{- $sa := printf "%s-relabel" $a.prefix }}
-{{- $compare := and .Values.compare.enabled (eq $r.mode "report") }}
-{{- $rules := $a.read }}
-{{- if eq $r.mode "apply" }}{{ $rules = concat $a.read $a.write }}{{ end }}
-{{- $grants := list (dict "name" $sa "namespace" $a.namespace "rules" $rules) }}
-{{- if eq $r.target "person" }}
-{{- $grants = append $grants (dict "name" (printf "%s-people" $sa) "namespace" .Values.person.namespace "rules" (list (dict "apiGroups" (list "person.authn.krateo.io") "resources" (list "people") "verbs" (list "get" "list")))) }}
-{{- else }}
-{{- /* The way back needs the uid of each session Secret, by name. */}}
-{{- $grants = append $grants (dict "name" (printf "%s-sessions" $sa) "namespace" "krateo-system" "rules" (list (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "get")))) }}
-{{- end }}
-{{- if $compare }}
-{{- $grants = append $grants (dict "name" (printf "%s-compare" $sa) "namespace" .Values.compare.namespace "rules" (list (dict "apiGroups" (list "") "resources" (list "configmaps") "verbs" (list "get" "list")))) }}
-{{- end }}
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: {{ $sa }}
-  namespace: {{ .Release.Namespace }}
-{{- range $g := $grants }}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: {{ ternary "Role" "ClusterRole" (ne $g.namespace "") }}
-metadata:
-  name: {{ $g.name }}
-  {{- with $g.namespace }}
-  namespace: {{ . }}
-  {{- end }}
-rules:
-{{- range $g.rules }}
-  - {{ toJson . }}
-{{- end }}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: {{ ternary "RoleBinding" "ClusterRoleBinding" (ne $g.namespace "") }}
-metadata:
-  name: {{ $g.name }}
-  {{- with $g.namespace }}
-  namespace: {{ . }}
-  {{- end }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: {{ ternary "Role" "ClusterRole" (ne $g.namespace "") }}
-  name: {{ $g.name }}
-subjects:
-  - kind: ServiceAccount
-    name: {{ $sa }}
-    namespace: {{ $.ctx.Release.Namespace }}
-{{- end }}
-{{- if eq $r.mode "apply" }}
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: {{ $sa }}
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: ["*"]
-        apiVersions: ["*"]
-        operations: ["*"]
-        resources: ["*/*"]
-  matchConditions:
-    - name: the-relabel-job
-      expression: request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace $sa | quote }}
-  validations:
-    - expression: request.operation == "UPDATE"
-      message: "the relabel job only changes existing objects"
-    - expression: >-
-        request.operation != "UPDATE" ||
-        (object.all(k, k == "metadata" || (k in oldObject && object[k] == oldObject[k])) && oldObject.all(k, k in object) &&
-         object.metadata.?annotations == oldObject.metadata.?annotations && object.metadata.?finalizers == oldObject.metadata.?finalizers &&
-         object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences)
-      message: "the relabel job changes labels only"
-    - expression: >-
-        request.operation != "UPDATE" ||
-        (object.metadata.?labels.orValue({}).all(k, k.startsWith("generate.kyverno.io/trigger-") ||
-           oldObject.metadata.?labels[?k] == object.metadata.?labels[?k]) &&
-         oldObject.metadata.?labels.orValue({}).all(k, k.startsWith("generate.kyverno.io/trigger-") ||
-           oldObject.metadata.?labels[?k] == object.metadata.?labels[?k]))
-      message: "the relabel job changes the labels generate.kyverno.io/trigger-* only"
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: {{ $sa }}
-spec:
-  policyName: {{ $sa }}
-  validationActions: ["Deny"]
-{{- end }}
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ $sa }}
-  namespace: {{ .Release.Namespace }}
-data:
-  relabel.py: |
-{{ $script | indent 4 }}
----
-apiVersion: batch/v1
-kind: Job
-metadata:
-  # A Job can't be changed: a new setting, a new program or a higher relabel.run is a new Job.
-  name: {{ $sa }}-{{ $r.mode }}-{{ list $r .Values.person .Values.compare $script | toJson | sha256sum | trunc 8 }}
-  namespace: {{ .Release.Namespace }}
-spec:
-  backoffLimit: 0
-  activeDeadlineSeconds: 1800
-  template:
-    spec:
-      restartPolicy: Never
-      serviceAccountName: {{ $sa }}
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        seccompProfile: { type: RuntimeDefault }
-      containers:
-        - name: relabel
-          image: {{ $r.image | quote }}
-          command: ["python3", "/scripts/relabel.py"]
-          env:
-            - { name: HOME, value: /tmp }
-            - { name: PYTHONUNBUFFERED, value: "1" }
-            - { name: MODE, value: {{ $r.mode | quote }} }
-            - { name: TARGET, value: {{ $r.target | quote }} }
-            - { name: OBJECTS, value: {{ $a.objects | quote }} }
-            - { name: POLICIES, value: {{ join "," $a.policies | quote }} }
-            - { name: LAYOUTS_NAMESPACE, value: {{ $a.namespace | quote }} }
-            - { name: PEOPLE_NAMESPACE, value: {{ .Values.person.namespace | quote }} }
-            - { name: COMPARE_NAMESPACE, value: {{ ternary .Values.compare.namespace "" $compare | quote }} }
-          resources:
-            requests: { cpu: 50m, memory: 128Mi }
-            limits: { memory: 512Mi }
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: { drop: ["ALL"] }
-          volumeMounts:
-            - { name: scripts, mountPath: /scripts }
-            - { name: tmp, mountPath: /tmp }
-      volumes:
-        - name: scripts
-          configMap: { name: {{ $sa }} }
-        - name: tmp
-          emptyDir: {}
 {{- end }}
 {{- end }}
 {{- end -}}
