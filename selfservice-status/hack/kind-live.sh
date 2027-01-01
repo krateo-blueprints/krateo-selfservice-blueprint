@@ -27,10 +27,10 @@
 #      carries krateo.io/composition-id = the composition's uid, and a real Ready condition.
 #   4. Transitions through snowplow /call and through the composition's status.health: no pods, then all Ready,
 #      then one NotReady, then Ready again, with ready:true only when all three are Ready.
-#   5. The CRD core-provider generates for the fixture lists all twelve status fields of the component entry file
+#   5. The CRD core-provider generates for the fixture lists all thirteen status fields of the component entry file
 #      (selfservice-status/component-entry), each with the type or schema type the file gives; a copy of the file with a
 #      schema or a type removed must be reported.
-#   6. In the ready phase the composition's status carries every one of the twelve fields with the value the fixture implies
+#   6. In the ready phase the composition's status carries every one of the thirteen fields with the value the fixture implies
 #      (the route's hostname and annotations, the labelled pods, a child-access state ConfigMap); none goes unchecked.
 #   7'. (tenancy rows) Without the host rule of tenancy: ApiResolved=True, no status.tenantIsolation, Ready. With the rule: the field is filled.
 #      With the rule removed again: ApiResolved stays True; what becomes of the field is printed.
@@ -380,6 +380,7 @@ metadata:
     krateo.io/trial-expires-at: "2099-01-01T00:00:00Z"
     krateo.io/assistant: "Off"
     krateo.io/assistant-reason: "switched off in the tenant's own settings"
+    krateo.io/git-login: "handed over"
 spec:
   hostnames: ["{{ .Values.instanceName }}.example.test"]
   rules:
@@ -417,12 +418,12 @@ spec:
 EOF
 K -n "$ns" rollout status deploy/fixture-repo --timeout=3m
 
-log "fixture CompositionDefinition: apiRef selfservice-status, and all twelve statusDataTemplate entries exactly as the component entry file gives them"
-# The entries are lifted from the component entry file the installer carries, not retyped: all twelve, so the live run is what the installer
+log "fixture CompositionDefinition: apiRef selfservice-status, and all thirteen statusDataTemplate entries exactly as the component entry file gives them"
+# The entries are lifted from the component entry file the installer carries, not retyped: all thirteen, so the live run is what the installer
 # registers. Only statusDataTemplate is taken; the fixture's apiRef names the RESTAction installed in its own namespace.
 yq '{"statusDataTemplate": .statusDataTemplate}' \
   "$here/component-entry/selfservice-krateo.component-entry.yaml" > "$work/entry.yaml"
-[ "$(yq '.statusDataTemplate | length' "$work/entry.yaml")" = 12 ] || fail "selfservice-status/component-entry/selfservice-krateo.component-entry.yaml does not hold twelve statusDataTemplate entries"
+[ "$(yq '.statusDataTemplate | length' "$work/entry.yaml")" = 13 ] || fail "selfservice-status/component-entry/selfservice-krateo.component-entry.yaml does not hold thirteen statusDataTemplate entries"
 yq -o=json '.' "$work/entry.yaml" > "$work/entry.json"
 jq -n --argjson e "$(cat "$work/entry.json")" --arg ns "$ns" '{
   apiVersion: "core.krateo.io/v1alpha1", kind: "CompositionDefinition",
@@ -437,7 +438,7 @@ crd_kind="$(K get crd -o json | jq -r '.items[] | select(.spec.group == "composi
 [ -n "$crd_kind" ] || fail "no ChildReadinessFixture CRD generated"
 
 # ---------------------------------------------------------------------------------------------------------------
-log "5. the generated CRD lists the twelve status fields of the component entry file with the file's types"
+log "5. the generated CRD lists the thirteen status fields of the component entry file with the file's types"
 # For each entry: the type is the entry's `type`, else its schema's type; an object schema's property names and an array schema's item
 # type must match too. Printed one line per mismatch; nothing printed means the CRD is what the file says.
 entry_vs_crd() { # <entry.json> <status.properties of the CRD, json>
@@ -453,8 +454,8 @@ entry_vs_crd() { # <entry.json> <status.properties of the CRD, json>
 }
 crd_props="$(K get crd "$crd_kind.composition.krateo.io" -o json | jq -c '[.spec.versions[] | select(.served)] | first | .schema.openAPIV3Schema.properties.status.properties')"
 echo "$crd_props" | jq -c 'to_entries | map({(.key): .value.type}) | add'
-check "5. the CRD has every one of the twelve fields, typed as the entry file says" "$(entry_vs_crd "$work/entry.json" "$crd_props")" ""
-check "5. the twelve forPaths of the file are all in the CRD's status" \
+check "5. the CRD has every one of the thirteen fields, typed as the entry file says" "$(entry_vs_crd "$work/entry.json" "$crd_props")" ""
+check "5. the thirteen forPaths of the file are all in the CRD's status" \
   "$(jq -nr --slurpfile e "$work/entry.json" --argjson c "$crd_props" '[$e[0].statusDataTemplate[].forPath | select($c[.] == null)] | length')" 0
 jq '(.statusDataTemplate[] | select(.forPath == "health")) |= del(.schema)' "$work/entry.json" > "$work/entry-planted-schema.json"
 check "5. planted control: the entry file with the schema of health removed is reported" \
@@ -717,19 +718,27 @@ if poll "T2. with the host rule: status.tenantIsolation is filled, ok" 300 isola
 settle
 row "T2. with the host rule: ApiResolved=True" "$(api_resolved)" True
 
-log "6. all twelve status fields of the component entry file, in the ready phase"
-all_filled() { comp | jq -e '.status | (.url // "") != "" and (.plan // "") != "" and (.expiresAt // "") != "" and (.assistant // "") != "" and (.assistantReason // "") != ""
+log "6. all thirteen status fields of the component entry file, in the ready phase"
+all_filled() { comp | jq -e '.status | (.url // "") != "" and (.plan // "") != "" and (.expiresAt // "") != "" and (.assistant // "") != "" and (.assistantReason // "") != "" and (.gitLogin // "") != ""
   and ((.runningImages // []) | length) > 0 and ((.runningImagesByComposition // []) | length) > 0 and (.childPlatform | type) == "object" and (.childAccess | type) == "object" and (.tenantIsolation | type) == "object"' >/dev/null; }
-poll "6. the composition's status carries url, plan, expiresAt, assistant, assistantReason, runningImages, runningImagesByComposition, childPlatform, childAccess and tenantIsolation" 600 all_filled
+poll "6. the composition's status carries url, plan, expiresAt, assistant, assistantReason, gitLogin, runningImages, runningImagesByComposition, childPlatform, childAccess and tenantIsolation" 600 all_filled
 # keys sorted: the API server does not keep the order a controller wrote
 st() { comp | jq -cS ".status | $1"; }
-echo "status of the twelve fields:"
-for f in url plan expiresAt assistant assistantReason health runningImages runningImagesByComposition childPlatform childAccess console tenantIsolation; do echo "  status.$f = $(st ".$f")"; done
+echo "status of the thirteen fields:"
+for f in url plan expiresAt assistant assistantReason gitLogin health runningImages runningImagesByComposition childPlatform childAccess console tenantIsolation; do echo "  status.$f = $(st ".$f")"; done
 check "6. status.url is the route's hostname"                 "$(st .url)" '"https://ci-child.example.test"'
 check "6. status.plan is the route's krateo.io/plan"          "$(st .plan)" '"trial"'
 check "6. status.expiresAt is the route's trial-expires-at"   "$(st .expiresAt)" '"2099-01-01T00:00:00Z"'
 check "6. status.assistant is the route's krateo.io/assistant" "$(st .assistant)" '"Off"'
 check "6. status.assistantReason is the route's reason"       "$(st .assistantReason)" "\"switched off in the tenant's own settings\""
+check "6. status.gitLogin is the route's krateo.io/git-login"  "$(st .gitLogin)" '"handed over"'
+# The same expression on the live route with and without the annotation, judged by snowplow: a platform that hands out no login says nothing.
+git_login_of() { # <jq edit of the portal stage>
+  stages | jq -c "{api: {portal: (.portal | $1)}}" > "$work/git-login.json"
+  sp_jq "$(jq -r '.statusDataTemplate[] | select(.forPath == "gitLogin") | .expression | ltrimstr("${") | rtrimstr("}")' "$work/entry.json")" "$work/git-login.json"
+}
+check "6. gitLogin's expression on the live route gives the annotation" "$(git_login_of .)" '"handed over"'
+check "6. gitLogin's expression is empty for a route without the annotation" "$(git_login_of 'del(.items[0].metadata.annotations["krateo.io/git-login"])')" '""'
 check "6. status.health is {} (or absent) while ready"        "$(st '(.health // {}) | . == {}')" true
 check "6. status.runningImages are image digests of the live pods" \
   "$(st '(.runningImages | length > 0) and (.runningImages | all(test("sha256:[a-f0-9]{64}$")))')" true
@@ -748,6 +757,7 @@ check "6. control for it: the real status passes the same test" \
   "$(comp | jq -e '.status | (.childAccess | type) == "object" and (.tenantIsolation | type) == "object"' >/dev/null && echo filled || echo missing)" filled
 check "6. planted control: the status without tenantIsolation is not all filled" \
   "$(comp | jq 'del(.status.tenantIsolation)' | jq -e '.status | (.childAccess | type) == "object" and (.tenantIsolation | type) == "object"' >/dev/null && echo filled || echo missing)" missing
+check "6. planted control: a wrong text is refused (status.gitLogin is not own Git connection)" "$(st '.gitLogin == "own Git connection"')" false
 check "6. planted control: a wrong expectation is refused (status.plan is not standard)" "$(st '.plan == "standard"')" false
 
 log "tenancy rows: the host rule is removed"
