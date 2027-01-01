@@ -21,6 +21,7 @@ SCHEME = {
     "v1/ConfigMap": {"gvr": {"version": "v1", "resource": "configmaps"}, "namespaced": True},
     "v1/Secret": {"gvr": {"version": "v1", "resource": "secrets"}, "namespaced": True},
     "v1/Namespace": {"gvr": {"version": "v1", "resource": "namespaces"}, "namespaced": False},
+    "networking.k8s.io/v1/NetworkPolicy": {"gvr": {"group": "networking.k8s.io", "version": "v1", "resource": "networkpolicies"}, "namespaced": True},
     "v1/PersistentVolumeClaim": {"gvr": {"version": "v1", "resource": "persistentvolumeclaims"}, "namespaced": True},
     "storage.k8s.io/v1/StorageClass": {"gvr": {"group": "storage.k8s.io", "version": "v1", "resource": "storageclasses"}, "namespaced": False},
     "apiextensions.k8s.io/v1/CustomResourceDefinition": {"gvr": {"group": "apiextensions.k8s.io", "version": "v1", "resource": "customresourcedefinitions"}, "namespaced": False},

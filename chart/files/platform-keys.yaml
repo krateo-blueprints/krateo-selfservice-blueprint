@@ -31,6 +31,7 @@ keys:
   underlay-mtu: {type: integer}
   child-tenancy-tenants: {type: string}
   child-tenancy-compositions: {type: string}
+  child-tenancy-ended: {type: string}
   postgres-image: {type: string}
   registry-pull-secret: {type: object-name}
   registry-pull-secret-key: {type: string}

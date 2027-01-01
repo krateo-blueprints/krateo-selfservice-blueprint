@@ -164,8 +164,9 @@ spec:
       filter: |
         def agreed($a): ([.[] | .metadata.annotations[$a] // ""] | unique) | if length == 1 then .[0] else "" end;
         ([.tenantPolicy.items[]? | select((.metadata.name // "") | endswith("-tenant-isolation-tenants"))]) as $rules
-        | if ($rules | length) == 0 then { on: false, list: [], labelKey: "", labelValue: "" }
-          else { on: true,
+        | if ($rules | length) == 0 then { on: false, read: ((.tenantPolicy.items | type) == "array"), list: {{ .Values.platformNamespaces | default list | toJson }}, labelKey: "", labelValue: "" }
+          else { on: true, read: true,
+                 notes: ([$rules[] | (.metadata.annotations // {}) | with_entries(select(.key | startswith("krateo.io/separation")))] | add // {}),
                  labelKey: ($rules | agreed("krateo.io/mark-label-key")),
                  labelValue: ($rules | agreed("krateo.io/mark-label-value")),
                  list: ([$rules[] | [.spec.podSelector.matchExpressions[]? | select(.key == "vcluster.loft.sh/namespace" and .operator == "NotIn") | .values[]?] | unique]

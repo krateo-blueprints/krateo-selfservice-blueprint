@@ -188,6 +188,8 @@ administrative, and the control plane restarts once. Switching the key off later
 
 ### Switching it off: the reverse order
 
-1. Remove the key from `child-tenancy-tenants`. The network rules and the tenants' group go away together.
-2. Then set `tenantNetworkIsolation.enabled: false` in `tenant-onboarding` (the generated own-namespace rules stay until their namespaces go; nothing selects them any more).
-3. Last, if no other platform needs it, the `tenant-admission` version: the label rules act on every platform that installs it, with or without the key.
+1. Take the platform out of `child-tenancy-tenants` (an empty value is fine). The tenants' group and onboarding go; the network rules between the tenants stay, and
+   `status.tenantSeparation` says `kept`.
+2. When the tenants' workloads are gone, copy `status.tenantSeparation.endEntry` into the platform key `child-tenancy-ended`. The status then says `off`.
+3. Then set `tenantNetworkIsolation.enabled: false` in `tenant-onboarding` (the generated own-namespace rules stay until their namespaces go; nothing selects them any more).
+4. Last, if no other platform needs it, the `tenant-admission` version: the label rules act on every platform that installs it, with or without the key.

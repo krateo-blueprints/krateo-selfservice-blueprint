@@ -1,0 +1,1783 @@
+# The rules between the tenants stay until their separation is ended (platform keys child-tenancy-tenants and child-tenancy-ended).
+suite: separation of the tenants, a platform that never had tenants renders one rule for every pod
+templates:
+  - templates/networkpolicy.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: false
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: 0.3.940
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    networking.k8s.io/v1/NetworkPolicy:
+      gvr:
+        group: networking.k8s.io
+        version: v1
+        resource: networkpolicies
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations:
+          krateo.io/tenant-username: owner-one
+          krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+          krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+        uid: 77777777-3f1e-4c1c-9c55-6f7a8b9c0d1e
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: groupmemberships.identity.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    properties:
+                      username:
+                        type: string
+                      group:
+                        type: string
+                      identityProvider:
+                        type: string
+                      expectedUserId:
+                        type: string
+                      accountId:
+                        type: string
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: unrelated
+        namespace: elsewhere
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: selfservice-platform
+        namespace: krateo-system
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+        child-tenancy-tenants: ""
+tests:
+  - it: one rule for every pod
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation
+    asserts:
+      - equal:
+          path: spec.podSelector
+          value: {}
+  - it: without the rule of the tenants
+    template: templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments:
+          count: 3
+---
+suite: separation of the tenants, the rule of another instance keeps nothing
+templates:
+  - templates/networkpolicy.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: false
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: 0.3.940
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    networking.k8s.io/v1/NetworkPolicy:
+      gvr:
+        group: networking.k8s.io
+        version: v1
+        resource: networkpolicies
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations:
+          krateo.io/tenant-username: owner-one
+          krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+          krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+        uid: 77777777-3f1e-4c1c-9c55-6f7a8b9c0d1e
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: groupmemberships.identity.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    properties:
+                      username:
+                        type: string
+                      group:
+                        type: string
+                      identityProvider:
+                        type: string
+                      expectedUserId:
+                        type: string
+                      accountId:
+                        type: string
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: unrelated
+        namespace: elsewhere
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: selfservice-platform
+        namespace: krateo-system
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+        child-tenancy-tenants: ""
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: other-tenant-isolation-tenants
+        namespace: tenant-alpha
+        uid: 5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+      spec:
+        podSelector: {}
+tests:
+  - it: one rule for every pod, with another instance beside it
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation
+    asserts:
+      - equal:
+          path: spec.podSelector
+          value: {}
+---
+suite: separation of the tenants, the key is empty and the rules stand
+templates:
+  - templates/networkpolicy.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: false
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: 0.3.940
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    networking.k8s.io/v1/NetworkPolicy:
+      gvr:
+        group: networking.k8s.io
+        version: v1
+        resource: networkpolicies
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations:
+          krateo.io/tenant-username: owner-one
+          krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+          krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+        uid: 77777777-3f1e-4c1c-9c55-6f7a8b9c0d1e
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: groupmemberships.identity.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    properties:
+                      username:
+                        type: string
+                      group:
+                        type: string
+                      identityProvider:
+                        type: string
+                      expectedUserId:
+                        type: string
+                      accountId:
+                        type: string
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: unrelated
+        namespace: elsewhere
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: selfservice-platform
+        namespace: krateo-system
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+        child-tenancy-tenants: ""
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: dev-tenant-isolation-tenants
+        namespace: tenant-alpha
+        uid: 5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+      spec:
+        podSelector: {}
+tests:
+  - it: the platform rule still selects the platform only
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation
+    asserts:
+      - equal:
+          path: spec.podSelector.matchExpressions[0].operator
+          value: In
+  - it: the rule of the tenants stands, says so and names the entry that ends it
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation-tenants
+    asserts:
+      - equal:
+          path: metadata.annotations["krateo.io/separation"]
+          value: kept
+      - equal:
+          path: metadata.annotations["krateo.io/separation-end-entry"]
+          value: alpha.dev/5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+      - notExists:
+          path: metadata.annotations["krateo.io/separation-ignored-entries"]
+      - notExists:
+          path: metadata.annotations["krateo.io/separation-setting-off"]
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+---
+suite: separation of the tenants, the key is empty and the rules stand, with the assistants
+templates:
+  - templates/networkpolicy.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: true
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: 0.3.940
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    networking.k8s.io/v1/NetworkPolicy:
+      gvr:
+        group: networking.k8s.io
+        version: v1
+        resource: networkpolicies
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations:
+          krateo.io/tenant-username: owner-one
+          krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+          krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+        uid: 77777777-3f1e-4c1c-9c55-6f7a8b9c0d1e
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: groupmemberships.identity.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    properties:
+                      username:
+                        type: string
+                      group:
+                        type: string
+                      identityProvider:
+                        type: string
+                      expectedUserId:
+                        type: string
+                      accountId:
+                        type: string
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: unrelated
+        namespace: elsewhere
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: selfservice-platform
+        namespace: krateo-system
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+        child-tenancy-tenants: ""
+        agents-enabled: "true"
+        agents-tenants: alpha.dev
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: dev-tenant-isolation-tenants
+        namespace: tenant-alpha
+        uid: 5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+      spec:
+        podSelector: {}
+tests:
+  - it: the egress copy still selects the platform only
+    template: templates/networkpolicy-assistants.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation-egress
+    asserts:
+      - equal:
+          path: spec.podSelector.matchExpressions[0].operator
+          value: In
+  - it: the unlabelled pods keep their egress copy
+    template: templates/networkpolicy-assistants.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation-egress-unlabelled
+    asserts:
+      - equal:
+          path: spec.podSelector.matchExpressions[0].operator
+          value: DoesNotExist
+---
+suite: separation of the tenants, the entry with the uid of the rule ends it
+templates:
+  - templates/networkpolicy.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: false
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: 0.3.940
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    networking.k8s.io/v1/NetworkPolicy:
+      gvr:
+        group: networking.k8s.io
+        version: v1
+        resource: networkpolicies
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations:
+          krateo.io/tenant-username: owner-one
+          krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+          krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+        uid: 77777777-3f1e-4c1c-9c55-6f7a8b9c0d1e
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: groupmemberships.identity.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    properties:
+                      username:
+                        type: string
+                      group:
+                        type: string
+                      identityProvider:
+                        type: string
+                      expectedUserId:
+                        type: string
+                      accountId:
+                        type: string
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: unrelated
+        namespace: elsewhere
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: selfservice-platform
+        namespace: krateo-system
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+        child-tenancy-tenants: ""
+        child-tenancy-ended: other.x/aaaaaaaa-0a34-4f6b-8c21-9d7e6f5a4b3c, alpha.dev/5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: dev-tenant-isolation-tenants
+        namespace: tenant-alpha
+        uid: 5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+      spec:
+        podSelector: {}
+tests:
+  - it: one rule for every pod after the end
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation
+    asserts:
+      - equal:
+          path: spec.podSelector
+          value: {}
+  - it: without the rule of the tenants after the end
+    template: templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments:
+          count: 3
+---
+suite: separation of the tenants, an entry with another uid ends nothing
+templates:
+  - templates/networkpolicy.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: false
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: 0.3.940
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    networking.k8s.io/v1/NetworkPolicy:
+      gvr:
+        group: networking.k8s.io
+        version: v1
+        resource: networkpolicies
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations:
+          krateo.io/tenant-username: owner-one
+          krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+          krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+        uid: 77777777-3f1e-4c1c-9c55-6f7a8b9c0d1e
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: groupmemberships.identity.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    properties:
+                      username:
+                        type: string
+                      group:
+                        type: string
+                      identityProvider:
+                        type: string
+                      expectedUserId:
+                        type: string
+                      accountId:
+                        type: string
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: unrelated
+        namespace: elsewhere
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: selfservice-platform
+        namespace: krateo-system
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+        child-tenancy-tenants: ""
+        child-tenancy-ended: alpha.dev/aaaaaaaa-0a34-4f6b-8c21-9d7e6f5a4b3c, nonsense, other.x/5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: dev-tenant-isolation-tenants
+        namespace: tenant-alpha
+        uid: 5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+      spec:
+        podSelector: {}
+tests:
+  - it: 'another uid: the platform rule selects the platform only'
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation
+    asserts:
+      - equal:
+          path: spec.podSelector.matchExpressions[0].operator
+          value: In
+  - it: 'another uid and an entry that is none: both are told'
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation-tenants
+    asserts:
+      - equal:
+          path: metadata.annotations["krateo.io/separation"]
+          value: kept
+      - equal:
+          path: metadata.annotations["krateo.io/separation-ignored-entries"]
+          value: alpha.dev/aaaaaaaa-0a34-4f6b-8c21-9d7e6f5a4b3c
+      - equal:
+          path: metadata.annotations["krateo.io/separation-unreadable-entries"]
+          value: "1"
+---
+suite: separation of the tenants, an entry without a uid ends nothing
+templates:
+  - templates/networkpolicy.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: false
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: 0.3.940
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    networking.k8s.io/v1/NetworkPolicy:
+      gvr:
+        group: networking.k8s.io
+        version: v1
+        resource: networkpolicies
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations:
+          krateo.io/tenant-username: owner-one
+          krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+          krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+        uid: 77777777-3f1e-4c1c-9c55-6f7a8b9c0d1e
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: groupmemberships.identity.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    properties:
+                      username:
+                        type: string
+                      group:
+                        type: string
+                      identityProvider:
+                        type: string
+                      expectedUserId:
+                        type: string
+                      accountId:
+                        type: string
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: unrelated
+        namespace: elsewhere
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: selfservice-platform
+        namespace: krateo-system
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+        child-tenancy-tenants: ""
+        child-tenancy-ended: alpha.dev
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: dev-tenant-isolation-tenants
+        namespace: tenant-alpha
+        uid: 5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+      spec:
+        podSelector: {}
+tests:
+  - it: the name alone is told as not used
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation-tenants
+    asserts:
+      - equal:
+          path: metadata.annotations["krateo.io/separation"]
+          value: kept
+      - equal:
+          path: metadata.annotations["krateo.io/separation-ignored-entries"]
+          value: alpha.dev
+---
+suite: separation of the tenants, the key names the platform, an entry to end it is there too
+templates:
+  - templates/networkpolicy.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: false
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: 0.3.940
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    networking.k8s.io/v1/NetworkPolicy:
+      gvr:
+        group: networking.k8s.io
+        version: v1
+        resource: networkpolicies
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations:
+          krateo.io/tenant-username: owner-one
+          krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+          krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+        uid: 77777777-3f1e-4c1c-9c55-6f7a8b9c0d1e
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: groupmemberships.identity.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    properties:
+                      username:
+                        type: string
+                      group:
+                        type: string
+                      identityProvider:
+                        type: string
+                      expectedUserId:
+                        type: string
+                      accountId:
+                        type: string
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: unrelated
+        namespace: elsewhere
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: selfservice-platform
+        namespace: krateo-system
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+        child-tenancy-tenants: alpha.dev
+        child-tenancy-ended: alpha.dev/5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: dev-tenant-isolation-tenants
+        namespace: tenant-alpha
+        uid: 5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+      spec:
+        podSelector: {}
+tests:
+  - it: the key wins and the entry is told as not used
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation-tenants
+    asserts:
+      - notExists:
+          path: metadata.annotations["krateo.io/separation"]
+      - notExists:
+          path: metadata.annotations["krateo.io/separation-end-entry"]
+      - equal:
+          path: metadata.annotations["krateo.io/separation-ignored-entries"]
+          value: alpha.dev/5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+---
+suite: separation of the tenants, an upgrade that cannot read the namespace renders nothing
+templates:
+  - templates/networkpolicy.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: false
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: 0.3.940
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    networking.k8s.io/v1/NetworkPolicy:
+      gvr:
+        group: networking.k8s.io
+        version: v1
+        resource: networkpolicies
+      namespaced: true
+  objects:
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: groupmemberships.identity.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    properties:
+                      username:
+                        type: string
+                      group:
+                        type: string
+                      identityProvider:
+                        type: string
+                      expectedUserId:
+                        type: string
+                      accountId:
+                        type: string
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: unrelated
+        namespace: elsewhere
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: selfservice-platform
+        namespace: krateo-system
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+        child-tenancy-tenants: ""
+tests:
+  - it: stops this render
+    template: templates/networkpolicy.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: its network rules cannot be read either
+---
+suite: separation of the tenants, the rules stand when the address ranges are gone
+templates:
+  - templates/networkpolicy.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: false
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: 0.3.940
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    networking.k8s.io/v1/NetworkPolicy:
+      gvr:
+        group: networking.k8s.io
+        version: v1
+        resource: networkpolicies
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations:
+          krateo.io/tenant-username: owner-one
+          krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+          krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+        uid: 77777777-3f1e-4c1c-9c55-6f7a8b9c0d1e
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: groupmemberships.identity.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    properties:
+                      username:
+                        type: string
+                      group:
+                        type: string
+                      identityProvider:
+                        type: string
+                      expectedUserId:
+                        type: string
+                      accountId:
+                        type: string
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: unrelated
+        namespace: elsewhere
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: selfservice-platform
+        namespace: krateo-system
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":true}'
+        child-tenancy-tenants: ""
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: dev-tenant-isolation-tenants
+        namespace: tenant-alpha
+        uid: 5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+      spec:
+        podSelector: {}
+tests:
+  - it: 'without ranges: the platform rule selects the platform only'
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation
+    asserts:
+      - equal:
+          path: spec.podSelector.matchExpressions[0].operator
+          value: In
+  - it: 'without ranges: the rule of the tenants has no internet part'
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation-tenants
+    asserts:
+      - equal:
+          path: metadata.annotations["krateo.io/separation"]
+          value: kept
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+---
+suite: separation of the tenants, the rules stand when isolation is off
+templates:
+  - templates/networkpolicy.yaml
+  - templates/networkpolicy-assistants.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: false
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: 0.3.940
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    networking.k8s.io/v1/NetworkPolicy:
+      gvr:
+        group: networking.k8s.io
+        version: v1
+        resource: networkpolicies
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations:
+          krateo.io/tenant-username: owner-one
+          krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+          krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+        uid: 77777777-3f1e-4c1c-9c55-6f7a8b9c0d1e
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: groupmemberships.identity.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    properties:
+                      username:
+                        type: string
+                      group:
+                        type: string
+                      identityProvider:
+                        type: string
+                      expectedUserId:
+                        type: string
+                      accountId:
+                        type: string
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: unrelated
+        namespace: elsewhere
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: selfservice-platform
+        namespace: krateo-system
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":false,"podCIDRs":["10.240.0.0/13"]}'
+        child-tenancy-tenants: ""
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: dev-tenant-isolation-tenants
+        namespace: tenant-alpha
+        uid: 5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+      spec:
+        podSelector: {}
+tests:
+  - it: 'isolation off: only the rule of the tenants is left'
+    template: templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: dev-tenant-isolation-tenants
+      - equal:
+          path: metadata.annotations["krateo.io/separation"]
+          value: kept
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+---
+suite: separation of the tenants, synced network rules are off while the rules stand
+templates:
+  - templates/networkpolicy.yaml
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: false
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: 0.3.940
+  vcluster.sync.toHost.networkPolicies.enabled: true
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    networking.k8s.io/v1/NetworkPolicy:
+      gvr:
+        group: networking.k8s.io
+        version: v1
+        resource: networkpolicies
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations:
+          krateo.io/tenant-username: owner-one
+          krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+          krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+        uid: 77777777-3f1e-4c1c-9c55-6f7a8b9c0d1e
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: groupmemberships.identity.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    properties:
+                      username:
+                        type: string
+                      group:
+                        type: string
+                      identityProvider:
+                        type: string
+                      expectedUserId:
+                        type: string
+                      accountId:
+                        type: string
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: unrelated
+        namespace: elsewhere
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: selfservice-platform
+        namespace: krateo-system
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-step-up-flow-alias: krateo-portal-stepup
+        postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+        child-tenancy-tenants: ""
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: dev-tenant-isolation-tenants
+        namespace: tenant-alpha
+        uid: 5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
+      spec:
+        podSelector: {}
+tests:
+  - it: the setting is told
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: dev-tenant-isolation-tenants
+    asserts:
+      - equal:
+          path: metadata.annotations["krateo.io/separation-setting-off"]
+          value: vcluster.sync.toHost.networkPolicies.enabled
+  - it: the virtual cluster does not sync them
+    template: templates/vcluster.yaml
+    documentSelector:
+      path: kind
+      value: Vcluster
+    asserts:
+      - equal:
+          path: spec.sync.toHost.networkPolicies.enabled
+          value: false

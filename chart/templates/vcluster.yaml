@@ -1865,6 +1865,10 @@ adminTokenSecret:
 {{- $toHostPods := $toHost.pods | default dict -}}
 {{- $_ := set $toHostPods "useSecretsForSATokens" true -}}
 {{- $_ := set $toHost "pods" $toHostPods -}}
+{{- /* While the rules between the tenants stand without the key, network rules written inside the platform are not synced (selfservice-krateo.tenantPolicy). */ -}}
+{{- if ($toHost.networkPolicies | default dict).enabled -}}
+{{-   if (include "selfservice-krateo.tenantPolicy" . | fromJson).syncOff -}}{{- $_ := set $toHost "networkPolicies" (dict "enabled" false) -}}{{- end -}}
+{{- end -}}
 {{- $_ := set $sync "toHost" $toHost -}}
 {{- $_ := set $spec "sync" $sync -}}
 {{/* Trusted tenants see their OWN pool's real nodes (2026-11-16). A DaemonSet in the child

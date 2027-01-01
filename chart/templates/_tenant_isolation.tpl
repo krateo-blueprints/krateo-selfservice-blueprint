@@ -232,12 +232,20 @@ records: krateo-incident-records
 {{- end -}}
 
 {{/*
-Tenancy rules of the host namespace, as JSON (docs/tenant-network-isolation.md). "on" is true only with the platform key child-tenancy-tenants naming this
-instance (the ONE switch: it also turns on the tenants' identity) AND full isolation (podCIDRs set). Otherwise nothing is rendered by the callers.
-  platNs  the platform's own namespaces: the values' list, the two incident-provider namespaces and the service desk's namespace when it is on.
-  exprs   matchExpressions of a platform pod (label In platNs) and of an unlabelled pod (the control plane: label absent).
-  tenant  matchExpressions of a tenant pod: label present and NOT in platNs. Fails closed. No managed-by in the selector, on purpose.
-Refuses sync.toHost.networkPolicies of the customer platform when on.
+Tenancy rules of the host namespace, as JSON (docs/tenant-network-isolation.md). "on": the callers render the rules between the tenants.
+It is true when the platform key child-tenancy-tenants names this instance (it also turns on the tenants' identity) AND isolation is full (podCIDRs set).
+It stays true when the key doesn't name the instance any more, as long as the tenants' rule <instance>-tenant-isolation-tenants exists in the release
+namespace, until the platform key child-tenancy-ended names it: <owner>.<instance>/<uid of that rule>. The uid is new each time the rule is made, so an
+entry ends one separation and never a later one. An entry that can't be used ends nothing and stops nothing; the rule's annotations say so ("notes",
+read by selfservice-status). A platform that never had tenants has no such rule, and nothing changes for it.
+The rule is read from the cluster, as a list and on every render, whatever the key says: chart-inspector derives this controller's rights from the calls a
+render makes (see vcluster.yaml), so a read made only without the key would not be granted. An answer that is refused stops the render. On an upgrade "no
+such rule" counts only when the release namespace itself can be read.
+  kept      the rules stand without the key.   internet  the tenants' rule has its internet part (full isolation only).
+  syncOff   vcluster.yaml writes sync.toHost.networkPolicies.enabled false: with the key it is refused, without the key the setting has no effect.
+  platNs    the platform's own namespaces: the values' list, the two incident-provider namespaces and the service desk's namespace when it is on.
+  exprs     matchExpressions of a platform pod (label In platNs) and of an unlabelled pod (the control plane: label absent).
+  tenant    matchExpressions of a tenant pod: label present and NOT in platNs. Fails closed. No managed-by in the selector, on purpose.
 */}}
 {{- define "selfservice-krateo.tenantPolicy" -}}
 {{- $ti := .Values.tenantIsolation -}}
@@ -246,12 +254,54 @@ Refuses sync.toHost.networkPolicies of the customer platform when on.
 {{- $sso := include "selfservice-krateo.parentSSO" . | include "selfservice-krateo.parsed" | fromYaml -}}
 {{- $on := false -}}
 {{- if and $ti.enabled $full (eq ($sso.tenancy | default "" | toString) "true") -}}{{- $on = true -}}{{- end -}}
-{{- if $on -}}
-{{-   $sync := ((.Values.vcluster | default dict).sync | default dict) -}}
-{{-   if ((($sync.toHost | default dict).networkPolicies | default dict).enabled) -}}
-{{-     fail "vcluster.sync.toHost.networkPolicies.enabled can't be on together with the platform key child-tenancy-tenants. Turn it off." -}}
+{{- $sync := ((.Values.vcluster | default dict).sync | default dict) -}}
+{{- $syncNp := (($sync.toHost | default dict).networkPolicies | default dict).enabled | default false -}}
+{{- if and $on $syncNp -}}
+{{-   fail "vcluster.sync.toHost.networkPolicies.enabled can't be on together with the platform key child-tenancy-tenants. Turn it off." -}}
+{{- end -}}
+{{- $tn := include "selfservice-krateo.tenantName" . -}}
+{{- $uid := "" -}}
+{{- $kept := false -}}
+{{- $ruleName := printf "%s-tenant-isolation-tenants" (include "selfservice-krateo.clusterName" .) -}}
+{{- $rules := (lookup "networking.k8s.io/v1" "NetworkPolicy" .Release.Namespace "").items | default list -}}
+{{- if not $on -}}
+{{-   range $rules -}}
+{{-     if eq .metadata.name $ruleName -}}
+{{-       $kept = true -}}
+{{-       $uid = dig "metadata" "uid" "" . | toString -}}
+{{-     end -}}
+{{-   end -}}
+{{-   if $kept -}}
+{{-   else if and .Release.IsUpgrade (not (lookup "v1" "Namespace" "" .Release.Namespace)) -}}
+{{-     fail "the namespace of this release cannot be read, so its network rules cannot be read either. The next resync renders again." -}}
 {{-   end -}}
 {{- end -}}
+{{- $notes := dict -}}
+{{- if or $on $kept -}}
+{{-   $p := dict -}}
+{{-   with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}{{- $p = .data | default dict -}}{{- end -}}
+{{-   $ignored := list -}}
+{{-   $unreadable := 0 -}}
+{{-   range $e := splitList "," (include "selfservice-krateo.platformKey" (list $ $p "child-tenancy-ended") | trim) -}}
+{{-     $e = trim $e -}}
+{{-     if not $e -}}
+{{-     else if and $kept $uid (eq $e (printf "%s/%s" $tn $uid)) -}}
+{{-       $kept = false -}}
+{{-     else if or (eq $e $tn) (hasPrefix (printf "%s/" $tn) $e) -}}
+{{-       $ignored = append $ignored (trunc 200 $e) -}}
+{{-     else if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" $e) -}}
+{{-       $unreadable = add1 $unreadable -}}
+{{-     end -}}
+{{-   end -}}
+{{-   if $ignored -}}{{- $_ := set $notes "krateo.io/separation-ignored-entries" (first $ignored) -}}{{- end -}}
+{{-   if $unreadable -}}{{- $_ := set $notes "krateo.io/separation-unreadable-entries" ($unreadable | toString) -}}{{- end -}}
+{{- end -}}
+{{- if $kept -}}
+{{-   $_ := set $notes "krateo.io/separation" "kept" -}}
+{{-   $_ := set $notes "krateo.io/separation-end-entry" (printf "%s/%s" $tn $uid) -}}
+{{-   if $syncNp -}}{{- $_ := set $notes "krateo.io/separation-setting-off" "vcluster.sync.toHost.networkPolicies.enabled" -}}{{- end -}}
+{{- end -}}
+{{- $internet := and $ti.enabled $full -}}
 {{- $nsLabel := "vcluster.loft.sh/namespace" -}}
 {{- $platNs := concat ($tp.platformNamespaces | default list) (values (include "selfservice-krateo.incidentNamespaces" . | include "selfservice-krateo.parsed" | fromYaml) | sortAlpha) -}}
 {{- $sdc := (.Values.childKrateo.serviceDesk | default dict) -}}
@@ -260,5 +310,126 @@ Refuses sync.toHost.networkPolicies of the customer platform when on.
 {{- $in := dict "key" $nsLabel "operator" "In" "values" $platNs -}}
 {{- $absent := dict "key" $nsLabel "operator" "DoesNotExist" -}}
 {{- $tenant := list (dict "key" $nsLabel "operator" "Exists") (dict "key" $nsLabel "operator" "NotIn" "values" $platNs) -}}
-{{- dict "on" $on "platNs" $platNs "platform" (list $in) "unlabelled" (list $absent) "tenant" $tenant | toJson -}}
+{{- dict "on" (or $on $kept) "kept" $kept "internet" $internet "syncOff" (and $kept $syncNp) "notes" $notes "platNs" $platNs "platform" (list $in) "unlabelled" (list $absent) "tenant" $tenant | toJson -}}
+{{- end -}}
+
+{{/*
+The tenants' allow list as one rule (see networkpolicy.yaml, which says what it opens and why). Called with a dict: ctx (the root), tpj
+(selfservice-krateo.tenantPolicy), edge, outExcept.
+*/}}
+{{- define "selfservice-krateo.tenantsRule" -}}
+{{- $ctx := .ctx }}{{- $ti := .ctx.Values.tenantIsolation }}{{- $tpj := .tpj }}{{- $edge := .edge }}{{- $outExcept := .outExcept }}
+{{- $tp := $ti.tenantPolicy | default dict }}
+{{- $nsLabel := "vcluster.loft.sh/namespace" }}
+{{- $miLabel := "vcluster.loft.sh/managed-by" }}
+{{- $name := include "selfservice-krateo.clusterName" $ctx }}
+{{- /* How the status recognises a tenant: the syncer copies the labels of a virtual namespace onto its host pods under a key of its own,
+       SafeConcatName("vcluster.loft.sh/ns-label", <vcluster name>, "x", first 10 hex of sha256(<label key>)): the parts are joined with "-", and a
+       result longer than 63 characters is cut to 52, then "-" and the first 10 hex of sha256 of the whole long string, with ".-" made "-"
+       (vcluster v0.37.9, pkg/util/translate/types.go + single_namespace.go convertLabelKeyWithPrefix + translate.go SafeConcatName).
+       Computed HERE, because a RESTAction cannot hash; written as an annotation on this rule, which the status reads anyway. It serves display
+       only: never write this key by hand and never select by it. No annotation: nothing shows as a tenant, everything shows as unknown. */}}
+{{- $nl := $tp.tenantNamespaceLabel | default dict }}
+{{- $nlKey := required "tenantIsolation.tenantPolicy.tenantNamespaceLabel.key is required" $nl.key }}
+{{- $hostKey := printf "vcluster.loft.sh/ns-label-%s-x-%s" $name (substr 0 10 (sha256sum $nlKey)) }}
+{{- if gt (len $hostKey) 63 }}{{ $hostKey = replace ".-" "-" (printf "%s-%s" (substr 0 52 $hostKey) (substr 0 10 (sha256sum $hostKey))) }}{{ end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-tenant-isolation-tenants
+  namespace: {{ $ctx.Release.Namespace }}
+  annotations:
+    krateo.io/mark-label-key: {{ $hostKey | quote }}
+    krateo.io/mark-label-value: {{ $nl.value | default "true" | quote }}
+    {{- range $k, $v := $tpj.notes }}
+    {{ $k }}: {{ $v | quote }}
+    {{- end }}
+  labels:
+    {{- include "selfservice-krateo.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      {{- include "selfservice-krateo.yaml" $tpj.tenant | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    {{- if $edge }}
+    # The tenant's own edge Gateway: its proxy pods run in this host namespace (the gateway controller makes them, so they do
+    # NOT carry vcluster.loft.sh/managed-by). Same selector as the <instance>-edge-ingress policy: a tenant pod that gives
+    # itself the gateway-name label still carries the syncer's marker and is not admitted.
+    - from:
+        - podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: {{ include "selfservice-krateo.edgeGateway" $ctx | quote }}
+            matchExpressions:
+              - key: {{ $miLabel }}
+                operator: DoesNotExist
+    {{- end }}
+    {{- with $ti.parentGateway }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchExpressions:
+              - key: gateway.networking.k8s.io/gateway-name
+                operator: In
+                values:
+                  {{- range .name }}
+                  - {{ . | quote }}
+                  {{- end }}
+    {{- end }}
+  egress:
+    # DNS: the tenant asks its OWN platform's CoreDNS (a pod of this host namespace, vcluster.loft.sh/namespace=kube-system,
+    # k8s-app=vcluster-kube-dns, same managed-by; the Service's port 53 is the pod's 1053: vcluster 0.37.9 pkg/coredns/template.go).
+    # Not the main cluster's kube-system and not the nodes' resolvers: there the answers would not be limited to this platform's own names.
+    - to:
+        - podSelector:
+            matchLabels:
+              k8s-app: vcluster-kube-dns
+              {{ $nsLabel }}: kube-system
+              {{ $miLabel }}: {{ $name | quote }}
+      ports:
+        - protocol: UDP
+          port: 1053
+        - protocol: TCP
+          port: 1053
+    {{- with $tp.telemetryCollector }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "selfservice-krateo.yaml" .podLabels | nindent 14 }}
+              {{ $nsLabel }}: {{ .namespace | default "krateo-system" | quote }}
+              {{ $miLabel }}: {{ $name | quote }}
+      ports:
+        {{- range .ports }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+    {{- end }}
+    {{- range $tp.allowedCIDRs }}
+    - to:
+        - ipBlock:
+            cidr: {{ .cidr | quote }}
+      ports:
+        {{- range .ports }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+    {{- end }}
+    {{- if $tpj.internet }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- include "selfservice-krateo.yaml" (concat $outExcept ($tp.privateCIDRs | default list) | uniq) | nindent 14 }}
+      {{- with $ti.internetEgressTCPPorts }}
+      ports:
+        {{- range . }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
 {{- end -}}
