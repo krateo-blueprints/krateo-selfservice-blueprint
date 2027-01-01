@@ -83,11 +83,10 @@ directory is a `blueprints` chart, one without is an `operators` chart.
 
 The release log names the channel and the evidence for every chart (`derive: chart=... channel=...`).
 A chart added to the repository is pushed to GHCR automatically but is not indexed until it is added
-to `index_charts`; add it to the list in `packages-are-our-charts` too (`hack/check-release-list.sh`, run by lint, refuses a missing one). The first release that carries a new chart
-publishes its GHCR package private (GHCR creates every package private), and the release's anonymous-resolve check then
-fails for that package until a maintainer makes it public in the package settings and re-runs the release; the push is
-idempotent. Until that re-run is green the release is incomplete: every chart is in GHCR, but the Marketplace index and
-the release's assets are missing, so don't pin the version before that. Test fixtures live under
+to `index_charts`; add it to the list in `packages-are-our-charts` too (`hack/check-release-list.sh`, run by lint, refuses a missing one). If the GHCR package of a
+new chart is created private, the release's anonymous-resolve check fails for it until a maintainer makes it public in the package settings and re-runs the
+failed jobs of the release; the push is idempotent. (`backup-copy`, `gate-writer` and `git-connection` were public from their first push.) While a release is red
+after the push, it is incomplete: every chart is in GHCR, but the Marketplace index and the release's assets are missing, so don't pin the version before a re-run is green. Test fixtures live under
 `test/` (for example `test/charts/host-name-test`), which the release never discovers.
 
 Version 0.2.87 was skipped: the release image gate refused `fixture-invalid-defaults` (its defaults fail its schema, so it did not render) and nothing was published. The chart now ships `ci/render-values.yaml` for the gate, kept out of the package.
