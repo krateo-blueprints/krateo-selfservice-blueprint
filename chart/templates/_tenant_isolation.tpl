@@ -285,7 +285,7 @@ such rule" counts only when the release namespace itself can be read.
 {{- if or $on $kept -}}
 {{-   $p := dict -}}
 {{-   with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}{{- $p = .data | default dict -}}{{- end -}}
-{{-   /* The key itself, not the switch: the rules can also stand because isolation isn't complete or the parent sign-in is off. The key wins over an entry. */ -}}
+{{- /* The key itself, not the switch: the rules can also stand because isolation isn't complete or the parent sign-in is off. The key wins over an entry. */ -}}
 {{-   if $kept -}}{{- $named = has $tn (include "selfservice-krateo.tenantList" (list $ $p "child-tenancy-tenants") | fromJson).tenants -}}{{- end -}}
 {{-   $ignored := list -}}
 {{-   $unreadable := 0 -}}
@@ -302,7 +302,7 @@ such rule" counts only when the release namespace itself can be read.
 {{-   end -}}
 {{-   if $ignored -}}{{- $_ := set $notes "krateo.io/separation-ignored-entries" (first $ignored) -}}{{- end -}}
 {{-   if $unreadable -}}{{- $_ := set $notes "krateo.io/separation-unreadable-entries" ($unreadable | toString) -}}{{- end -}}
-{{-   /* child-tenancy-own-namespaces: namespaces of the customer's own that stay with the platform. By exact name; a tenant's area never (its prefix). */ -}}
+{{- /* child-tenancy-own-namespaces: namespaces of the customer's own that stay with the platform. By exact name; a tenant's area never (its prefix). */ -}}
 {{-   $notOwn := list -}}
 {{-   $notRead := 0 -}}
 {{-   range $e := splitList "," (include "selfservice-krateo.platformKey" (list $ $p "child-tenancy-own-namespaces") | trim) -}}

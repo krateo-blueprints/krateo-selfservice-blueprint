@@ -34,6 +34,7 @@ PLACEHOLDERS = [
     {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
     {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
     {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "placeholder"}},
+    {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
     {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
     {"apiVersion": "storage.k8s.io/v1", "kind": "StorageClass", "metadata": {"name": "placeholder"}, "provisioner": "placeholder.example.test"},
     {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": {"name": "placeholder.example.test"}},

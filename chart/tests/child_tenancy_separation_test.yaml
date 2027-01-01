@@ -1479,7 +1479,7 @@ tests:
           value: kept
       - equal:
           path: metadata.annotations["krateo.io/separation-internet"]
-          value: off
+          value: "off"
       - notExists:
           path: metadata.annotations["krateo.io/separation-key"]
       - lengthEqual:
@@ -1639,7 +1639,7 @@ tests:
           value: alpha.dev/5b1c7d9e-0a34-4f6b-8c21-9d7e6f5a4b3c
       - equal:
           path: metadata.annotations["krateo.io/separation-internet"]
-          value: off
+          value: "off"
       - lengthEqual:
           path: spec.egress
           count: 2
