@@ -31,6 +31,19 @@ The render reads these settings on the cluster and stops with one sentence if on
 - A tenant namespace that is being deleted is not completed.
 - The layouts' clean-up still asks whether the session Secret exists, for objects of both triggers. A missing Person object removes nothing.
 
+## Somebody gets no area
+
+With `person`, look at the person's object in `person.namespace`. Its name is `person-` and the first 16 characters of the SHA-256 of the username;
+`spec.username` says whose it is. Three things, in this order:
+
+1. **`status.strategy` and `status.account`.** With strategy `oidc` there must be an account (`issuer` and `id`), or no area is created. Missing for
+   everybody: authn runs without `people.includeAccount: true`. Missing for one person: the identity provider sent no usable id.
+2. **The label `authn.krateo.io/username-label`.** Without it the policies never see the person.
+3. **`status.credentialUntil` and `status.signInEnded`.** The time must be in the future and the second must be there and `false`. Otherwise the person signs in again.
+
+If all three are right, `status.state` must be `Active`, `status.principal` `human`, and `status.issuedGroups` must hold the tenants' group. An area that
+exists but belongs to another username, has no access, or carries the mark of a deleted account isn't completed either.
+
 ## Change from `secret` to `person`
 
 Kyverno updates an object it generated only while the label `generate.kyverno.io/trigger-uid` names today's trigger. So existing objects must be
@@ -44,7 +57,7 @@ relabelled after the change, or they are never updated again. Do each step in bo
 3. **Change.** Set `trigger: person` and `compare.enabled: false`. `relabel.mode: apply` may be set in the same step.
 4. **Check.** The Job's last line says how many objects it changed. Run it again with a higher `relabel.run`: it must find `0 changed`.
    Then set `relabel.mode: "off"`.
-5. **Rights, last.** When nothing else on the cluster starts from a Secret, set `kyvernoRbac.backgroundControllerSecretRead: false` and
+5. **Rights, last.** When no other policy on the cluster starts from a Secret or reads one, set `kyvernoRbac.backgroundControllerSecretRead: false` and
    `kyvernoRbac.reportsControllerSecretRead: false`, and restart both Kyverno controllers.
 
 ### What the job may do
