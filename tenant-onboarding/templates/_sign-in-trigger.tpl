@@ -31,7 +31,7 @@ bites on a real install and never under `helm template` (there kube-system is no
 {{- if not (has (toString .Values.relabel.mode) (list "off" "report" "apply")) }}{{ fail "relabel.mode must be \"off\", \"report\" or \"apply\" (with the quotes: a bare off is read as false)" }}{{ end }}
 {{- if not (has .Values.relabel.target (list "secret" "person")) }}{{ fail "relabel.target must be \"secret\" or \"person\"" }}{{ end }}
 {{- if and (eq .Values.relabel.mode "apply") (ne .Values.relabel.target .Values.trigger) }}
-{{- fail (printf "relabel.mode is apply towards %s while trigger is %s: the policy would stop updating every object the job changes. Set trigger first, or use report. Nothing was changed." .Values.relabel.target .Values.trigger) }}
+{{- fail "relabel.mode is apply and relabel.target is not the value of trigger: the policy would stop updating every object the job changes. Set trigger first, or use report. Nothing was changed." }}
 {{- end }}
 {{- if include "sign-in-trigger.usesPerson" . }}
 {{- $p := .Values.person }}
@@ -49,9 +49,9 @@ bites on a real install and never under `helm template` (there kube-system is no
 {{- if not (hasKey $status $k) }}{{ fail (printf "the Person trigger needs the field status.%s, which authn's Person definition on this cluster does not have: update the chart authn-crds first. Nothing was changed." $k) }}{{ end }}
 {{- end }}
 {{- $cm := lookup "v1" "ConfigMap" $p.authnNamespace $p.authnConfigMap }}
-{{- if not $cm }}{{ fail (printf "the Person trigger needs authn's settings: there is no ConfigMap %s/%s (person.authnNamespace, person.authnConfigMap). If authn is installed under another name or elsewhere, set these two values to its settings ConfigMap; if it is not installed, install it first. Nothing was changed." $p.authnNamespace $p.authnConfigMap) }}{{ end }}
+{{- if not $cm }}{{ fail "the Person trigger needs authn's settings: the ConfigMap that person.authnNamespace and person.authnConfigMap name is not there. If authn is installed under another name or elsewhere, set these two values to its settings ConfigMap; if it is not installed, install it first. Nothing was changed." }}{{ end }}
 {{- $data := $cm.data | default dict }}
-{{- if ne (toString (get $data "AUTHN_PEOPLE_NAMESPACE")) $p.namespace }}{{ fail (printf "the Person trigger needs authn's people.namespace: %s, the value of person.namespace. Nothing was changed." $p.namespace) }}{{ end }}
+{{- if ne (toString (get $data "AUTHN_PEOPLE_NAMESPACE")) $p.namespace }}{{ fail "the Person trigger needs authn's people.namespace to be the value of person.namespace. Nothing was changed." }}{{ end }}
 {{- if ne (toString (get $data "AUTHN_PEOPLE_INCLUDE_GROUPS")) "true" }}{{ fail "the Person trigger needs authn's people.includeGroups: true. Nothing was changed." }}{{ end }}
 {{- if ne (toString (get $data "AUTHN_PEOPLE_INCLUDE_ACCOUNT")) "true" }}{{ fail "the Person trigger needs authn's people.includeAccount: true. Nothing was changed." }}{{ end }}
 {{- end }}
