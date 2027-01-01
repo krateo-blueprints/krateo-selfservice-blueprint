@@ -198,7 +198,7 @@ jobs:
           python3 -I hack/check-schema-readable.py --self-test
           python3 -I hack/check-schema-readable.py
 
-      - name: The fields that hold a credential are marked as a password (hack/check-password-fields.py)
+      - name: Two fields of the order form are marked as a password (hack/check-password-fields.py)
         run: |
           python3 -I hack/check-password-fields.py --self-test
           python3 -I hack/check-password-fields.py

@@ -387,7 +387,7 @@
               "type": "boolean",
               "default": false,
               "title": "List all requests of the organization",
-              "description": "Default false. On (with enabled), the child installer gets zendesk-kog restDefinitions.list.enabled and the organisation gets one read-only ZendeskRequestOverview: every request of the customer's organization, also those not raised in the portal. Only the customer's administrators read it. The platform's operator sets the organization; without it, or with an older child installer, the render stops."
+              "description": "Not available yet: leave it off. It will show your administrators one read-only list of all requests of your organization, also those that were not raised in the portal."
             },
             "verifyRequest": {
               "type": "object",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The fields of an order that hold a credential are marked as a password in chart/values.schema.json (format: password), which is what
+"""Two fields of the order form are marked as a password in chart/values.schema.json (format: password), which is what
 makes the portal's form hide what is typed into them. Usage: check-password-fields.py [--self-test]   (repository root; reads one file)
 """
 import copy, json, sys
