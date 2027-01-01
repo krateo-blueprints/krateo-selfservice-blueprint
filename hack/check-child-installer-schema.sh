@@ -80,6 +80,24 @@ schema_of() { # schema_of VERSION: prints the path of that installer chart's val
   mkdir -p "$tmp/inst-$v"; curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "${auth[@]}" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$d" -o "$tmp/inst-$v.tgz"
   tar -xzf "$tmp/inst-$v.tgz" -C "$tmp/inst-$v"; echo "$tmp/inst-$v/installer/values.schema.json"
 }
+# The request list (childKrateo.serviceDesk.list): checked against the first inner installer that accepts it, the one text in
+# chart/templates/_profile.tpl. While that is empty the chart refuses the switch, so there is no render to check, and this says so.
+floor="$(python3 -I -c 'import re
+m = re.findall(r"define \"selfservice-krateo\.deskListMinInstaller\" -\}\}\{\{- \"([^\"]*)\"", open("chart/templates/_profile.tpl").read())
+assert len(m) == 1, m
+print(m[0])')"
+if [ -n "$floor" ]; then
+  mkdir -p "$tmp/dl"
+  profile_chart "$tmp/chart-dl" --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com --set "childKrateo.installer.version=$floor" \
+    --set 'childKrateo.serviceDesk.platform.organizations[0].namespace=default,childKrateo.serviceDesk.platform.organizations[0].name=ci' \
+    --set 'childKrateo.serviceDesk.platform.organizations[0].organizationId=7001'
+  helm template ci "$tmp/chart-dl" -n default "${base[@]}" --set childKrateo.serviceDesk.enabled=true --set childKrateo.serviceDesk.oauthClientId=render-only \
+    --set childKrateo.serviceDesk.list=true > "$tmp/dl/$floor.yaml"
+  python3 -I "$(dirname "$0")/check-child-installer-schema.py" "$(schema_of "$floor")" "$tmp/dl/$floor.yaml"
+  grep -Eq '^ *organizationId: 7001$' "$tmp/dl/$floor.yaml" || { echo "::error::installer $floor: the list's settings are not in the render"; exit 1; }
+else
+  echo "SKIP service-desk-list: no inner installer accepts the list's settings yet, and the chart refuses the switch"
+fi
 mkdir -p "$tmp/cr"
 for v in ${CLOSED_REASON_VERSIONS:-0.3.979 0.3.980}; do
   profile_chart "$tmp/chart-cr-$v" --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com --set "childKrateo.installer.version=$v"

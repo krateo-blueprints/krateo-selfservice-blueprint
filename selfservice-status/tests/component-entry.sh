@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# The component entry the platform installer registers SelfserviceKrateo with (apiRef, upgradePolicy and the thirteen statusDataTemplate
+# The component entry the platform installer registers SelfserviceKrateo with (apiRef, upgradePolicy and the fourteen statusDataTemplate
 # entries) is ONE file: selfservice-status/component-entry/selfservice-krateo.component-entry.yaml. It is attached to every release
 # as the asset selfservice-krateo.component-entry.yaml (release.yaml, job release-assets). This script is its test:
 #
-#   a. every one of the thirteen expressions equals its tests/*-expression.jq file, ignoring white space and the outer ${ }; there are exactly
-#      thirteen entries, each forPath maps to one file, and no file is left over;
+#   a. every one of the fourteen expressions equals its tests/*-expression.jq file, ignoring white space and the outer ${ }; there are exactly
+#      fourteen entries, each forPath maps to one file, and no file is left over;
 #   b. the five portal-route expressions (url, plan, expiresAt, assistant, assistantReason) are run with jq against the portal route the
 #      chart really renders (the matchSnapshot entries of the chart/tests suites that fake the cluster: assistant on, off for each of the
 #      three reasons, a trial with its expiry date), and against NO route, which gives empty strings, not an error; the five
@@ -31,11 +31,12 @@ stages=$(yq '.spec.api[].name' "$work/rendered.yaml" | sort | tr '\n' ' ')
 ra_name=$(yq '.metadata.name' "$work/rendered.yaml"); ra_ns=$(yq '.metadata.namespace' "$work/rendered.yaml")
 [ -n "$stages" ] || { echo "FAIL: the RESTAction rendered no stage"; exit 1; }
 
-want_paths="assistant assistantReason childAccess childPlatform console expiresAt health plan runningImages runningImagesByComposition tenantIsolation tenantSeparation url"
+want_paths="assistant assistantReason childAccess childPlatform console expiresAt gitLogin health plan runningImages runningImagesByComposition tenantIsolation tenantSeparation url"
 jq_for() { # forPath -> the file that holds its expression
   case "$1" in
     url) echo url-expression.jq;; plan) echo plan-expression.jq;; expiresAt) echo expires-at-expression.jq;;
     assistant) echo assistant-expression.jq;; assistantReason) echo assistant-reason-expression.jq;;
+    gitLogin) echo git-login-expression.jq;;
     health) echo health-expression.jq;; runningImages) echo fleet-images-expression.jq;;
     runningImagesByComposition) echo fleet-bycomposition-expression.jq;; childPlatform) echo fleet-platform-expression.jq;;
     childAccess) echo child-access-expression.jq;; console) echo console-expression.jq;; tenantIsolation) echo tenant-isolation-expression.jq;; tenantSeparation) echo tenant-separation-expression.jq;; *) echo "";;
@@ -71,11 +72,11 @@ ok()  { [ "${QUIET:-}" = 1 ] || echo "ok   $*"; }
 verify() { # <entry file> <tests dir> <docs dir> <release.yaml>; counts failures in $fails
   local e="$1" td="$2" dd="$3" rel="$4" p f got want n
 
-  # (a) thirteen entries, each equal to its .jq file
+  # (a) fourteen entries, each equal to its .jq file
   n=$(yq '.statusDataTemplate | length' "$e")
-  [ "$n" = 13 ] && ok "a: thirteen statusDataTemplate entries" || bad "a: $n statusDataTemplate entries, want 13"
+  [ "$n" = 14 ] && ok "a: fourteen statusDataTemplate entries" || bad "a: $n statusDataTemplate entries, want 14"
   got=$(yq '.statusDataTemplate[].forPath' "$e" | sort | tr '\n' ' ')
-  [ "$got" = "$(echo $want_paths | tr ' ' '\n' | sort | tr '\n' ' ')" ] && ok "a: the forPaths are the expected thirteen" || bad "a: forPaths are '$got', want '$want_paths'"
+  [ "$got" = "$(echo $want_paths | tr ' ' '\n' | sort | tr '\n' ' ')" ] && ok "a: the forPaths are the expected fourteen" || bad "a: forPaths are '$got', want '$want_paths'"
   for p in $want_paths; do
     f=$(jq_for "$p")
     if [ ! -f "$td/$f" ]; then bad "a: $f (for $p) does not exist"; continue; fi
@@ -98,7 +99,12 @@ verify() { # <entry file> <tests dir> <docs dir> <release.yaml>; counts failures
       [ "$out" = "$want" ] && ok "b: $name: $p = '$want'" || bad "b: $name: $p is '$out', want '$want'"
     done
   done < <(declare_cases)
-  for p in url plan expiresAt assistant assistantReason; do
+  # gitLogin: the annotation the chart writes on that route, read back (its four texts: chart/tests/child_git_login_status_test.yaml)
+  local key gl; key=$(sed -n 's/^ *\(krateo.io\/git-login\): .*/\1/p' "$repo/chart/templates/ingress.yaml")
+  gl=$(yq '.statusDataTemplate[] | select(.forPath == "gitLogin") | .expression' "$e" | norm)
+  out=$(jq -nc --arg k "$key" '{api:{portal:{items:[{metadata:{annotations:{($k):"handed over"}}}]}}}' | jq -r "$gl" 2>&1) || out="jq error: $out"
+  [ -n "$key" ] && [ "$out" = "handed over" ] && ok "b: gitLogin reads the annotation the chart writes" || bad "b: gitLogin is '$out', want 'handed over' (annotation '$key')"
+  for p in url plan expiresAt assistant assistantReason gitLogin; do
     local ex; ex=$(P=$p yq '.statusDataTemplate[] | select(.forPath == strenv(P)) | .expression' "$e" | norm)
     for none in '{"api":{"portal":{"items":[]}}}' '{"api":{"portal":{}}}' '{"api":{}}'; do
       out=$(echo "$none" | jq -r "$ex" 2>&1) || out="jq error: $out"
@@ -153,6 +159,7 @@ planted() { # <description> <function that breaks the copy in $work/p>
 sub() { sed -i.b "$1" "$2"; rm -f "$2.b"; }
 c_annotation() { sub 's#krateo.io/plan#krateo.io/plan-x#' "$work/p/entry.yaml"; }
 c_assistant()  { sub 's#krateo.io/assistant-reason#krateo.io/assistant-why#' "$work/p/entry.yaml"; }
+c_gitlogin()   { sub 's#krateo.io/git-login#krateo.io/git-log-in#' "$work/p/entry.yaml"; }
 c_schema()     { yq -i 'del(.statusDataTemplate[] | select(.forPath == "health") | .schema)' "$work/p/entry.yaml"; }
 c_childaccess_schema() { yq -i 'del(.statusDataTemplate[] | select(.forPath == "childAccess") | .schema)' "$work/p/entry.yaml"; }
 c_stage()      { sub 's#\.api\.childFleet#.api.childFleets#g' "$work/p/entry.yaml"; }
@@ -166,6 +173,7 @@ c_trial()      { sub 's#krateo.io/trial-expires-at#krateo.io/trial-ends-at#' "$w
 planted "a renamed plan annotation" c_annotation
 planted "a renamed assistant-reason annotation" c_assistant
 planted "a renamed trial-expiry annotation" c_trial
+planted "a renamed git-login annotation" c_gitlogin
 planted "a missing schema on health" c_schema
 planted "a missing schema on childAccess" c_childaccess_schema
 planted "a stage the RESTAction does not have" c_stage

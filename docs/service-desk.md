@@ -38,6 +38,7 @@ With `enabled: true` the child installer gets:
 | `childKrateo.serviceDesk.conversation` | tenant or admin | default `true`: read a request's public comments (kind `ZendeskRequestConversation`). |
 | `childKrateo.serviceDesk.reply` | tenant or admin | default `true`: add a public comment to a request (kind `ZendeskRequestReply`). |
 | `childKrateo.serviceDesk.history` | tenant or admin | default `true`: read a request's status and created / last-update / resolved times (kind `ZendeskRequestHistory`, read-only). |
+| `childKrateo.serviceDesk.list` | tenant or admin | default `false`: one read-only list of every request of the customer's organization (kind `ZendeskRequestOverview`). See [below](#the-list-of-all-requests-optional-off-by-default). |
 | `childKrateo.serviceDesk.verifyRequest.id` | platform administrator | default empty: a Zendesk request id; renders the one-shot verification Job below. |
 | `childKrateo.serviceDesk.platform.*` | platform only | Zendesk base URL, the queue field id, the namespace prefix and the Secret name. Refused at admission when a CR sets it. `platform.baseUrl` has no default: set it in the ChildPlatformProfile (`spec.childKrateo.serviceDesk.platform.baseUrl`, for example `https://example.zendesk.com`); a SelfserviceKrateo that turns the desk on while it is empty is refused at render, naming the key. |
 
@@ -138,6 +139,32 @@ only. It logs `PASS` / `FAIL` lines and exits 1 on any `FAIL`:
 - the first comment carries the line `[krateo-ref: <reference>]` of the request's `spec.krateo_reference`;
 - a reply with the fixed reference `verify-<id>` is sent, read back once, and sent again after deleting and recreating
   the object: still once (no duplicate send). Re-running the Job for the same id adds no second comment.
+
+## The list of all requests (optional, off by default)
+
+`childKrateo.serviceDesk.list: true` gives the customer's administrators one read-only list of all requests of their organization, also
+those that were not raised in the portal (kind `ZendeskRequestOverview`, `zendesk-kog` and `zendesk-organisations` 0.6.0). It needs two
+things from the platform's operator, and the render stops with a message when one is missing:
+
+- the organization of this platform, in the `ChildPlatformProfile` named `default`. An entry is for the platform of that namespace
+  and cluster name; two entries for one platform are refused. An order cannot carry the number.
+
+  ```yaml
+  spec:
+    childKrateo:
+      serviceDesk:
+        platform:
+          organizations:
+            - namespace: tenant-example
+              name: example
+              organizationId: 7001
+  ```
+
+- a child installer that accepts the list's settings.
+
+The support contact needs the right to see the requests of its whole organization at the service desk; without it the list holds only the
+contact's own requests. The readers are the customer's administrators (the platform key `admin-groups` and, with parent sign-in, the
+instance's groups), whatever `requesterGroups` says.
 
 ## Request history (optional, off by default)
 

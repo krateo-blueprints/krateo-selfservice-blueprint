@@ -4,6 +4,47 @@
 
 ## Unreleased
 
+## 0.2.178
+
+### Added
+
+- **A blueprint can show small reports in its instance's status inside a customer platform.** It renders a ConfigMap with the label
+  `krateo.io/composition-report: <kind>` and the keys `state`, `message` and `notHeld`; the instance then carries `status.reports` and
+  `status.reportsOmitted`, bounded and as plain text. No RESTAction or rights of its own are needed. The group of the blueprint's
+  controller may now list ConfigMaps in the namespace of its instances. See `docs/composition-images.md`.
+- **Every gate the gate-writer wrote can be lifted at once.** The key `all` in the ConfigMap `gate-writer-releases`, with a reason, empties every slot and keeps
+  new gates from being written until the key is removed; without a reason it lifts nothing and is reported. The status carries `allReleased`, the check reports it
+  and the Alert `gate-all-released` fires while it lasts. `docs/gate-writer.md` describes how to lift one gate, every gate, a gate while the program is not
+  running, and how to switch the gates off. The status and the check's run line carry the reason, as one line, and the time it began (`allReleasedSince`). A release by name now also works for a record whose name has a dot.
+- **Writing a release needs the second factor.** While the gate-writer is on, a person who creates, changes or deletes `gate-writer-releases` needs the group of the new
+  value `releaseLevel` (a key of `levels`; it must be named when `levels` has more than one entry). Machines and `exemptGroups` pass, as for every gate. The chart
+  refuses to render in the namespace of the records.
+- **A platform can have its own inner installer version, and the daemonset collector can be held like any other part.**
+  `childKrateo.installer.platforms` in the profile is a list of `{namespace, name, version, componentVersions}`; an entry
+  replaces the default's `version` and `componentVersions` as a whole for that one platform. Absent or empty, nothing
+  changes. `componentVersions` now takes `otel-collector-daemonset` (0.1.40 or later; 0.1.59 or later with an installer from 0.3.990 on).
+- **A platform's installer and held parts no longer go back by accident.** A render that would take them to an older version
+  stops; to go back, the platform's entry names the running installer version in `allowDowngradeFrom`. Before going back to
+  an earlier version of this chart, empty the list: an earlier chart ignores it.
+
+### Changed
+
+- **The Git server of customers' connections is one bare host name.** `serverHost` in `git-connection-platform` with a scheme,
+  port, path, list or wildcard is refused when it is written (with `gitConnections.enabled` in `tenant-admission`) and by the
+  `git-connection` chart. Leave it out for `github.com`. See `git-connection/README.md`.
+- **Text fields of the platform charts hold one line and are written as one text.** In `child-platform-status` (`readerGroups`),
+  `tenant-access`, `tenant-onboarding`, `tenant-admission`, `tenant-placement`, `user-layouts`, `trial-reaper` and `clean-up-check`
+  a value with a line break or a control character is refused by the schema, and names have the form their objects accept. Values
+  that were usable before render the same objects.
+- **`child-platform-profile` refuses to write an empty profile**, and a text that cannot be written into it as given.
+
+### Fixed
+
+- **The gate check looks at a console approved under the name `keystone`**, the client id in the blueprint contract; it only knew `horizon`, which it still accepts for this
+  version only. An approved console with any other name is reported as `unknownConsole` and counted in the run line (`consoleUnknown`), without an Alert.
+- **`status.runningImages` keeps its last value when the pods cannot be read**, and is then listed in `status.unrefreshedFields`. The field
+  used to disappear instead.
+
 ## 0.2.177
 
 ### Breaking

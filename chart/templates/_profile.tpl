@@ -79,6 +79,7 @@ checked here, each by name, so a half-written profile fails with the missing pat
 {{-   end -}}
 {{-   include "selfservice-krateo.deepSet" (list $v.childKrateo $spec.childKrateo) -}}
 {{-   include "selfservice-krateo.ownInstaller" . -}}
+{{-   include "selfservice-krateo.deskOrganization" . -}}
 {{-   $_ := set $v "_profileApplied" true -}}
 {{- end -}}
 {{- end -}}
@@ -121,6 +122,48 @@ Every refusal is a fixed text: the platform's owner reads it, so it names no oth
 {{-   $_ := set $v "_ownInstaller" (dict "version" $e.version "allowDowngradeFrom" ($e.allowDowngradeFrom | default "")) -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+selfservice-krateo.deskOrganization: childKrateo.serviceDesk.platform.organizations (the profile only, never the CR) says which organization
+of the service desk a platform belongs to. An entry is for this platform when its namespace is the release namespace AND its name is the
+cluster name, as in ownInstaller. The list itself is taken out of the values: no template sees another platform's entry. The number is
+kept as text in _deskOrganizationId; without an entry the key is absent, and only childKrateo.serviceDesk.list needs it.
+Every refusal is a fixed text: the platform's owner reads it, so it names no other platform and no number.
+*/}}
+{{- define "selfservice-krateo.deskOrganization" -}}
+{{- $v := .Values -}}
+{{- $sdp := dig "serviceDesk" "platform" dict $v.childKrateo -}}
+{{- $orgs := $sdp.organizations | default list -}}
+{{- if not (kindIs "slice" $orgs) -}}
+{{-   fail "childKrateo.serviceDesk.platform.organizations must be a list" -}}
+{{- end -}}
+{{- $cluster := include "selfservice-krateo.clusterName" . -}}
+{{- $own := list -}}
+{{- range $e := $orgs -}}
+{{-   if and (kindIs "map" $e) (eq (toString $e.namespace) $.Release.Namespace) (eq (toString $e.name) $cluster) -}}
+{{-     $own = append $own $e -}}
+{{-   end -}}
+{{- end -}}
+{{- $_ := unset $sdp "organizations" -}}
+{{- if gt (len $own) 1 -}}
+{{-   fail "childKrateo.serviceDesk.platform.organizations has more than one entry for this platform" -}}
+{{- end -}}
+{{- if $own -}}
+{{/* JSON numbers arrive as float64: a whole number from 1 to 2^53-1, the largest one that is still exact. */}}
+{{-   $id := (first $own).organizationId -}}
+{{-   if not (and (or (kindIs "float64" $id) (kindIs "int64" $id) (kindIs "int" $id)) (eq (float64 $id) (floor $id)) (ge (float64 $id) 1.0) (le (float64 $id) 9007199254740991.0)) -}}
+{{-     fail "childKrateo.serviceDesk.platform.organizations: the entry for this platform needs an organizationId that is a whole number above 0" -}}
+{{-   end -}}
+{{-   $_ := set $v "_deskOrganizationId" (printf "%d" (int64 $id)) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The first inner installer that accepts the request list's settings (zendesk-kog restDefinitions.list; list, organizationId and
+listReaderGroups of an organisation) and pins both charts at 0.6.0 or later. The one place that says it. Empty: there is none yet, and
+childKrateo.serviceDesk.list stops the render. hack/check-service-desk-list.sh runs the list's tests with a version filled in.
+*/}}
+{{- define "selfservice-krateo.deskListMinInstaller" -}}{{- "" -}}{{- end -}}
 
 {{/* An exact semantic version: no range, no "v", no leading zero. */}}
 {{- define "selfservice-krateo.exactVersion" -}}

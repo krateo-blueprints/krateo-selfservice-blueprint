@@ -24,6 +24,9 @@ statusDataTemplate:
 - forPath: assistantReason
   type: string
   expression: '${ .api.portal.items[0].metadata.annotations["krateo.io/assistant-reason"] // "" }'
+- forPath: gitLogin
+  type: string
+  expression: '${ .api.portal.items[0].metadata.annotations["krateo.io/git-login"] // "" }'
 - forPath: health
   expression: |-
     ${ (.api.vcluster.expected // ["frontend", "authn", "snowplow"]) as $exp

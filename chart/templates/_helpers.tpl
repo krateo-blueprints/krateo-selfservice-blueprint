@@ -2085,3 +2085,27 @@ A render that stops changes nothing: the last release stays as it is. The list i
 {{- end -}}
 {{- $out | toJson -}}
 {{- end -}}
+
+{{/*
+What the customer's status says about the platform's Git login, in one of four fixed texts (annotation krateo.io/git-login on the portal
+route; docs/child-composition-status.md). Empty when the platform hands out no login and the customer has no connection of their own.
+The same answer the ExternalSecret in vcluster.yaml follows: the source first, then the list.
+*/}}
+{{- define "selfservice-krateo.gitLogin" -}}
+{{- $source := (include "selfservice-krateo.gitSource" . | fromJson).source -}}
+{{- if eq $source "connection" -}}
+own Git connection
+{{- else -}}
+{{-   with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "selfservice-platform") -}}
+{{-     if include "selfservice-krateo.platformKey" (list $ .data "git-provider-token-store") | trim -}}
+{{-       if eq $source "none" -}}
+removed after a disconnect
+{{-       else if has (include "selfservice-krateo.tenantName" $) (include "selfservice-krateo.tenantList" (list $ .data "git-provider-token-tenants") | fromJson).tenants -}}
+handed over
+{{-       else -}}
+not named in git-provider-token-tenants
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- end -}}

@@ -179,6 +179,9 @@ metadata:
 {{- with ($.Values.childKrateo.agents | default dict)._offReason }}
     krateo.io/assistant-reason: {{ . | quote }}
 {{- end }}
+{{- with include "selfservice-krateo.gitLogin" $ }}
+    krateo.io/git-login: {{ . | quote }}
+{{- end }}
 {{- with include "selfservice-krateo.trialExpires" $ }}
     krateo.io/trial-expires-at: {{ . | quote }}
 {{- end }}

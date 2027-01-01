@@ -268,6 +268,8 @@ A customer can have their own Git connection (the `git-connection` chart, one re
 | never had a connection | the same |
 | had a connection that was removed | none, unless named in both `git-provider-token-tenants` and `git-provider-token-after-disconnect` |
 
+Name every customer who has the login in `git-provider-token-tenants` before their platform goes to 0.2.177 or later; `hack/check-git-login.py` lists those who are missing. A name added later is enough to bring the login back. The customer's `status.gitLogin` shows the outcome.
+
 An excepted customer, one who gets the platform's token again after a disconnect, must be in both lists: `git-provider-token-tenants` and `git-provider-token-after-disconnect`.
 
 - **Connected.** The ExternalSecret reads the store `git-connection-<namespace>` and the Secret `git-connection-<namespace>-token`. The connection's ConfigMap must name exactly these two (or neither, before the first token), or the render is refused with a fixed text. The annotation `git.krateo.io/server-host` comes from key `serverHost` of the ConfigMap `git-connection-platform`.

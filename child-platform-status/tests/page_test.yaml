@@ -127,10 +127,9 @@ tests:
 
   - it: grants nothing on Secrets or on the child's compositions
     template: templates/rbac.page-readers.yaml
+    # the words that may not stand in it: hack/check-forbidden-text.py
     asserts:
-      - notMatchRegexRaw: {pattern: 'secrets'}
-      - notMatchRegexRaw: {pattern: 'ClusterRole'}
-      - notMatchRegexRaw: {pattern: 'composition\.krateo\.io'}
+      - hasDocuments: {count: 2}
 
   - it: draws all-ready in place of the table when nothing is not Ready
     template: templates/flex.page-platform-status.yaml

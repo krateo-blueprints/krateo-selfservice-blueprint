@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Child composition status (a child is just another composition: its images and health, read from the pods it syncs to the host)
-description: How the SelfserviceKrateo composition carries status.runningImages, status.runningImagesByComposition and status.childPlatform, all read from the pods vcluster syncs into the composition's own host namespace; the thirteen statusDataTemplate entries as one component entry file the installer must carry, the RBAC identity and grant, the 403 a tenant gets for another namespace, and what the host cannot see. Replaces the reader-kubeconfig design.
+description: How the SelfserviceKrateo composition carries status.runningImages, status.runningImagesByComposition and status.childPlatform, all read from the pods vcluster syncs into the composition's own host namespace; the fourteen statusDataTemplate entries as one component entry file the installer must carry, the RBAC identity and grant, the 403 a tenant gets for another namespace, and what the host cannot see. Replaces the reader-kubeconfig design.
 tags: [status, restaction, statusDataTemplate, images, health, vcluster, rbac]
 timestamp: 2026-12-13T00:00:00Z
 ---
@@ -69,13 +69,27 @@ Succeeded, and returns one object:
 
 The portal route `selfservice-status` already reads carries two more annotations: `krateo.io/assistant` (`On` or `Off`) and, only while off, `krateo.io/assistant-reason`. The reason is one of three fixed texts and names no tenant: `switched off for the platform (agents-enabled)`, `this tenant isn't on the platform's list (agents-tenants)`, `switched off in the tenant's own settings`. The platform order is the platform switch, then the list, then the tenant's own settings. The component entry carries two entries beside `plan`: `assistant` from `.api.portal.items[0].metadata.annotations["krateo.io/assistant"]` and `assistantReason` from the other annotation (empty while on). No new stage and no new right: the route is already read.
 
+## The Git login, handed over or not
+
+The same route carries `krateo.io/git-login`, which the entry `gitLogin` shows in the customer's status. It is one of four fixed texts:
+
+| `status.gitLogin` | Meaning |
+|---|---|
+| `handed over` | the platform's Git login is delivered to this customer |
+| `not named in git-provider-token-tenants` | the customer is missing in that platform key; the login comes by itself once the name is there |
+| `own Git connection` | the customer's own connection is the source, whatever the list says |
+| `removed after a disconnect` | the customer had a connection and removed it; the platform's login comes back only with the customer in both lists |
+
+It says what this chart delivers, not whether the Git server accepts it. It is empty when the platform hands out no login. The rules are in
+`docs/configuration.md`, "The credential follows the customer's connection".
+
 ## The entries the installer carries
 
 The SelfserviceKrateo CompositionDefinition is owned by the platform installer (a Helm-managed object of the parent's
 installer release, with `krateo.io/tier: catalog`). This chart does not render it: `chart/compositiondefinition.yaml` is the release
 asset for registering the chart by hand and carries no `apiRef`. What the installer registers it with, `apiRef`
-(`selfservice-status`), `upgradePolicy` and all thirteen `statusDataTemplate` entries (`url`, `plan`, `expiresAt`, `assistant`,
-`assistantReason`, `health`, `runningImages`, `runningImagesByComposition`, `childPlatform`, `childAccess`, `console`, `tenantIsolation`,
+(`selfservice-status`), `upgradePolicy` and all fourteen `statusDataTemplate` entries (`url`, `plan`, `expiresAt`, `assistant`,
+`assistantReason`, `gitLogin`, `health`, `runningImages`, `runningImagesByComposition`, `childPlatform`, `childAccess`, `console`, `tenantIsolation`,
 `tenantSeparation`), is one file:
 `selfservice-status/component-entry/selfservice-krateo.component-entry.yaml`,
 attached to every release as `selfservice-krateo.component-entry.yaml`. **The installer must carry that file as it is.** Without it a

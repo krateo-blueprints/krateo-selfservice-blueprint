@@ -88,7 +88,7 @@ a closed schema without it refuses the injected values. It is not a tenant input
 Every tenant input is unchanged: `instanceName`, `datastore`, `childAdmin`, `openstackScope`, `tenantIsolation`,
 `childKrateo.features`, `vertexAI`, `sleep`, `ingress`, `agents` (`enabled`, `budgetAlert`, `builderGate`, the broker and
 key settings, `registryPull.secretName` / `.secretNamespace` / `.secretKey`, `kagentSettle.enabled`), `serviceDesk`
-(`enabled`, `oauthClientId`, `tokenRotation`, `requesterGroups`) and `ssoFederation` (`enabled`, `username`, `adminGroup`,
+(`enabled`, `oauthClientId`, `tokenRotation`, `requesterGroups`, `list`) and `ssoFederation` (`enabled`, `username`, `adminGroup`,
 `openstackProject`).
 
 ## The voice UI node (`childKrateo.voiceUi`)
