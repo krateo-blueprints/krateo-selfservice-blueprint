@@ -4,18 +4,18 @@ suite: child service desk list, off by default
 templates:
   - templates/vcluster.yaml
 release:
-  name: acme
-  namespace: tenant-acme
+  name: example
+  namespace: tenant-example
 set:
-  instanceName: acme
+  instanceName: example
   childAdmin.username: a
   childAdmin.password: not-a-credential
   childKrateo.serviceDesk.enabled: true
-  childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+  childKrateo.serviceDesk.oauthClientId: krateo-example-public
 profile:
   childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
   childKrateo.serviceDesk.platform.organizations:
-    - {namespace: tenant-acme, name: acme, organizationId: 7001}
+    - {namespace: tenant-example, name: example, organizationId: 7001}
 tests:
   - it: "off by default: an entry in the profile alone writes nothing"
     documentSelector: {path: kind, value: Vcluster}

@@ -4,21 +4,21 @@ suite: child service desk list, on
 templates:
   - templates/vcluster.yaml
 release:
-  name: acme
-  namespace: tenant-acme
+  name: example
+  namespace: tenant-example
 set:
-  instanceName: acme
+  instanceName: example
   childAdmin.username: a
   childAdmin.password: not-a-credential
   childKrateo.serviceDesk.enabled: true
-  childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+  childKrateo.serviceDesk.oauthClientId: krateo-example-public
   childKrateo.serviceDesk.list: true
 profile:
   childKrateo.installer.version: "0.3.2000"
   childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
   childKrateo.serviceDesk.platform.organizations:
     - {namespace: tenant-other, name: other, organizationId: 7002}
-    - {namespace: tenant-acme, name: acme, organizationId: 7001}
+    - {namespace: tenant-example, name: example, organizationId: 7001}
 tests:
   - it: "the values of the inner installer, whole"
     documentSelector: {path: kind, value: Vcluster}
@@ -39,7 +39,7 @@ tests:
   - it: "the largest number comes out digit by digit"
     profile:
       childKrateo.serviceDesk.platform.organizations:
-        - {namespace: tenant-acme, name: acme, organizationId: 9007199254740991}
+        - {namespace: tenant-example, name: example, organizationId: 9007199254740991}
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n      organizationId: 9007199254740991\n'}
@@ -54,13 +54,13 @@ tests:
   - it: "same name, other namespace: not this platform's entry"
     profile:
       childKrateo.serviceDesk.platform.organizations:
-        - {namespace: tenant-other, name: acme, organizationId: 7002}
+        - {namespace: tenant-other, name: example, organizationId: 7002}
     asserts:
       - failedTemplate: {errorPattern: "childKrateo.serviceDesk.list needs this platform's organization at the service desk, and none is set"}
   - it: "same namespace, other name: not this platform's entry"
     profile:
       childKrateo.serviceDesk.platform.organizations:
-        - {namespace: tenant-acme, name: other, organizationId: 7002}
+        - {namespace: tenant-example, name: other, organizationId: 7002}
     asserts:
       - failedTemplate: {errorPattern: "childKrateo.serviceDesk.list needs this platform's organization at the service desk, and none is set"}
   - it: "no list of organizations at all"
@@ -71,33 +71,33 @@ tests:
   - it: "two entries for this platform"
     profile:
       childKrateo.serviceDesk.platform.organizations:
-        - {namespace: tenant-acme, name: acme, organizationId: 7001}
-        - {namespace: tenant-acme, name: acme, organizationId: 7002}
+        - {namespace: tenant-example, name: example, organizationId: 7001}
+        - {namespace: tenant-example, name: example, organizationId: 7002}
     asserts:
       - failedTemplate: {errorPattern: "childKrateo.serviceDesk.platform.organizations has more than one entry for this platform"}
   # ---- the number, for a profile that went past the schema
   - it: "a number written as text"
     profile:
       childKrateo.serviceDesk.platform.organizations:
-        - {namespace: tenant-acme, name: acme, organizationId: "7001"}
+        - {namespace: tenant-example, name: example, organizationId: "7001"}
     asserts:
       - failedTemplate: {errorPattern: "needs an organizationId that is a whole number above 0"}
   - it: "zero"
     profile:
       childKrateo.serviceDesk.platform.organizations:
-        - {namespace: tenant-acme, name: acme, organizationId: 0}
+        - {namespace: tenant-example, name: example, organizationId: 0}
     asserts:
       - failedTemplate: {errorPattern: "needs an organizationId that is a whole number above 0"}
   - it: "a fraction"
     profile:
       childKrateo.serviceDesk.platform.organizations:
-        - {namespace: tenant-acme, name: acme, organizationId: 7001.5}
+        - {namespace: tenant-example, name: example, organizationId: 7001.5}
     asserts:
       - failedTemplate: {errorPattern: "needs an organizationId that is a whole number above 0"}
   - it: "an entry without a number"
     profile:
       childKrateo.serviceDesk.platform.organizations:
-        - {namespace: tenant-acme, name: acme}
+        - {namespace: tenant-example, name: example}
     asserts:
       - failedTemplate: {errorPattern: "needs an organizationId that is a whole number above 0"}
   # ---- the inner installer
@@ -115,7 +115,7 @@ tests:
     profile:
       childKrateo.installer.version: "0.3.1999"
       childKrateo.installer.platforms:
-        - {namespace: tenant-acme, name: acme, version: "0.3.2001", componentVersions: {}}
+        - {namespace: tenant-example, name: example, version: "0.3.2001", componentVersions: {}}
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n      organizationId: 7001\n'}
