@@ -10,7 +10,7 @@ set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"; src="${1:-$root/chart}"
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 busybox="mirror.gcr.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
-name="tenancy-sep-$$"; work="$(mktemp -d)"; kc="$work/host"; vkc="$work/child"; fails=0; rows=0; pfpid=0
+name="tenancy-sep-$$"; port=$((20000 + $$ % 10000)); work="$(mktemp -d)"; kc="$work/host"; vkc="$work/child"; fails=0; rows=0; pfpid=0
 ok() { echo "PASS  $*"; rows=$((rows+1)); }
 bad() { echo "FAIL  $*"; rows=$((rows+1)); fails=$((fails+1)); }
 die() { echo "FAIL  setup: $*"; exit 1; }
@@ -30,15 +30,16 @@ EOF
 kind create cluster --name "$name" --kubeconfig "$kc" --image "$node_image" --config "$work/kind.yaml" >/dev/null 2>&1 || die "kind"
 for f in "$root"/chart/ci/crds/*.yaml; do K apply --server-side --force-conflicts -f "$f" >/dev/null || die "CRDs"; done
 K wait --for=condition=Established crd --all --timeout=120s >/dev/null || die "CRDs not established"
-K create namespace tenant-up >/dev/null; K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null || die "the stand-in profile"
+K create namespace tenant-up >/dev/null; K label namespace tenant-up identity.krateo.io/access=none >/dev/null  # no account id is recorded here, so no membership is written
+K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null || die "the stand-in profile"
 K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 helm --kubeconfig "$kc" upgrade --install cilium cilium --repo https://helm.cilium.io --version 1.16.5 -n kube-system --set ipam.mode=kubernetes --set operator.replicas=1 --wait --timeout 8m >"$work/log" 2>&1 || { tail -5 "$work/log"; die "cilium"; }
 K wait --for=condition=Ready node --all --timeout=300s >/dev/null || die "node"
 printf 'controlPlane: {statefulSet: {resources: {requests: {cpu: 100m, memory: 256Mi}}}}\n' > "$work/vc.yaml"
 helm --kubeconfig "$kc" upgrade --install up vcluster --repo https://charts.loft.sh --version 0.37.9 -n tenant-up -f "$work/vc.yaml" --wait --timeout 8m >"$work/log" 2>&1 || { tail -5 "$work/log"; die "vcluster"; }
 waitFor 300 K -n tenant-up get secret vc-up || die "no kubeconfig of the vcluster"
-( trap 'kill $! 2>/dev/null; exit' TERM; while true; do kubectl --kubeconfig "$kc" -n tenant-up port-forward svc/up 18443:443 >/dev/null 2>&1 & wait $!; sleep 1; done ) & pfpid=$!
-K -n tenant-up get secret vc-up -o jsonpath='{.data.config}' | base64 -d | sed -e '/certificate-authority-data/d' -e 's#server: .*#server: https://127.0.0.1:18443\n    insecure-skip-tls-verify: true#' > "$vkc"
+( trap 'kill $! 2>/dev/null; exit' TERM; while true; do kubectl --kubeconfig "$kc" -n tenant-up port-forward svc/up $port:443 >/dev/null 2>&1 & wait $!; sleep 1; done ) & pfpid=$!
+K -n tenant-up get secret vc-up -o jsonpath='{.data.config}' | base64 -d | sed -e '/certificate-authority-data/d' -e 's#server: .*#server: https://127.0.0.1:'"$port"'\n    insecure-skip-tls-verify: true#' > "$vkc"
 waitFor 180 V get namespaces || die "the vcluster doesn't answer"
 for n in krateo-system tenant-alice team-blue shop books; do
   V create namespace "$n" >/dev/null 2>&1
@@ -58,6 +59,8 @@ step "the chart"
 cp -R "$src" "$work/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/g' "$work/chart/Chart.yaml"; rm -f "$work/chart/Chart.yaml.bak"
 TI='{"enabled":true,"podCIDRs":["10.244.0.0/16"],"serviceCIDRs":["10.96.0.0/16"],"nodeResolverCIDRs":["127.0.0.11/32"],"apiServerEgress":"port","apiServerPorts":[6443,8443]}'
 RULE=up-tenant-isolation-tenants
+# The key has an effect only where the customer platform signs its people in through the main platform (made-up addresses, nothing calls them).
+K -n krateo-system patch configmap selfservice-platform --type merge -p '{"data":{"parent-sso-enabled":"true","parent-sso-issuer":"https://keycloak.ci.example.test/realms/krateo","parent-sso-realm":"krateo","parent-sso-client-configuration":"keycloak-admin","parent-sso-group-configuration":"keycloak-admin-groups","parent-sso-hook-url":"https://keycloak-admin.ci.example.test","parent-sso-hook-realm":"krateo-hook","parent-sso-hook-client-id":"identity-lifecycle","parent-sso-hook-secret":"identity-lifecycle-idp","parent-sso-hook-secret-key":"clientSecret","parent-sso-step-up-flow-alias":"krateo-portal-stepup"}}' >/dev/null || die "the sign-in keys"
 update() { # <child-tenancy-tenants> <child-tenancy-own-namespaces> <child-tenancy-ended>: set the keys, render, apply, delete what is no longer rendered
   K -n krateo-system patch configmap selfservice-platform --type merge -p "$(jq -nc --arg ti "$TI" --arg t "$1" --arg o "$2" --arg e "$3" '{data:{"tenant-isolation":$ti,"child-tenancy-tenants":$t,"child-tenancy-own-namespaces":$o,"child-tenancy-ended":$e}}')" >/dev/null || die "keys"
   K apply -f "$root/chart/ci/profile-objects.yaml" --dry-run=client -o json | jq -c '.items[] | select(.kind == "StorageClass")' | K apply -f - >/dev/null 2>&1
