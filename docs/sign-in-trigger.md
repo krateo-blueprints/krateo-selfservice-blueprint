@@ -44,6 +44,19 @@ With `person`, look at the person's object in `person.namespace`. Its name is `p
 If all three are right, `status.state` must be `Active`, `status.principal` `human`, and `status.issuedGroups` must hold the tenants' group. An area that
 exists but belongs to another username, has no access, or carries the mark of a deleted account isn't completed either.
 
+## Person objects missing, and after a restore
+
+A missing Person object means "unknown", not "gone": a write may have failed and is repeated, the last sign-in may be older than authn 0.67.0, or a
+restore is under way. Nothing generated is deleted or changed because of it; only nothing new is created until the object is there.
+
+A Person object that was deleted and made again, by a restore for example, has another uid. Kyverno then no longer updates what it generated from the
+earlier one, and reports nothing: an edited quota doesn't arrive, and the mark of a deleted account isn't written. So after a restore of the people
+namespace, when authn has logged `people reconcile done`, run the job once in both charts: `relabel.target: person`, `relabel.mode: apply` and a
+higher `relabel.run`. Then set `relabel.mode: "off"`.
+
+Restore the session Secrets too, or before the Person objects: the layouts' clean-up removes the saved layout of a person whose Person object
+exists and whose session Secret doesn't. That is so with both triggers.
+
 ## Change from `secret` to `person`
 
 Kyverno updates an object it generated only while the label `generate.kyverno.io/trigger-uid` names today's trigger. So existing objects must be
