@@ -131,10 +131,10 @@ def main():
             print(f"FAIL  {chart}/{suite}: nothing to search, \"{holds}\" is not in the render\n{out[-3000:]}"); red = 1
             continue
         kinds = len(re.findall(r"(?m)^kind: ", text))
-        for pattern, plant in forbidden:
+        for n, (pattern, plant) in enumerate(forbidden, 1):
             hits = [l for l in text.splitlines() if re.search(pattern, l)]
-            # the lines are not printed: one of them could hold what must not be shown
-            print(f"{'FAIL' if hits else 'PASS'}  {chart}/{suite}: /{pattern[:60]}/ is in {len(hits)} lines of {kinds} rendered objects"); red |= bool(hits)
+            # neither the lines nor the pattern are printed, only the pattern's number in CASES: a line could hold what must not be shown
+            print(f"{'FAIL' if hits else 'PASS'}  {chart}/{suite}: pattern {n} of {len(forbidden)} is in {len(hits)} lines of {kinds} rendered objects"); red |= bool(hits)
             bad, out = render(chart, suite, test, templates, plant)
             ok = holds in bad and re.search(pattern, bad)
             print(f"{'PASS' if ok else 'FAIL'}  {chart}/{suite}: planted in {os.path.basename(plant[0])}, {'found' if ok else 'NOT found' + chr(10) + out[-2000:]}"); red |= not ok
