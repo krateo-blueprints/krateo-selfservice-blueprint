@@ -147,7 +147,7 @@ resources in tenantRole.compositionResources (the read verbs on every compositio
 {{- if . }}object.?status.issuedGroups.orValue([]){{ else }}object.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n"){{ end -}}
 {{- end -}}
 
-{{- /* Is this a trigger at all. The comparison keeps these as they are: without them no record could be written either. */ -}}
+{{- /* Is this a trigger at all. */ -}}
 {{- define "tenant-onboarding.triggerConditions" -}}
 {{- if . -}}
 # Blocked, Reserved, a machine or a missing status: not evaluated, so whatever exists stays as it is.

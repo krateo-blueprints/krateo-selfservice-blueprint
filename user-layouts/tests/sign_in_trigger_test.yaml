@@ -4,7 +4,7 @@ templates:
   - templates/rbac.yaml
 release: {name: user-layouts, namespace: krateo-system}
 tests:
-  - it: at the defaults nothing of the Person trigger or the comparison is rendered (planted control)
+  - it: at the defaults nothing of the Person trigger is rendered (planted control)
     asserts:
       - hasDocuments: {count: 2}
         template: templates/policy.yaml
@@ -31,23 +31,6 @@ tests:
     set: {trigger: person}
     asserts:
       - failedTemplate: {errorPattern: "person.namespace is required"}
-  - it: the comparison adds two policies that write into its own namespace only
-    template: templates/policy.yaml
-    set: {compare.enabled: true, person.namespace: people}
-    asserts:
-      - hasDocuments: {count: 4}
-      - equal: {path: metadata.name, value: krateo-user-layouts-compare-secret}
-        documentIndex: 2
-      - equal: {path: metadata.name, value: krateo-user-layouts-compare-person}
-        documentIndex: 3
-      - lengthEqual: {path: spec.generate, count: 1}
-        documentIndex: 2
-      - lengthEqual: {path: spec.generate, count: 1}
-        documentIndex: 3
-      - matchRegex: {path: "spec.generate[0].expression", pattern: '^generator\.Apply\("krateo-[a-z]+-compare", variables\.record\)$'}
-        documentIndex: 2
-      - matchRegex: {path: "spec.generate[0].expression", pattern: '^generator\.Apply\("krateo-[a-z]+-compare", variables\.record\)$'}
-        documentIndex: 3
   - it: both controllers may read people while the Person trigger is on, and nobody may delete
     template: templates/rbac.yaml
     set: {trigger: person, person.namespace: people}
@@ -213,21 +196,6 @@ tests:
   - it: includeAccount off stops the render
     template: templates/policy.yaml
     set: {trigger: person, person.namespace: people}
-    kubernetesProvider:
-      scheme:
-        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
-        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
-        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
-        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
-      objects:
-        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
-        - {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: people.person.authn.krateo.io}, spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {properties: {status: {properties: {state: {type: string}, issuedGroups: {type: string}, credentialUntil: {type: string}, account: {type: object}, signInEnded: {type: string}}}}}}}]}}
-        - {apiVersion: v1, kind: ConfigMap, metadata: {name: authn, namespace: krateo-system}, data: {AUTHN_PEOPLE_NAMESPACE: "people", AUTHN_PEOPLE_INCLUDE_GROUPS: "true"}}
-    asserts:
-      - failedTemplate: {errorPattern: "needs authn.s people.includeAccount: true"}
-  - it: the comparison asks for the same settings
-    template: templates/policy.yaml
-    set: {compare.enabled: true, person.namespace: people}
     kubernetesProvider:
       scheme:
         "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}

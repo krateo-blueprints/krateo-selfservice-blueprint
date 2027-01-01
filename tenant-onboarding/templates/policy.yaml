@@ -35,28 +35,20 @@ A retired username (Person: Blocked with status.retiredAt; authn keeps the name 
 it: the person's existing namespace gets the annotation krateo.io/tenant-retired with that time, and the account's issuer and id leave it in the same
 update. Role, quota and everything in the namespace stay. From then on the namespace is nobody's (the variable `owned`, for both triggers): a later
 person of the same name gets nothing until an administrator has removed it.
-
-compare.enabled adds two policies from this same text, one per trigger. They touch no tenant namespace: each records, in one ConfigMap per
-person, what it would do and why (the variable `record`).
 */}}
 {{- include "tenant-onboarding.guard" . }}
 {{- include "sign-in-trigger.check" . }}
-{{- range $run := include "sign-in-trigger.runs" . | fromJsonArray }}
-{{- $person := eq $run.source "person" }}
-{{- with $ }}
-{{- if $run.compare }}
----
-{{- end }}
+{{- $person := eq .Values.trigger "person" }}
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
-  name: krateo-tenant-onboarding{{ $run.suffix }}
+  name: krateo-tenant-onboarding
   annotations:
     policies.kyverno.io/title: Tenant onboarding
     policies.kyverno.io/description: >-
       Generates tenant-<username-label> (Role, RoleBinding to the exact username, LimitRange,
       ResourceQuota) from a human's authn {{ ternary "Person object" "session Secret" $person }}. Synchronize is off, so it never
-      deletes a tenant.{{ if $run.compare }} This copy only records what it would do.{{ end }}
+      deletes a tenant.
 spec:
   useServerSideApply: true
   evaluation:
@@ -89,8 +81,7 @@ spec:
           operator: Exists
 {{- $isTrigger := include "tenant-onboarding.triggerConditions" $person }}
 {{- $isOnboarded := include "tenant-onboarding.conditions" (dict "ctx" . "person" $person) }}
-{{- $unmet := "" }}
-{{- if and $person (not $run.compare) }}
+{{- if $person }}
   matchConditions:
     # A retired username passes the first three, which ask for what authn no longer keeps (the state Active, the principal, the groups).
 {{- range concat ($isTrigger | fromYamlArray) ($isOnboarded | fromYamlArray) }}
@@ -98,17 +89,10 @@ spec:
       expression: >-
         {{ if has .name (list "is-active" "is-human" "is-tenant") }}{{ include "tenant-onboarding.retired" $ }} || {{ end }}({{ .expression | replace "\n" " " }})
 {{- end }}
-{{- else if not $run.compare }}
+{{- else }}
   matchConditions:
 {{ $isTrigger | indent 4 }}
 {{ $isOnboarded | indent 4 }}
-{{- else if $person }}
-{{- /* The comparison evaluates everybody, and a condition that does not hold becomes the record's reason. */}}
-{{- $unmet = include "sign-in-trigger.firstUnmet" (concat ($isTrigger | fromYamlArray) ($isOnboarded | fromYamlArray)) }}
-{{- else }}
-{{- $unmet = include "sign-in-trigger.firstUnmet" ($isOnboarded | fromYamlArray) }}
-  matchConditions:
-{{ $isTrigger | indent 4 }}
 {{- end }}
   variables:
     - name: user
@@ -338,7 +322,7 @@ spec:
             "spec": dyn({"hard": {{ include "tenant-onboarding.hard" . }}})
           }
         ]
-{{- if and $person (not $run.compare) }}
+{{- if $person }}
     - name: retired
       expression: {{ include "tenant-onboarding.retired" . }}
     # The mark goes onto the namespace of exactly this name, and once there it is sent back unchanged at every scan. The account's annotations
@@ -365,64 +349,20 @@ spec:
           }
         ]
 {{- end }}
-{{- if or $person $run.compare }}
+{{- if $person }}
     # Why nothing is written, or "". One question after the other, so a read that fails is an error and never an answer.
     - name: reason
       expression: >-
-{{- if $run.compare }}
-        {{ $unmet }}
-{{- else }}
         variables.retired ? "retired" :
-{{- end }}
         !variables.owned ? "area-not-theirs" :
         variables.noAccess ? "no-access" :
-{{- if $person }}
         variables.existing != null
         ? (has(variables.existing.metadata.deletionTimestamp) ? "area-being-deleted" :
            variables.existingId != "" && variables.existingIssuer != "" && size(variables.stamp) != 2 ? "account-not-confirmed" : "")
         : size(variables.stamp) != 2 && !(object.?status.strategy.orValue("") in ["basic", "ldap", "oauth"]) ? "account-missing" :
 {{ include "sign-in-trigger.noOpenSignIn" . | indent 8 }}
-{{- else }}
-        ""
-{{- end }}
-{{- end }}
-{{- if $run.compare }}
-    - name: hex
-      expression: hash.sha256(variables.user).substring(0, 16)
-    # Checksums instead of the content: no group and no account id stands here.
-    - name: record
-      expression: >-
-        [
-          {
-            "apiVersion": dyn("v1"),
-            "kind": dyn("ConfigMap"),
-            "metadata": dyn({
-              "name": dyn({{ printf "%s-" $run.source | toJson }} + variables.hex),
-              "namespace": dyn({{ .Values.compare.namespace | toJson }}),
-              "labels": dyn({"krateo.io/trigger-compare": {{ $run.source | toJson }}})
-            }),
-            "data": dyn({
-              "area": variables.ns,
-              "nameLength": string(size(variables.user)),
-              "decision": variables.reason != "" ? "nothing" : variables.existing == null ? "create" : "update",
-              "reason": variables.reason,
-              "account": size(variables.stamp) == 2 ? hash.sha256(variables.stamp[0] + "\n" + variables.stamp[1]) : "",
-              "conflict": variables.reason == "" && variables.conflict ? "true" : "",
-              "namespaceSum": variables.reason == "" ? hash.sha256(json.marshal(variables.namespace)) : "",
-              "objectsSum": variables.reason == "" ? hash.sha256(json.marshal(variables.inNamespace)) : "",
-              "rulesSum": hash.sha256(json.marshal(dyn({{ include "tenant-onboarding.roleRules" . }}))),
-              "quota": variables.reason == "" ? json.marshal(dyn({{ include "tenant-onboarding.hard" . }})) : ""
-            })
-          }
-        ]
 {{- end }}
   generate:
-{{- if $run.compare }}
-    - expression: 'generator.Apply({{ .Values.compare.namespace | toJson }}, variables.record)'
-{{- else }}
 {{- $write := ternary "variables.reason == \"\"" "variables.owned && !variables.noAccess" $person }}
     - expression: 'generator.Apply("", {{ if $person }}variables.retire ? variables.retiredNamespace : {{ end }}{{ $write }} ? variables.namespace : [])'
     - expression: 'generator.Apply(variables.ns, {{ $write }} ? variables.inNamespace : [])'
-{{- end }}
-{{- end }}
-{{- end }}

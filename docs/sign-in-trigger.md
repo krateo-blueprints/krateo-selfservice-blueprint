@@ -24,8 +24,8 @@ The render reads these settings on the cluster and stops with one sentence if on
 - Only a Person object of a human in state `Active` counts. For anybody else nothing is evaluated, and what exists stays as it is.
 - A tenant namespace, or a layout, that does not exist yet is created only while the sign-in is known to be open:
   `status.credentialUntil` is in the future and `status.signInEnded` is present and `false`. A missing value is unknown, and unknown creates nothing.
-- A sign-in through OpenID Connect without `status.account` creates no tenant namespace; an existing one stays as it is. The comparison
-  names the reason (`account-missing`); without it, the Person object shows strategy `oidc` and no `account`. `oauth`, `basic` and `ldap` never have an account and are treated as with `secret`.
+- A sign-in through OpenID Connect without `status.account` creates no tenant namespace; an existing one stays as it is. The Person
+  object then shows strategy `oidc` and no `account`. `oauth`, `basic` and `ldap` never have an account and are treated as with `secret`.
 - A tenant namespace that carries an account id is not changed by a sign-in that names no account. It gets no conflict mark either.
 - A username of more than 50 characters works. With `secret` it does not.
 - A tenant namespace that is being deleted is not completed.
@@ -66,7 +66,8 @@ on only Kyverno itself may change that label. So after a change of `trigger`, in
 - only what is created afterwards follows the new trigger.
 
 Use `person` on a platform that has no tenant namespaces yet. Where there are some, leave `secret`. If `trigger` was changed there by mistake, set it back:
-what was generated before the change is updated again at the person's next sign-in, as long as their session Secret is still the same object.
+what was generated before the change is updated again at the person's next sign-in, as long as their session Secret is still the same object. Leave `person.namespace` set then: the
+layouts' clean-up needs it for what was made from a Person object.
 
 ## Turn `person` on
 
@@ -81,20 +82,3 @@ Do each step in both charts.
 
 If a setting is missing, the render stops and names it. Installed through core-provider, the composition's condition `ChartRenderable` says only which
 template refused; the sentence itself is in the output of `helm template` or `helm upgrade --dry-run=server` with the same values.
-
-## Compare the two triggers
-
-`compare.enabled: true` with `person.namespace` adds two policies that record what each trigger would do, one ConfigMap per person and trigger, in
-`compare.namespace`. They change no tenant namespace and no layout. The records are named `secret-...` and `person-...` with the same ending for the same
-person, and carry the label `krateo.io/trigger-compare`. This lists the people whose two records differ, or who have only one:
-
-```sh
-kubectl get configmaps -n krateo-onboarding-compare -l krateo.io/trigger-compare -o json | jq -r '
-  .items | group_by(.metadata.name | sub("^(secret|person)-"; ""))[]
-  | select(length != 2 or .[0].data != .[1].data)
-  | map(.metadata.labels["krateo.io/trigger-compare"] + ": " + (.data | tojson)) | join("\n") + "\n"'
-```
-
-A difference is expected where "What is different with `person`" names it; `reason` says which rule it was. The records name usernames. Each chart creates
-its own namespace for them: give the two charts two different ones (the defaults are), because Helm refuses one that another release owns. With
-`compare.enabled: false` the namespace is removed, and the records with it.

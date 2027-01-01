@@ -13,9 +13,6 @@ check(){ # <root>
     a="$(section "$1/tenant-onboarding/values.yaml" "$k")"; b="$(section "$1/user-layouts/values.yaml" "$k")"
     [ -n "$a" ] && [ "$a" = "$b" ] || { echo "FAIL: the defaults of '$k' differ between the two charts, or could not be read"; rc=1; }
   done
-  # Helm refuses a namespace that another release owns: the two comparisons need one each.
-  a="$(section "$1/tenant-onboarding/values.yaml" compare | grep namespace:)"; b="$(section "$1/user-layouts/values.yaml" compare | grep namespace:)"
-  [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ] || { echo "FAIL: compare.namespace is the same in the two charts, or could not be read"; rc=1; }
   return $rc
 }
 if [ "${1:-}" = "--self-test" ]; then
@@ -26,8 +23,6 @@ if [ "${1:-}" = "--self-test" ]; then
   if check "$t/r" >/dev/null 2>&1; then echo "FAIL self-test: a different text was accepted"; exit 1; fi
   fresh; sed -i.b 's/^trigger: secret/trigger: person/' "$t/r/user-layouts/values.yaml"
   if check "$t/r" >/dev/null 2>&1; then echo "FAIL self-test: a different default was accepted"; exit 1; fi
-  fresh; sed -i.b 's/namespace: krateo-layouts-compare/namespace: krateo-onboarding-compare/' "$t/r/user-layouts/values.yaml"
-  if check "$t/r" >/dev/null 2>&1; then echo "FAIL self-test: one namespace for both comparisons was accepted"; exit 1; fi
   echo "PASS self-test"; exit 0
 fi
 check "$here" && echo "PASS: both charts start from the same sign-in text"

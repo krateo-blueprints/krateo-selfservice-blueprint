@@ -4,34 +4,19 @@ What starts the policies of this chart: the session Secret of a sign-in (trigger
 (hack/check-sign-in-trigger-copies.sh compares them). See docs/sign-in-trigger.md.
 */ -}}
 
-{{- /* "true" when anything of this release reads Person objects: the trigger or the comparison. */ -}}
-{{- define "sign-in-trigger.usesPerson" -}}
-{{- if or (eq .Values.trigger "person") .Values.compare.enabled -}}true{{- end -}}
-{{- end -}}
-
-{{- /* The policies to render: the one that writes, then, while the comparison is on, one per trigger that only records what it would do. */ -}}
-{{- define "sign-in-trigger.runs" -}}
-{{- $runs := list (dict "source" .Values.trigger "compare" false "suffix" "") -}}
-{{- if .Values.compare.enabled -}}
-{{- $runs = append $runs (dict "source" "secret" "compare" true "suffix" "-compare-secret") -}}
-{{- $runs = append $runs (dict "source" "person" "compare" true "suffix" "-compare-person") -}}
-{{- end -}}
-{{- $runs | toJson -}}
-{{- end -}}
-
 {{- /*
 Refuses a setting that would leave people out without a word. The first part looks at the values only. The second looks at the cluster, so it
 bites on a real install and never under `helm template` (there kube-system is not found, and nothing can be checked).
 */ -}}
 {{- define "sign-in-trigger.check" -}}
-{{- range $k := list "trigger" "person" "compare" }}
+{{- range $k := list "trigger" "person" }}
 {{- if not (hasKey $.Values $k) }}{{ fail (printf "%s is required (the chart's values.yaml sets it; an override must not remove it)" $k) }}{{ end }}
 {{- end }}
 {{- if not (has .Values.trigger (list "secret" "person")) }}{{ fail "trigger must be \"secret\" or \"person\"" }}{{ end }}
-{{- if include "sign-in-trigger.usesPerson" . }}
+{{- if eq .Values.trigger "person" }}
 {{- $p := .Values.person }}
 {{- range $k := list "namespace" "authnNamespace" "authnConfigMap" }}
-{{- if not (index $p $k) }}{{ fail (printf "person.%s is required by trigger person and compare.enabled. Nothing was changed." $k) }}{{ end }}
+{{- if not (index $p $k) }}{{ fail (printf "person.%s is required by trigger person. Nothing was changed." $k) }}{{ end }}
 {{- end }}
 {{- if lookup "v1" "Namespace" "" "kube-system" }}
 {{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "people.person.authn.krateo.io" }}
@@ -77,23 +62,13 @@ object.status.signInEnded != false ? "sign-in-ended" : ""
 {{- end -}}
 
 {{- /*
-Conditions (a list of name and expression) as the start of ONE expression on one line: the name of the first that does not hold, else
-what the caller writes after it.
-*/ -}}
-{{- define "sign-in-trigger.firstUnmet" -}}
-{{- range . -}}
-!({{ .expression | replace "\n" " " }}) ? {{ .name | toJson }} :{{ " " }}
-{{- end -}}
-{{- end -}}
-
-{{- /*
 Kyverno's rights for Person objects: the trigger, read-only. (dict "ctx" . "prefix" <name prefix>). The reports controller asks for the same:
 Kyverno 1.19.2 calls a policy ready only if that controller can read its trigger kind (kyverno/kyverno#18351).
 */ -}}
 {{- define "sign-in-trigger.rbac" -}}
 {{- $prefix := .prefix }}
 {{- with .ctx }}
-{{- if or (eq .Values.trigger "person") .Values.compare.enabled }}
+{{- if eq .Values.trigger "person" }}
 {{- range $c := list "background" "reports" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -107,38 +82,6 @@ rules:
     resources: [people]
     verbs: [get, list, watch]
 {{- end }}
-{{- end }}
-{{- if .Values.compare.enabled }}
----
-# The comparison's records: a namespace of their own, gone with compare.enabled.
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: {{ .Values.compare.namespace }}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ $prefix }}:kyverno-background-compare
-  namespace: {{ .Values.compare.namespace }}
-rules:
-  - apiGroups: [""]
-    resources: [configmaps]
-    verbs: [get, list, watch, create, update, patch]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ $prefix }}:kyverno-background-compare
-  namespace: {{ .Values.compare.namespace }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ $prefix }}:kyverno-background-compare
-subjects:
-  - kind: ServiceAccount
-    name: {{ .Values.kyvernoRbac.backgroundControllerServiceAccount.name }}
-    namespace: {{ .Values.kyvernoRbac.backgroundControllerServiceAccount.namespace }}
 {{- end }}
 {{- end }}
 {{- end -}}
