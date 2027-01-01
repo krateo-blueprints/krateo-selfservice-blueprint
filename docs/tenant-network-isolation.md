@@ -67,4 +67,4 @@ The platform never starts a connection to a tenant: no rule admits a platform po
 
 The main cluster's half comes first: `tenant-onboarding` `tenantNetworkIsolation.enabled` (the rule of each tenant's own namespace) and the `tenant-admission` version with
 the label rules. Then the key `child-tenancy-tenants`, which needs `tenantIsolation.enabled` and `podCIDRs` (the render stops otherwise). The way back is the reverse order
-(see the README).
+(see the README). Emptying the key doesn't end sessions that are already open; they run until they expire (`child-session-lifetime`).

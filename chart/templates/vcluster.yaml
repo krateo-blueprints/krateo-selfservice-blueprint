@@ -679,8 +679,8 @@ GONE under vcluster's syncer.
 {{-   $serviceDeskFeature = printf "%s\n  tenantOnboarding: true" $serviceDeskFeature -}}
 {{-   $serviceDeskOwned = printf "%s\n  - tenantOnboarding" $serviceDeskOwned -}}
 {{-   $tenancyValues = printf "\n  tenant-onboarding:\n    tenantGroups: %s%s" ($parentSSO.tenantClaimGroups | toJson) (ternary (printf "\n    tenantRole:\n      compositionResources: %s" ($parentSSO.tenantCompositions | toJson)) "" (not (empty $parentSSO.tenantCompositions))) -}}
-{{- /* What a tenant reads in its own portal: the shell (floor under every page), the compositions page, the dashboard and the blueprints page (its create form offers a person only
-       the namespaces where that person may create), which filter per person. Arrays replace wholesale in a
+{{- /* What a tenant reads in its own portal: the shell (floor under every page), the compositions page, the dashboard and the blueprints page. The first two filter per person, and the
+       create form offers a person only the namespaces where that person may create; the blueprint records aren't filtered. Arrays replace wholesale in a
        merge patch, so the pages keep the groups their chart presets (admins and devs in compositions-page, dashboard-page and blueprints-page 1.8.313, the version installer 0.3.978 pins; read from the published charts) and add the tenant group. Other pages are for administrators' groups and are not listed. */ -}}
 {{-   $tenancyValues = printf "%s\n  portal:\n    readerGroups: %s\n  compositions-page:\n    readerGroups: %s\n  dashboard-page:\n    readerGroups: %s\n  blueprints-page:\n    readerGroups: %s" $tenancyValues ($parentSSO.tenantClaimGroups | toJson) (concat (list "admins" "devs") $parentSSO.tenantClaimGroups | toJson) (concat (list "admins" "devs") $parentSSO.tenantClaimGroups | toJson) (concat (list "admins" "devs") $parentSSO.tenantClaimGroups | toJson) -}}
 {{- /* Several tenants need the child's authn to name each person's session Secret after the exact username and to write the marks that tenant-onboarding looks for (authn
