@@ -4,6 +4,30 @@
 
 ## Unreleased
 
+## 0.2.179
+
+- **Before you upgrade.** From a version before 0.2.177: name every customer who has the platform's Git login in the platform key
+  `git-provider-token-tenants` first, on the `Installer` object; check that the ConfigMap `selfservice-platform` shows the names, then
+  raise the version. `hack/check-git-login.py` lists the customers who are missing. Before going back to a version before 0.2.178,
+  empty `childKrateo.installer.platforms`. The platform installer must carry this release's component entry, which has one more status field.
+
+### Added
+
+- **A customer's status shows whether the platform's Git login is handed over, and if not, why.** New field `status.gitLogin`, one of four
+  fixed texts. It stands as one annotation on the platform's portal route. When the text changes, the control plane is not replaced. The field needs the
+  component entry of this release in the platform installer. See `docs/child-composition-status.md`.
+- `hack/check-git-login.py` names the customers who would lose the Git login in the step to 0.2.177 or later. Run it before that step.
+- **The status fields of OpenStack 0.3.89 are carried.** A profile that names this version gets the console's address, its button text,
+  the help desk queue and, new with it, the sign-in level set for the console (`status.urlRequiresAcr`). The default version is unchanged.
+- **A customer platform's service desk can list all requests of the customer's organization.** `childKrateo.serviceDesk.list`, off by
+  default, adds one read-only list for the customer's administrators, also of requests that were not raised in the portal. The
+  platform's operator sets the organization in the profile (`childKrateo.serviceDesk.platform.organizations`, entries of `{namespace,
+  name, organizationId}`). It needs a child installer that accepts the settings; until then the switch is refused.
+
+### Changed
+
+- **The form hides what is typed into these two fields:** `childAdmin.password` and `childKrateo.agents.clientKey`.
+
 ## 0.2.178
 
 ### Added
