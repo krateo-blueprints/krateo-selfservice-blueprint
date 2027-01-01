@@ -47,7 +47,8 @@
           "type": "boolean"
         },
         "name": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
         }
       }
     },
@@ -64,7 +65,8 @@
         "apiServerCidrs": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
           }
         },
         "apiServerPort": {
@@ -84,10 +86,12 @@
       "properties": {
         "repository": {
           "type": "string",
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
           "minLength": 1
         },
         "tag": {
           "type": "string",
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
           "minLength": 1
         },
         "pullPolicy": {
@@ -125,6 +129,7 @@
         },
         "namespace": {
           "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
           "minLength": 1
         },
         "overdue": {
@@ -170,10 +175,12 @@
       }
     },
     "nameOverride": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
     },
     "fullnameOverride": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
     },
     "cleanupController": {
       "type": "object",
@@ -181,10 +188,12 @@
       "properties": {
         "serviceAccount": {
           "type": "string",
+          "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$",
           "minLength": 1
         },
         "namespace": {
           "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
           "minLength": 1
         }
       }

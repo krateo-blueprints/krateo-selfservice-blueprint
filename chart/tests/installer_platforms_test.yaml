@@ -1,0 +1,403 @@
+# childKrateo.installer.platforms: one platform's own inner installer, a platform setting; and no version goes back by accident.
+suite: "own inner installer of one platform"
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+chart:
+  version: 9.8.7
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ssoFederation.enabled: false
+profile:
+  childKrateo.installer.version: "0.3.1000"
+  childKrateo.installer.componentVersions: {default-part: "1.0.0"}
+tests:
+  # ---- choosing the entry
+  - it: "the entry of this platform replaces version and holds as a whole"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.1001", componentVersions: {own-part: "2.0.0"}}
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.version', value: "0.3.1001"}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '  - name: "own-part"\n    version: "2\.0\.0"'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'default-part'}
+      - equal: {path: 'metadata.annotations["selfservice.krateo.io/installer-choice"]', value: "own/0.3.1001"}
+  - it: "same namespace, other name: the default"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: other, version: "0.3.1001", componentVersions: {}}
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.version', value: "0.3.1000"}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'default-part'}
+      - notExists: {path: 'metadata.annotations["selfservice.krateo.io/installer-choice"]'}
+  - it: "same name, other namespace: the default"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-other, name: acme, version: "0.3.1001", componentVersions: {}}
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.version', value: "0.3.1000"}
+      - notExists: {path: 'metadata.annotations["selfservice.krateo.io/installer-choice"]'}
+  - it: "nothing moves, 1 of 3: no list"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchSnapshot: {path: spec}
+  - it: "nothing moves, 2 of 3: an empty list"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.platforms: []
+    asserts:
+      - matchSnapshot: {path: spec}
+  - it: "nothing moves, 3 of 3: a list naming only another platform"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-other, name: other, version: "0.3.1001", componentVersions: {}}
+    asserts:
+      - matchSnapshot: {path: spec}
+  # ---- refusals: fixed texts, nothing of another platform
+  - it: "two entries for this platform"
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.1001", componentVersions: {}}
+        - {namespace: tenant-acme, name: acme, version: "0.3.1002", componentVersions: {}}
+    asserts:
+      - failedTemplate: {errorPattern: 'childKrateo\.installer\.platforms has more than one entry for this platform$'}
+  - it: "two entries for another platform do not stop this one"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-other, name: other, version: "0.3.1001", componentVersions: {}}
+        - {namespace: tenant-other, name: other, version: "bad", componentVersions: {}}
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.version', value: "0.3.1000"}
+  - it: "a version that is not exact: the text ends where it says"
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "v0.3.1001", componentVersions: {}}
+        - {namespace: tenant-other, name: other, version: "0.3.1002", componentVersions: {}}
+    asserts:
+      - failedTemplate: {errorPattern: 'the entry for this platform needs a version that is an exact semantic version$'}
+  - it: "no componentVersions in the entry"
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.1001"}
+    asserts:
+      - failedTemplate: {errorPattern: 'the entry for this platform needs componentVersions, a map of name to version \(\{\} holds nothing\)$'}
+  # ---- the version floors read this platform's version
+  - it: "a floor refuses this platform's own old version"
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.853", componentVersions: {}}
+    asserts:
+      - failedTemplate: {errorPattern: 'childKrateo\.installer\.version must be >= 0\.3\.854'}
+  # ---- the daemonset collector can be held
+  - it: "a hold of the daemonset collector goes onto the entry the chart writes, once"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.componentVersions: {otel-collector-daemonset: "0.1.60"}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n    version: "0\.1\.60"\n  - name: openstack\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'name: "otel-collector-daemonset"'}
+  # ---- the three collectors: each alone, all together, and for one platform only; one entry a name
+  - it: "collectors held: tail sampling alone"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.installer.componentVersions: {otel-collector-tailsampling: "0.1.31"}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: "otel-collector-tailsampling"\n    version: "0\.1\.31"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-tailsampling"?\n.*- name: "?otel-collector-tailsampling"?\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '- name: "?otel-collector-deployment"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n  - name: openstack\n'}
+  - it: "collectors held: deployment alone"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.installer.componentVersions: {otel-collector-deployment: "0.3.38"}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '- name: "?otel-collector-tailsampling"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: "otel-collector-deployment"\n    version: "0\.3\.38"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-deployment"?\n.*- name: "?otel-collector-deployment"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n  - name: openstack\n'}
+  - it: "collectors held: daemonset alone"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.installer.componentVersions: {otel-collector-daemonset: "0.1.69"}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '- name: "?otel-collector-tailsampling"?\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '- name: "?otel-collector-deployment"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n    version: "0\.1\.69"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-daemonset"?\n.*- name: "?otel-collector-daemonset"?\n'}
+  - it: "collectors held: all three"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.installer.componentVersions: {otel-collector-tailsampling: "0.1.31", otel-collector-deployment: "0.3.38", otel-collector-daemonset: "0.1.69"}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: "otel-collector-tailsampling"\n    version: "0\.1\.31"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-tailsampling"?\n.*- name: "?otel-collector-tailsampling"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: "otel-collector-deployment"\n    version: "0\.3\.38"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-deployment"?\n.*- name: "?otel-collector-deployment"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n    version: "0\.1\.69"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-daemonset"?\n.*- name: "?otel-collector-daemonset"?\n'}
+  - it: "collectors held: all three in the entry of this platform"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.installer.componentVersions: {}
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.984", componentVersions: {otel-collector-tailsampling: "0.1.31", otel-collector-deployment: "0.3.38", otel-collector-daemonset: "0.1.69"}}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: "otel-collector-tailsampling"\n    version: "0\.1\.31"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-tailsampling"?\n.*- name: "?otel-collector-tailsampling"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: "otel-collector-deployment"\n    version: "0\.3\.38"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-deployment"?\n.*- name: "?otel-collector-deployment"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n    version: "0\.1\.69"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?s)- name: "?otel-collector-daemonset"?\n.*- name: "?otel-collector-daemonset"?\n'}
+  - it: "collectors held: all three in the entry of another platform change nothing here"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.984"
+      childKrateo.installer.componentVersions: {}
+      childKrateo.installer.platforms:
+        - {namespace: tenant-other, name: acme, version: "0.3.984", componentVersions: {otel-collector-tailsampling: "0.1.31", otel-collector-deployment: "0.3.38", otel-collector-daemonset: "0.1.69"}}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '- name: "?otel-collector-tailsampling"?\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '- name: "?otel-collector-deployment"?\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  - name: otel-collector-daemonset\n  - name: openstack\n'}
+  - it: "0.1.40 is the lowest"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.version: "0.3.989"
+      childKrateo.installer.componentVersions: {otel-collector-daemonset: "0.1.40"}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'name: otel-collector-daemonset\n    version: "0\.1\.40"'}
+  - it: "from installer 0.3.990 on, 0.1.59 is the lowest: below it is refused"
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.990", componentVersions: {otel-collector-daemonset: "0.1.58"}}
+    asserts:
+      - failedTemplate: {errorPattern: 'otel-collector-daemonset below 0\.1\.59 does not start with the settings an installer from 0\.3\.990 on gives it'}
+  - it: "from installer 0.3.990 on, 0.1.59 is the lowest: 0.1.59 is taken"
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.990", componentVersions: {otel-collector-daemonset: "0.1.59"}}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'name: otel-collector-daemonset\n    version: "0\.1\.59"'}
+  - it: "below 0.1.40 is refused, in the default"
+    profile:
+      childKrateo.installer.componentVersions: {otel-collector-daemonset: "0.1.36"}
+    asserts:
+      - failedTemplate: {errorPattern: 'otel-collector-daemonset below 0\.1\.40 exits at start-up inside a customer platform$'}
+  - it: "below 0.1.40 is refused, in an entry"
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.1001", componentVersions: {otel-collector-daemonset: "0.1.39"}}
+    asserts:
+      - failedTemplate: {errorPattern: 'otel-collector-daemonset below 0\.1\.40 exits at start-up'}
+  # ---- nothing goes back by accident
+  - it: "the default is older than what runs: refused"
+    release: {upgrade: true}
+    kubernetesProvider:
+      objects:
+        - apiVersion: composition.krateo.io/v0-37-9
+          kind: Vcluster
+          metadata: {name: acme, namespace: tenant-acme}
+          spec:
+            experimental:
+              deploy:
+                vcluster:
+                  helm:
+                    - release: {name: installer, namespace: krateo-system}
+                      chart: {name: installer, version: "0.3.1094"}
+                      values: "components: []\n"
+    asserts:
+      - failedTemplate: {errorPattern: 'this would take the platform''s installer back to an older version; it stops here\.'}
+  - it: "the default is newer: moves"
+    release: {upgrade: true}
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      objects:
+        - apiVersion: composition.krateo.io/v0-37-9
+          kind: Vcluster
+          metadata: {name: acme, namespace: tenant-acme}
+          spec:
+            experimental:
+              deploy:
+                vcluster:
+                  helm:
+                    - release: {name: installer, namespace: krateo-system}
+                      chart: {name: installer, version: "0.3.999"}
+                      values: "components: []\n"
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.version', value: "0.3.1000"}
+  - it: "the same version: stays"
+    release: {upgrade: true}
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      objects:
+        - apiVersion: composition.krateo.io/v0-37-9
+          kind: Vcluster
+          metadata: {name: acme, namespace: tenant-acme}
+          spec:
+            experimental:
+              deploy:
+                vcluster:
+                  helm:
+                    - release: {name: installer, namespace: krateo-system}
+                      chart: {name: installer, version: "0.3.1000"}
+                      values: "components: []\n"
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.version', value: "0.3.1000"}
+  - it: "an entry older than what runs, no permission: refused"
+    release: {upgrade: true}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.984", componentVersions: {}}
+    kubernetesProvider:
+      objects:
+        - apiVersion: composition.krateo.io/v0-37-9
+          kind: Vcluster
+          metadata: {name: acme, namespace: tenant-acme}
+          spec:
+            experimental:
+              deploy:
+                vcluster:
+                  helm:
+                    - release: {name: installer, namespace: krateo-system}
+                      chart: {name: installer, version: "0.3.1094"}
+                      values: "components: []\n"
+    asserts:
+      - failedTemplate: {errorPattern: 'this would take the platform''s installer back to an older version; it stops here\.'}
+  - it: "an entry with the permission for exactly the running version: goes back"
+    release: {upgrade: true}
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.984", componentVersions: {}, allowDowngradeFrom: "0.3.1094"}
+    kubernetesProvider:
+      objects:
+        - apiVersion: composition.krateo.io/v0-37-9
+          kind: Vcluster
+          metadata: {name: acme, namespace: tenant-acme}
+          spec:
+            experimental:
+              deploy:
+                vcluster:
+                  helm:
+                    - release: {name: installer, namespace: krateo-system}
+                      chart: {name: installer, version: "0.3.1094"}
+                      values: "components: []\n"
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.version', value: "0.3.984"}
+  - it: "a permission that names another version does nothing"
+    release: {upgrade: true}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.984", componentVersions: {}, allowDowngradeFrom: "0.3.1093"}
+    kubernetesProvider:
+      objects:
+        - apiVersion: composition.krateo.io/v0-37-9
+          kind: Vcluster
+          metadata: {name: acme, namespace: tenant-acme}
+          spec:
+            experimental:
+              deploy:
+                vcluster:
+                  helm:
+                    - release: {name: installer, namespace: krateo-system}
+                      chart: {name: installer, version: "0.3.1094"}
+                      values: "components: []\n"
+    asserts:
+      - failedTemplate: {errorPattern: 'this would take the platform''s installer back to an older version; it stops here\.'}
+  - it: "a held part that would go down: refused"
+    release: {upgrade: true}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.1000", componentVersions: {some-part: "1.0.0"}}
+    kubernetesProvider:
+      objects:
+        - apiVersion: composition.krateo.io/v0-37-9
+          kind: Vcluster
+          metadata: {name: acme, namespace: tenant-acme}
+          spec:
+            experimental:
+              deploy:
+                vcluster:
+                  helm:
+                    - release: {name: installer, namespace: krateo-system}
+                      chart: {name: installer, version: "0.3.1000"}
+                      values: "components:\n  - name: some-part\n    version: 1.1.0\n"
+    asserts:
+      - failedTemplate: {errorPattern: 'this would take a held part of the platform back to an older version'}
+  - it: "the daemonset hold that would go down: refused"
+    release: {upgrade: true}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.1000", componentVersions: {otel-collector-daemonset: "0.1.60"}}
+    kubernetesProvider:
+      objects:
+        - apiVersion: composition.krateo.io/v0-37-9
+          kind: Vcluster
+          metadata: {name: acme, namespace: tenant-acme}
+          spec:
+            experimental:
+              deploy:
+                vcluster:
+                  helm:
+                    - release: {name: installer, namespace: krateo-system}
+                      chart: {name: installer, version: "0.3.1000"}
+                      values: "components:\n  - name: otel-collector-daemonset\n    version: 0.1.69\n"
+    asserts:
+      - failedTemplate: {errorPattern: 'this would take a held part of the platform back to an older version'}
+  - it: "a held part that goes up: moves"
+    release: {upgrade: true}
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.1001", componentVersions: {some-part: "1.2.0"}}
+    kubernetesProvider:
+      objects:
+        - apiVersion: composition.krateo.io/v0-37-9
+          kind: Vcluster
+          metadata: {name: acme, namespace: tenant-acme}
+          spec:
+            experimental:
+              deploy:
+                vcluster:
+                  helm:
+                    - release: {name: installer, namespace: krateo-system}
+                      chart: {name: installer, version: "0.3.1000"}
+                      values: "components:\n  - name: some-part\n    version: 1.1.0\n"
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.version', value: "0.3.1001"}
+  - it: "a removed hold is not judged here: the check before a profile change does it"
+    release: {upgrade: true}
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.installer.platforms:
+        - {namespace: tenant-acme, name: acme, version: "0.3.1001", componentVersions: {}}
+    kubernetesProvider:
+      objects:
+        - apiVersion: composition.krateo.io/v0-37-9
+          kind: Vcluster
+          metadata: {name: acme, namespace: tenant-acme}
+          spec:
+            experimental:
+              deploy:
+                vcluster:
+                  helm:
+                    - release: {name: installer, namespace: krateo-system}
+                      chart: {name: installer, version: "0.3.1000"}
+                      values: "components:\n  - name: some-part\n    version: 1.1.0\n"
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.version', value: "0.3.1001"}

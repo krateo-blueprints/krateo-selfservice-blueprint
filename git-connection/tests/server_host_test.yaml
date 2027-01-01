@@ -1,0 +1,178 @@
+# The Git server of customers' connections, as the chart reads it: one bare host name or absent. Anything else stops the render.
+suite: the Git server of the connections
+templates: [templates/connection.yaml]
+release: {name: c1, namespace: krateo-system}
+set: {customerNamespace: tenant-a}
+tests:
+  - it: "accepted: absent"
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap": {gvr: {group: "", version: v1, resource: configmaps}, namespaced: true}
+        "v1/Namespace": {gvr: {group: "", version: v1, resource: namespaces}, namespaced: false}
+        "github.krateo.io/v2022-11-28/CustomProperty": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: customproperties}, namespaced: true}
+        "github.krateo.io/v2022-11-28/OrgInfo": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: orginfos}, namespaced: true}
+        "external-secrets.io/v1/ExternalSecret": {gvr: {group: "external-secrets.io", version: v1, resource: externalsecrets}, namespaced: true}
+        "external-secrets.io/v1/ClusterSecretStore": {gvr: {group: "external-secrets.io", version: v1, resource: clustersecretstores}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "77", keySecretName: conn-app-key}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-a, uid: 11112222-3333-4444-5555-666677778888}}
+    asserts:
+      - equal: {path: data.state, value: Waiting}
+        documentIndex: 0
+  - it: "accepted: empty"
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap": {gvr: {group: "", version: v1, resource: configmaps}, namespaced: true}
+        "v1/Namespace": {gvr: {group: "", version: v1, resource: namespaces}, namespaced: false}
+        "github.krateo.io/v2022-11-28/CustomProperty": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: customproperties}, namespaced: true}
+        "github.krateo.io/v2022-11-28/OrgInfo": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: orginfos}, namespaced: true}
+        "external-secrets.io/v1/ExternalSecret": {gvr: {group: "external-secrets.io", version: v1, resource: externalsecrets}, namespaced: true}
+        "external-secrets.io/v1/ClusterSecretStore": {gvr: {group: "external-secrets.io", version: v1, resource: clustersecretstores}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "77", keySecretName: conn-app-key, serverHost: ""}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-a, uid: 11112222-3333-4444-5555-666677778888}}
+    asserts:
+      - equal: {path: data.state, value: Waiting}
+        documentIndex: 0
+  - it: "accepted: git.example.org"
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap": {gvr: {group: "", version: v1, resource: configmaps}, namespaced: true}
+        "v1/Namespace": {gvr: {group: "", version: v1, resource: namespaces}, namespaced: false}
+        "github.krateo.io/v2022-11-28/CustomProperty": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: customproperties}, namespaced: true}
+        "github.krateo.io/v2022-11-28/OrgInfo": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: orginfos}, namespaced: true}
+        "external-secrets.io/v1/ExternalSecret": {gvr: {group: "external-secrets.io", version: v1, resource: externalsecrets}, namespaced: true}
+        "external-secrets.io/v1/ClusterSecretStore": {gvr: {group: "external-secrets.io", version: v1, resource: clustersecretstores}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "77", keySecretName: conn-app-key, serverHost: "git.example.org"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-a, uid: 11112222-3333-4444-5555-666677778888}}
+    asserts:
+      - equal: {path: data.state, value: Waiting}
+        documentIndex: 0
+  - it: "accepted: localhost"
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap": {gvr: {group: "", version: v1, resource: configmaps}, namespaced: true}
+        "v1/Namespace": {gvr: {group: "", version: v1, resource: namespaces}, namespaced: false}
+        "github.krateo.io/v2022-11-28/CustomProperty": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: customproperties}, namespaced: true}
+        "github.krateo.io/v2022-11-28/OrgInfo": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: orginfos}, namespaced: true}
+        "external-secrets.io/v1/ExternalSecret": {gvr: {group: "external-secrets.io", version: v1, resource: externalsecrets}, namespaced: true}
+        "external-secrets.io/v1/ClusterSecretStore": {gvr: {group: "external-secrets.io", version: v1, resource: clustersecretstores}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "77", keySecretName: conn-app-key, serverHost: "localhost"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-a, uid: 11112222-3333-4444-5555-666677778888}}
+    asserts:
+      - equal: {path: data.state, value: Waiting}
+        documentIndex: 0
+  - it: "refused: a scheme"
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap": {gvr: {group: "", version: v1, resource: configmaps}, namespaced: true}
+        "v1/Namespace": {gvr: {group: "", version: v1, resource: namespaces}, namespaced: false}
+        "github.krateo.io/v2022-11-28/CustomProperty": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: customproperties}, namespaced: true}
+        "github.krateo.io/v2022-11-28/OrgInfo": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: orginfos}, namespaced: true}
+        "external-secrets.io/v1/ExternalSecret": {gvr: {group: "external-secrets.io", version: v1, resource: externalsecrets}, namespaced: true}
+        "external-secrets.io/v1/ClusterSecretStore": {gvr: {group: "external-secrets.io", version: v1, resource: clustersecretstores}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "77", keySecretName: conn-app-key, serverHost: "http://git.example.org"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-a, uid: 11112222-3333-4444-5555-666677778888}}
+    asserts:
+      - failedTemplate: {errorPattern: 'key serverHost of the ConfigMap git-connection-platform must be one bare host name'}
+  - it: "refused: a port"
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap": {gvr: {group: "", version: v1, resource: configmaps}, namespaced: true}
+        "v1/Namespace": {gvr: {group: "", version: v1, resource: namespaces}, namespaced: false}
+        "github.krateo.io/v2022-11-28/CustomProperty": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: customproperties}, namespaced: true}
+        "github.krateo.io/v2022-11-28/OrgInfo": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: orginfos}, namespaced: true}
+        "external-secrets.io/v1/ExternalSecret": {gvr: {group: "external-secrets.io", version: v1, resource: externalsecrets}, namespaced: true}
+        "external-secrets.io/v1/ClusterSecretStore": {gvr: {group: "external-secrets.io", version: v1, resource: clustersecretstores}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "77", keySecretName: conn-app-key, serverHost: "git.example.org:8443"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-a, uid: 11112222-3333-4444-5555-666677778888}}
+    asserts:
+      - failedTemplate: {errorPattern: 'key serverHost of the ConfigMap git-connection-platform must be one bare host name'}
+  - it: "refused: a path"
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap": {gvr: {group: "", version: v1, resource: configmaps}, namespaced: true}
+        "v1/Namespace": {gvr: {group: "", version: v1, resource: namespaces}, namespaced: false}
+        "github.krateo.io/v2022-11-28/CustomProperty": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: customproperties}, namespaced: true}
+        "github.krateo.io/v2022-11-28/OrgInfo": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: orginfos}, namespaced: true}
+        "external-secrets.io/v1/ExternalSecret": {gvr: {group: "external-secrets.io", version: v1, resource: externalsecrets}, namespaced: true}
+        "external-secrets.io/v1/ClusterSecretStore": {gvr: {group: "external-secrets.io", version: v1, resource: clustersecretstores}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "77", keySecretName: conn-app-key, serverHost: "git.example.org/org"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-a, uid: 11112222-3333-4444-5555-666677778888}}
+    asserts:
+      - failedTemplate: {errorPattern: 'key serverHost of the ConfigMap git-connection-platform must be one bare host name'}
+  - it: "refused: a list"
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap": {gvr: {group: "", version: v1, resource: configmaps}, namespaced: true}
+        "v1/Namespace": {gvr: {group: "", version: v1, resource: namespaces}, namespaced: false}
+        "github.krateo.io/v2022-11-28/CustomProperty": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: customproperties}, namespaced: true}
+        "github.krateo.io/v2022-11-28/OrgInfo": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: orginfos}, namespaced: true}
+        "external-secrets.io/v1/ExternalSecret": {gvr: {group: "external-secrets.io", version: v1, resource: externalsecrets}, namespaced: true}
+        "external-secrets.io/v1/ClusterSecretStore": {gvr: {group: "external-secrets.io", version: v1, resource: clustersecretstores}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "77", keySecretName: conn-app-key, serverHost: "git.example.org,github.com"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-a, uid: 11112222-3333-4444-5555-666677778888}}
+    asserts:
+      - failedTemplate: {errorPattern: 'key serverHost of the ConfigMap git-connection-platform must be one bare host name'}
+  - it: "refused: a wildcard"
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap": {gvr: {group: "", version: v1, resource: configmaps}, namespaced: true}
+        "v1/Namespace": {gvr: {group: "", version: v1, resource: namespaces}, namespaced: false}
+        "github.krateo.io/v2022-11-28/CustomProperty": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: customproperties}, namespaced: true}
+        "github.krateo.io/v2022-11-28/OrgInfo": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: orginfos}, namespaced: true}
+        "external-secrets.io/v1/ExternalSecret": {gvr: {group: "external-secrets.io", version: v1, resource: externalsecrets}, namespaced: true}
+        "external-secrets.io/v1/ClusterSecretStore": {gvr: {group: "external-secrets.io", version: v1, resource: clustersecretstores}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "77", keySecretName: conn-app-key, serverHost: "*.example.org"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-a, uid: 11112222-3333-4444-5555-666677778888}}
+    asserts:
+      - failedTemplate: {errorPattern: 'key serverHost of the ConfigMap git-connection-platform must be one bare host name'}
+  - it: "refused: upper case"
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap": {gvr: {group: "", version: v1, resource: configmaps}, namespaced: true}
+        "v1/Namespace": {gvr: {group: "", version: v1, resource: namespaces}, namespaced: false}
+        "github.krateo.io/v2022-11-28/CustomProperty": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: customproperties}, namespaced: true}
+        "github.krateo.io/v2022-11-28/OrgInfo": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: orginfos}, namespaced: true}
+        "external-secrets.io/v1/ExternalSecret": {gvr: {group: "external-secrets.io", version: v1, resource: externalsecrets}, namespaced: true}
+        "external-secrets.io/v1/ClusterSecretStore": {gvr: {group: "external-secrets.io", version: v1, resource: clustersecretstores}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "77", keySecretName: conn-app-key, serverHost: "Git.example.org"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-a, uid: 11112222-3333-4444-5555-666677778888}}
+    asserts:
+      - failedTemplate: {errorPattern: 'key serverHost of the ConfigMap git-connection-platform must be one bare host name'}
+  - it: "refused: a space at the end"
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap": {gvr: {group: "", version: v1, resource: configmaps}, namespaced: true}
+        "v1/Namespace": {gvr: {group: "", version: v1, resource: namespaces}, namespaced: false}
+        "github.krateo.io/v2022-11-28/CustomProperty": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: customproperties}, namespaced: true}
+        "github.krateo.io/v2022-11-28/OrgInfo": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: orginfos}, namespaced: true}
+        "external-secrets.io/v1/ExternalSecret": {gvr: {group: "external-secrets.io", version: v1, resource: externalsecrets}, namespaced: true}
+        "external-secrets.io/v1/ClusterSecretStore": {gvr: {group: "external-secrets.io", version: v1, resource: clustersecretstores}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "77", keySecretName: conn-app-key, serverHost: "git.example.org "}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-a, uid: 11112222-3333-4444-5555-666677778888}}
+    asserts:
+      - failedTemplate: {errorPattern: 'key serverHost of the ConfigMap git-connection-platform must be one bare host name'}
+  - it: "refused: a line break at the end"
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap": {gvr: {group: "", version: v1, resource: configmaps}, namespaced: true}
+        "v1/Namespace": {gvr: {group: "", version: v1, resource: namespaces}, namespaced: false}
+        "github.krateo.io/v2022-11-28/CustomProperty": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: customproperties}, namespaced: true}
+        "github.krateo.io/v2022-11-28/OrgInfo": {gvr: {group: "github.krateo.io", version: v2022-11-28, resource: orginfos}, namespaced: true}
+        "external-secrets.io/v1/ExternalSecret": {gvr: {group: "external-secrets.io", version: v1, resource: externalsecrets}, namespaced: true}
+        "external-secrets.io/v1/ClusterSecretStore": {gvr: {group: "external-secrets.io", version: v1, resource: clustersecretstores}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "77", keySecretName: conn-app-key, serverHost: "git.example.org\n"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-a, uid: 11112222-3333-4444-5555-666677778888}}
+    asserts:
+      - failedTemplate: {errorPattern: 'key serverHost of the ConfigMap git-connection-platform must be one bare host name'}

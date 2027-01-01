@@ -85,7 +85,7 @@ RoleBinding (never the layout ConfigMap, so the person's saved layout stays).
 {{- $s := .secret -}}
 {{- with .ctx -}}
 - name: ledger
-  expression: dyn(resource.Get("v1", "configmaps", {{ .Values.noAccess.ledger.namespace | toJson }}, {{ .Values.noAccess.ledger.configMap | toJson }}))
+  expression: {{ printf "dyn(resource.Get(\"v1\", \"configmaps\", %s, %s))" (.Values.noAccess.ledger.namespace | toJson) (.Values.noAccess.ledger.configMap | toJson) | quote }}
 - name: ledgered
   expression: >-
     dyn(variables.ledger).?data[?{{ $s }}.metadata.name.substring(0, size({{ $s }}.metadata.name) - size("-clientconfig"))].orValue("") != ""

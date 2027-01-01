@@ -854,8 +854,10 @@ componentValues:
 {{-   fail "childKrateo.installer.componentVersions must be a map of name to version" -}}
 {{- end -}}
 {{- if $componentVersions -}}
-{{-   $written := list "otel-collector-daemonset" "openstack" "krateo-auth-basic" "voice-ui" -}}
-{{-   range $c := ($installerValues | include "selfservice-krateo.parsed" | fromYaml).components -}}{{- $written = append $written $c.name -}}{{- end -}}
+{{-   $written := list "openstack" "krateo-auth-basic" "voice-ui" -}}
+{{-   range $c := ($installerValues | include "selfservice-krateo.parsed" | fromYaml).components -}}
+{{-     if ne $c.name "otel-collector-daemonset" -}}{{- $written = append $written $c.name -}}{{- end -}}
+{{-   end -}}
 {{-   $entries := "" -}}
 {{-   range $name := keys $componentVersions | sortAlpha -}}
 {{-     if not (regexMatch "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" $name) -}}
@@ -868,10 +870,29 @@ componentValues:
 {{-     if not (and (kindIs "string" $version) (regexMatch "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$" $version)) -}}
 {{-       fail "childKrateo.installer.componentVersions: a version must be an exact semantic version, like 1.2.3" -}}
 {{-     end -}}
-{{-     $entries = printf "%s\n  - name: %q\n    version: %q" $entries $name $version -}}
+{{-     if eq $name "otel-collector-daemonset" -}}
+{{- /* This chart writes this part's entry itself (the no-host-access collector), so the version goes onto that entry. */ -}}
+{{-       if lt ((semver $version).Compare (semver "0.1.40")) 0 -}}
+{{-         fail "otel-collector-daemonset below 0.1.40 exits at start-up inside a customer platform" -}}
+{{-       end -}}
+{{- /* From 0.3.990 on the installer itself writes config.addressMinimisation for this part, a key the collector below 0.1.59 does not start with. */ -}}
+{{-       if and (lt ((semver $version).Compare (semver "0.1.59")) 0) (ge ((semver (toString $ck.installer.version)).Compare (semver "0.3.990")) 0) -}}
+{{-         fail "otel-collector-daemonset below 0.1.59 does not start with the settings an installer from 0.3.990 on gives it: hold it at 0.1.59 or later, or take the hold out" -}}
+{{-       end -}}
+{{-       $entry := "\n  - name: otel-collector-daemonset\n" -}}
+{{-       if not (contains $entry $installerValues) -}}
+{{-         fail "the installer values have no otel-collector-daemonset entry to hold" -}}
+{{-       end -}}
+{{-       $installerValues = replace $entry (printf "%s    version: %q\n" $entry $version) $installerValues -}}
+{{-     else -}}
+{{-       $entries = printf "%s\n  - name: %q\n    version: %q" $entries $name $version -}}
+{{-     end -}}
 {{-   end -}}
-{{-   $installerValues = replace "\nfeatures:\n" (printf "%s\nfeatures:\n" $entries) $installerValues -}}
+{{-   if $entries -}}
+{{-     $installerValues = replace "\nfeatures:\n" (printf "%s\nfeatures:\n" $entries) $installerValues -}}
+{{-   end -}}
 {{- end -}}
+{{- include "selfservice-krateo.noDowngrade" (list . $installerValues) -}}
 {{/* Assistants need the agent gateway (helper assistantsNeedGateway). The installer values just built are read back (helper
      assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
 {{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}
@@ -1930,6 +1951,10 @@ metadata:
     # The platform parts this child is meant to run, for the status (docs/child-cause.md): childPlatform counts a part that has no pod
     # as not ready, and health names it. They follow the features: all three belong to features.portal; "-" means none expected.
     selfservice.krateo.io/expected-parts: {{ if $ck.features.portal }}"frontend,authn,snowplow"{{ else }}"-"{{ end }}
+    {{- /* Only for a platform with its own entry in childKrateo.installer.platforms: none means the default. */}}
+    {{- with $.Values._ownInstaller }}
+    selfservice.krateo.io/installer-choice: {{ printf "own/%s" .version | quote }}
+    {{- end }}
     {{- /* Only for an OpenStack version the chart carries no status fields for (files/openstack-status-data/), so a platform on a carried version renders as it always did. */}}
     {{- if $osStatusMissing }}
     selfservice.krateo.io/openstack-status: "The OpenStack addresses are not available for this OpenStack version."

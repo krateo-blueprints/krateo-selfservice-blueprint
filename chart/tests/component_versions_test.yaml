@@ -37,11 +37,6 @@ tests:
       childKrateo.installer.componentVersions: {}
     asserts:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '  - name: "'}
-  - it: "refused, a name the chart writes: otel-collector-daemonset"
-    profile:
-      childKrateo.installer.componentVersions: {otel-collector-daemonset: "1.2.3"}
-    asserts:
-      - failedTemplate: {errorPattern: 'a name is one this chart already writes'}
   - it: "refused, a name the chart writes: openstack"
     profile:
       childKrateo.installer.componentVersions: {openstack: "1.2.3"}

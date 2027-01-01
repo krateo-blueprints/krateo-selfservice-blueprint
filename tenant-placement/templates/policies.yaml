@@ -67,8 +67,8 @@ metadata:
 spec:
   policyName: krateo-trusted-tenant-pin
   paramRef:
-    name: {{ $cm.name }}
-    namespace: {{ $cm.namespace }}
+    name: {{ $cm.name | quote }}
+    namespace: {{ $cm.namespace | quote }}
     parameterNotFoundAction: Allow
 ---
 {{- define "tenant-placement.guardRule" -}}

@@ -22,7 +22,7 @@
     },
     "image": {
       "type": "string",
-      "pattern": ":[0-9A-Za-z._-]+$",
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*:[0-9A-Za-z._-]+$",
       "not": {
         "pattern": ":latest$"
       },
@@ -46,10 +46,12 @@
     },
     "tenantNamespacePrefix": {
       "type": "string",
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
       "minLength": 1
     },
     "creditNamespace": {
       "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
       "minLength": 1
     },
     "resources": {
@@ -57,7 +59,7 @@
     },
     "tenantLabel": {
       "type": "string",
-      "pattern": "^[^=]+=[^=]*$",
+      "pattern": "^[^=\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]+=[^=\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
       "description": "key=value label marking tenant namespaces."
     },
     "creditSync": {
@@ -103,7 +105,7 @@
           "properties": {
             "url": {
               "type": "string",
-              "pattern": "^https?://"
+              "pattern": "^https?://[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"
             },
             "metric": {
               "type": "string",
@@ -134,7 +136,7 @@
       "items": {
         "type": "string",
         "minLength": 1,
-        "pattern": "^[^*\\n]+$",
+        "pattern": "^[^*\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]+$",
         "not": {
           "pattern": "^system:"
         }
@@ -187,7 +189,7 @@
         },
         "personLabel": {
           "type": "string",
-          "pattern": "^([^=]+=[^=]+)?$",
+          "pattern": "^([^=\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]+=[^=\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]+)?$",
           "description": "key=value label that proves a session Secret is a person's; empty = not required."
         }
       }

@@ -12,12 +12,12 @@ Verbs are fixed to get/list/watch here and are not configurable.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: krateo-capability-{{ $c.id }}
+  name: {{ printf "krateo-capability-%s" $c.id | quote }}
   labels:
     krateo.io/capability: "true"
     krateo.io/capability-id: {{ $c.id | quote }}
     {{- range $c.aggregateTo }}
-    rbac.krateo.io/aggregate-to-{{ . }}: "true"
+    {{ printf "rbac.krateo.io/aggregate-to-%s" . | quote }}: "true"
     {{- end }}
   annotations:
     krateo.io/title: {{ $c.title | default $c.id | quote }}
