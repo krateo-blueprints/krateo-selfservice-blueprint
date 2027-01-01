@@ -2002,6 +2002,10 @@ metadata:
     {{- if $adminState }}
     selfservice.krateo.io/admin-group: {{ $adminState | quote }}
     {{- end }}
+    {{- /* The owner's account was deleted: an administrator has to name somebody. Absent otherwise. */}}
+    {{- with include "selfservice-krateo.ownerRetiredText" . }}
+    selfservice.krateo.io/owner-membership: {{ . | quote }}
+    {{- end }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
     # Pin the loft/vcluster Helm RELEASE name to the deterministic composition name (no random

@@ -782,7 +782,7 @@ whoever else should administer a customer's platform is added by a person on the
 {{- $om := index . 2 -}}
 {{- $out := dict -}}
 {{- /* The admin membership follows the owner's member membership: where ownerMembership writes none (the namespace carries the mark
-       identity.krateo.io/access=none, or no id is known), the admin one is not written either, whether it is live or not. */ -}}
+       identity.krateo.io/access=none or krateo.io/tenant-retired, or no id is known), the admin one is not written either, whether it is live or not. */ -}}
 {{- $src := $om.new | default $om.old -}}
 {{- if and $sso.adminGroup $src -}}
 {{-   $name := printf "%s-admin" $sso.objectName -}}
@@ -819,8 +819,8 @@ whoever else should administer a customer's platform is added by a person on the
 The state of the owner's admin membership, for the Vcluster annotation selfservice.krateo.io/admin-group: "" while the stage is off, else
 "owner=proven" when the membership <objectName>-admin is read live as Member for the account it was made for (status.phase Member, status.member
 true, status.userId equal to its accountId or expectedUserId), else "owner=not-proven". A read that answers nothing is not-proven, never proven.
-While the namespace carries the mark identity.krateo.io/access=none no membership is written, so nothing is proven either: the object may
-still be read in the very render that leaves it out.
+While the namespace carries the mark identity.krateo.io/access=none or krateo.io/tenant-retired no membership is written, so nothing is proven either:
+the object may still be read in the very render that leaves it out.
 */}}
 {{- define "selfservice-krateo.adminGroupState" -}}
 {{- $sso := include "selfservice-krateo.parentSSO" . | include "selfservice-krateo.parsed" | fromYaml -}}
@@ -828,7 +828,8 @@ still be read in the very render that leaves it out.
 {{-   $live := lookup "identity.krateo.io/v1alpha1" "GroupMembership" .Release.Namespace (printf "%s-admin" $sso.objectName) -}}
 {{-   $want := "" -}}
 {{-   if $live -}}{{- $want = dig "spec" "accountId" (dig "spec" "expectedUserId" "" $live) $live | toString -}}{{- end -}}
-{{-   $noAccess := eq (dig "metadata" "labels" "identity.krateo.io/access" "" (lookup "v1" "Namespace" "" .Release.Namespace)) "none" -}}
+{{-   $nsObj := lookup "v1" "Namespace" "" .Release.Namespace -}}
+{{-   $noAccess := or (include "selfservice-krateo.ownerRetiredText" .) (eq (dig "metadata" "labels" "identity.krateo.io/access" "" $nsObj) "none") -}}
 {{-   if and (not $noAccess) $live $want (eq (dig "status" "phase" "" $live) "Member") (eq (toString (dig "status" "member" "" $live)) "true") (eq (dig "status" "userId" "" $live) $want) -}}
 owner=proven
 {{-   else -}}
@@ -1101,6 +1102,16 @@ The console's own Apache check refuses a token below the level at all times and 
 {{- end -}}
 
 {{/*
+What an administrator reads when the owner's account was deleted (annotation krateo.io/tenant-retired on the namespace, written only by
+tenant-onboarding); nothing otherwise. Also the Vcluster annotation selfservice.krateo.io/owner-membership, which the status projects.
+*/}}
+{{- define "selfservice-krateo.ownerRetiredText" -}}
+{{- if dig "metadata" "annotations" "krateo.io/tenant-retired" "" (lookup "v1" "Namespace" "" .Release.Namespace) -}}
+the owner's account was deleted; no membership is written
+{{- end -}}
+{{- end -}}
+
+{{/*
 Which GroupMembership objects of the owner this render writes, and why. Takes (list <root> <parentSSO settings> <platform ConfigMap data>)
 and emits JSON: {stage, state, accountId, old, new}. old and new are null, or {name, fields} with the spec fields to write.
 
@@ -1116,7 +1127,8 @@ by tenant-onboarding (an admission rule keeps everybody else out). The id counts
 Never a silent change: an object that exists keeps its fields (expectedUserId and accountId cannot be added to or changed on a live
 object); the stamped id that differs from the id of an existing object stops the render; a read that fails or answers nothing
 while the release already exists stops the render and never leaves an object out. An object is left out on a POSITIVE read only:
-the mark identity.krateo.io/access=none on the namespace (the same mark tenant-onboarding reads), or the new object read as Member.
+the mark identity.krateo.io/access=none or the annotation krateo.io/tenant-retired on the namespace (the owner's account was deleted; both are the marks
+tenant-onboarding reads), or the new object read as Member.
 No text here carries an id, an issuer or a name.
 */}}
 {{- define "selfservice-krateo.ownerMembership" -}}
@@ -1134,7 +1146,9 @@ No text here carries an id, an issuer or a name.
 {{-   fail "owner membership: the tenant namespace could not be read on an upgrade; the render stops and changes no membership" -}}
 {{- end -}}
 {{- $ann := dig "metadata" "annotations" dict $nsObj -}}
-{{- $noAccess := eq (dig "metadata" "labels" "identity.krateo.io/access" "" $nsObj) "none" -}}
+{{- /* a deleted account leaves no id on the namespace; the mark is read, never concluded from a missing id */ -}}
+{{- $retired := ne (index $ann "krateo.io/tenant-retired" | default "" | toString) "" -}}
+{{- $noAccess := or $retired (eq (dig "metadata" "labels" "identity.krateo.io/access" "" $nsObj) "none") -}}
 {{- $stampedId := index $ann "krateo.io/tenant-account-id" | default "" | toString -}}
 {{- $stampedIss := index $ann "krateo.io/tenant-account-issuer" | default "" | toString -}}
 {{- $platformIss := include "selfservice-krateo.platformKey" (list $root $p "parent-sso-issuer") | default "" | toString -}}
@@ -1186,7 +1200,7 @@ No text here carries an id, an issuer or a name.
 {{-   $newMember = and (eq (dig "status" "phase" "" $newLive) "Member") (eq (toString (dig "status" "member" "" $newLive)) "true") (eq (dig "status" "userId" "" $newLive) $id) (ne $id "") -}}
 {{- end -}}
 {{- if $noAccess -}}
-{{-   $state = "the owner has no access; no membership is written" -}}
+{{-   $state = ternary (include "selfservice-krateo.ownerRetiredText" $root) "the owner has no access; no membership is written" $retired -}}
 {{- else -}}
 {{- /* the old object: an existing one is kept exactly as it is */ -}}
 {{-   if $oldLive -}}
@@ -1248,7 +1262,7 @@ No text here carries an id, an issuer or a name.
 {{-     $_ := set $old "noLabel" true -}}
 {{-   end -}}
 {{- end -}}
-{{- if and (eq $stage "switch") $newLive (not $newMember) (not $oldLive) -}}
+{{- if and (not $noAccess) (eq $stage "switch") $newLive (not $newMember) (not $oldLive) -}}
 {{-   $state = "the old membership is gone and the new one is not read as Member yet; the old one is not restored" -}}
 {{- end -}}
 {{- dict "stage" $stage "state" $state "accountId" $id "old" (ternary $old nil (gt (len $old) 0)) "new" (ternary $new nil (gt (len $new) 0)) | toJson -}}
