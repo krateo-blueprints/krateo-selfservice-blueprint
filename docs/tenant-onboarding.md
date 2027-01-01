@@ -98,8 +98,8 @@ outside its namespace, escaping the tenant quota and isolation.
 - **A new tenant-launchable kind is opt-in.** Add its plural to `tenantRole.compositionResources` only after
   confirming that every resource its composition creates stays inside the tenant's namespace and counts against
   the tenant's quota and limits.
-- **Kinds a tenant Role may not write.** `tenantRole.refusedCompositionResources` (default `vclusters`, `openstacks`,
-  `novas`, `krateoauthbasics`) is a platform setting. Account blueprints can't be offered to tenants. The render fails when one of its kinds is in `tenantRole.compositionResources`, or
+- **Kinds a tenant Role may not write.** `tenantRole.refusedCompositionResources` is a platform setting. The default is the list
+  the `tenant` chart never offers (`tenant/files/never-offered.yaml`: the platform's own kinds, account blueprints, OpenStack and its components) without `selfservicekrateoes`. Account blueprints can't be offered to tenants. The render fails when one of its kinds is in `tenantRole.compositionResources`, or
   is written by a `role.rules` entry (subresources included); reading it is not affected. `[]` refuses nothing and has
   to be written out. `resourceQuota.overrides`, the only per-namespace setting, sizes quota and names no kind.
 - **Validated at render:** non-empty, no duplicates, DNS-1123 plural names, no `*`. A `role.rules` entry that

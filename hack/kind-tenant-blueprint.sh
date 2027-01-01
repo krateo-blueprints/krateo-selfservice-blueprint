@@ -205,6 +205,11 @@ echo "  $got"
 nsref() { local out; out="$(as ann get "$@" 2>&1)" && return 1; case "$out" in *'(Forbidden)'*'resource "namespaces"'*) echo "  $out";; *) echo "  other: $out"; return 1;; esac; }
 K get namespace team-red team-blue >/dev/null && nsref namespaces && nsref namespace team-blue && nsref namespace team-red && ok "a member can't list or read Namespace objects, their own included (control: an administrator reads both teams')" || bad "a member's rights on Namespace objects are not as expected"
 
+for n in shop team-green; do # a name an administrator may have written somewhere before the namespace exists
+  out="$(as ann create namespace "$n" 2>&1)" && bad "a member created the namespace $n" || { case "$out" in *'(Forbidden)'*'cannot create resource "namespaces"'*) ok "a member can't create a namespace, $n: refused by the API server";; *) bad "namespace $n: refused for another reason: $out";; esac; }
+done
+K create namespace shop --dry-run=server -o name >/dev/null && ok "control: an administrator may" || bad "control: an administrator can't create a namespace either"
+
 step "what the Tenant's operator may do: the operator hands on the kinds with the rights it has by design, none added for this"
 sa="$(K -n krateo-system get serviceaccounts -o name | grep -E '/(tenants-v0-0-1$|cdc-pool-)' | head -1)"; sa="${sa#serviceaccount/}"
 [ -n "$sa" ] && ok "the Tenant operator runs as $sa" || bad "no operator ServiceAccount found"

@@ -75,11 +75,61 @@ tenantRole:
   # Kinds a tenant Role may not write (resource plurals in composition.krateo.io). A platform setting: the render
   # refuses a kind of this list in compositionResources and in a role.rules entry that writes it. [] refuses
   # nothing and has to be written out; removing the key fails the render.
+  # The list is tenant/files/never-offered.yaml without selfservicekrateoes, the kind tenants order on the parent. Change it there first:
+  # tenant/tests/check_refused_kinds.py fails when the two differ.
   refusedCompositionResources:
+    - selfservicekrateos
+    - selfservicekrateo
+    - tenants
     - vclusters
-    - openstacks
-    - novas
+    - installers
+    - compositiondefinitions
     - krateoauthbasics
+    - krateoauthbasic
+    - openstacks
+    - openstacknetworks
+    - openstackvolumes
+    - aodhs
+    - barbicans
+    - blazars
+    - ceilometers
+    - cinders
+    - cloudkitties
+    - cyborgs
+    - designates
+    - freezers
+    - glances
+    - gnocchis
+    - heats
+    - horizons
+    - ironics
+    - keystones
+    - libvirts
+    - magna
+    - magnums
+    - manila
+    - manilas
+    - mariadbs
+    - masakaris
+    - memcacheds
+    - mistrals
+    - neutrons
+    - nova
+    - novas
+    - octavia
+    - octavias
+    - openstackmonitorings
+    - openvswitches
+    - placements
+    - powerdns
+    - rabbitmqs
+    - redis
+    - skylines
+    - swifts
+    - tackers
+    - troves
+    - watchers
+    - zaqars
 
 # A default request for containers that declare none (the quota rejects such pods otherwise).
 limitRange:

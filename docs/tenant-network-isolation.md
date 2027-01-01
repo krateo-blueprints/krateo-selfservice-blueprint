@@ -19,6 +19,10 @@ namespace is NOT one of the platform's own: label present and `NotIn` the list. 
 from the platform, visibly, rather than left open. The list is `tenantIsolation.tenantPolicy.platformNamespaces`, the two namespaces of incident-provider
 (helper `incidentNamespaces`, one place with the namespace the platform creates for the checks) and the service desk's namespace when it is on.
 
+A customer may have namespaces of their own that belong to no tenant. The platform key `child-tenancy-own-namespaces` names them (`<owner>.<instance>/<namespace>`, exact names): they join
+the list, so they keep the traffic they have on a platform without tenants. Between such a namespace and a tenant nothing opens, in either direction. Names that start with `tenant-` or `team-`
+are not used. Write the key together with `child-tenancy-tenants`, or before it.
+
 The tenant mark (`tenantNamespaceLabel`) is for display and the status only. No rule selects by it (`hack/check-mark-not-in-network-rules.sh`).
 
 ## What is rendered
@@ -54,7 +58,8 @@ The platform never starts a connection to a tenant: no rule admits a platform po
 - `status.tenantSeparation {state, endEntry, wouldBeTenants, message}`: `off` (no rules between tenants), `on` (the key names the platform) or `kept` (it doesn't any more and the rules
   stay). `endEntry` is the entry for `child-tenancy-ended`; `message` also names an entry that isn't used and a setting without effect.
   While `off`, `wouldBeTenants` names the namespaces with running pods that aren't the platform's own: read it before the key is written, because they count as tenants
-  from then on. The service desk's namespace is named too; it counts as the platform's own when the service desk is on. A namespace without running pods isn't seen.
+  from then on. The service desk's namespace is named too; it counts as the platform's own when the service desk is on. A namespace without running pods isn't seen, and one that
+  `child-tenancy-own-namespaces` names is still listed while the key `child-tenancy-tenants` is absent.
 - `hack/check-platform-namespaces.sh <host-namespace>` names them on a running platform.
 - `hack/check-platform-namespaces-drift.sh` fails when the two lists (this chart and tenant-onboarding) differ.
 

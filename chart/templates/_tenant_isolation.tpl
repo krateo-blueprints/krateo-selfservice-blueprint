@@ -243,7 +243,9 @@ render makes (see vcluster.yaml), so a read made only without the key would not 
 such rule" counts only when the release namespace itself can be read.
   kept      the rules stand without the key.   internet  the tenants' rule has its internet part (full isolation only).
   syncOff   vcluster.yaml writes sync.toHost.networkPolicies.enabled false: with the key it is refused, without the key the setting has no effect.
-  platNs    the platform's own namespaces: the values' list, the two incident-provider namespaces and the service desk's namespace when it is on.
+  platNs    the platform's own namespaces: the values' list, the two incident-provider namespaces and the service desk's namespace when it is on,
+            and the customer's own namespaces that the platform key child-tenancy-own-namespaces names (they keep the traffic of a platform without tenants;
+            the tenants' rule doesn't open towards them, nor they towards a tenant).
   exprs     matchExpressions of a platform pod (label In platNs) and of an unlabelled pod (the control plane: label absent).
   tenant    matchExpressions of a tenant pod: label present and NOT in platNs. Fails closed. No managed-by in the selector, on purpose.
 */}}
@@ -277,6 +279,7 @@ such rule" counts only when the release namespace itself can be read.
 {{-   end -}}
 {{- end -}}
 {{- $notes := dict -}}
+{{- $ownNs := list -}}
 {{- if or $on $kept -}}
 {{-   $p := dict -}}
 {{-   with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}{{- $p = .data | default dict -}}{{- end -}}
@@ -295,6 +298,25 @@ such rule" counts only when the release namespace itself can be read.
 {{-   end -}}
 {{-   if $ignored -}}{{- $_ := set $notes "krateo.io/separation-ignored-entries" (first $ignored) -}}{{- end -}}
 {{-   if $unreadable -}}{{- $_ := set $notes "krateo.io/separation-unreadable-entries" ($unreadable | toString) -}}{{- end -}}
+{{-   /* child-tenancy-own-namespaces: namespaces of the customer's own that stay with the platform. By exact name; a tenant's area never (its prefix). */ -}}
+{{-   $notOwn := list -}}
+{{-   $notRead := 0 -}}
+{{-   range $e := splitList "," (include "selfservice-krateo.platformKey" (list $ $p "child-tenancy-own-namespaces") | trim) -}}
+{{-     $e = trim $e -}}
+{{-     if not $e -}}
+{{-     else if hasPrefix (printf "%s/" $tn) $e -}}
+{{-       $n := trimPrefix (printf "%s/" $tn) $e -}}
+{{-       if and (le (len $n) 63) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $n) (not (hasPrefix "tenant-" $n)) (not (hasPrefix "team-" $n)) -}}
+{{-         $ownNs = append $ownNs $n -}}
+{{-       else -}}
+{{-         $notOwn = append $notOwn (trunc 200 $e) -}}
+{{-       end -}}
+{{-     else if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $e) -}}
+{{-       $notRead = add1 $notRead -}}
+{{-     end -}}
+{{-   end -}}
+{{-   if $notOwn -}}{{- $_ := set $notes "krateo.io/separation-ignored-namespaces" (trunc 600 (join ", " $notOwn)) -}}{{- end -}}
+{{-   if $notRead -}}{{- $_ := set $notes "krateo.io/separation-unreadable-namespaces" ($notRead | toString) -}}{{- end -}}
 {{- end -}}
 {{- if $kept -}}
 {{-   $_ := set $notes "krateo.io/separation" "kept" -}}
@@ -306,7 +328,7 @@ such rule" counts only when the release namespace itself can be read.
 {{- $platNs := concat ($tp.platformNamespaces | default list) (values (include "selfservice-krateo.incidentNamespaces" . | include "selfservice-krateo.parsed" | fromYaml) | sortAlpha) -}}
 {{- $sdc := (.Values.childKrateo.serviceDesk | default dict) -}}
 {{- if $sdc.enabled -}}{{- $platNs = append $platNs (printf "%s%s" (($sdc.platform | default dict).namespacePrefix | default "zendesk-") .Values.instanceName) -}}{{- end -}}
-{{- $platNs = $platNs | uniq | sortAlpha -}}
+{{- $platNs = concat $platNs $ownNs | uniq | sortAlpha -}}
 {{- $in := dict "key" $nsLabel "operator" "In" "values" $platNs -}}
 {{- $absent := dict "key" $nsLabel "operator" "DoesNotExist" -}}
 {{- $tenant := list (dict "key" $nsLabel "operator" "Exists") (dict "key" $nsLabel "operator" "NotIn" "values" $platNs) -}}

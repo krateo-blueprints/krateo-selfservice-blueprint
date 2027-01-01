@@ -238,6 +238,10 @@ statusDataTemplate:
                                 + (if $s == "kept" then "it isn't the entry for this separation" else "the platform key child-tenancy-tenants names this platform" end)),
                              (($n["krateo.io/separation-unreadable-entries"] // empty)
                               | "Entries of child-tenancy-ended that can't be read and are not used: " + . + ". An entry is <owner>.<instance>/<uid>"),
+                             (($n["krateo.io/separation-ignored-namespaces"] // empty)
+                              | "Not used in child-tenancy-own-namespaces: " + . + ". Only an exact namespace name counts, and none that starts with tenant- or team-"),
+                             (($n["krateo.io/separation-unreadable-namespaces"] // empty)
+                              | "Entries of child-tenancy-own-namespaces that can't be read and are not used: " + . + ". An entry is <owner>.<instance>/<namespace>"),
                              (($n["krateo.io/separation-setting-off"] // empty)
                               | "The setting " + . + " has no effect on this platform while the separation stays") ] | join(". ") | .[:1200]) }
         else empty
