@@ -236,3 +236,24 @@ tests:
     asserts:
       - isKind: {of: GeneratingPolicy}
         documentIndex: 0
+  - it: the three Person settings are taken as plain names (control of the next three)
+    template: templates/policy.yaml
+    documentIndex: 0
+    set: {trigger: person, person.namespace: "people", person.authnNamespace: "krateo-system", person.authnConfigMap: "authn"}
+    asserts:
+      - equal: {path: 'spec.matchConstraints.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]', value: people}
+  - it: person.namespace with a line break after the name is refused by the schema
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: "people\n"}
+    asserts:
+      - failedTemplate: {errorPattern: "(?s)person/namespace.*does not match pattern"}
+  - it: person.authnNamespace with a line break after the name is refused by the schema
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: "people", person.authnNamespace: "krateo-system\n"}
+    asserts:
+      - failedTemplate: {errorPattern: "(?s)person/authnNamespace.*does not match pattern"}
+  - it: person.authnConfigMap with a line break after the name is refused by the schema
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: "people", person.authnConfigMap: "authn\n"}
+    asserts:
+      - failedTemplate: {errorPattern: "(?s)person/authnConfigMap.*does not match pattern"}
