@@ -70,13 +70,16 @@ is stored; here they stop a new team, but never one that exists: it gets no righ
 {{- $adminsOnly := list -}}
 {{- $never := include "tenant.neverOffered" . | fromJsonArray -}}
 {{- $exists := lookup "v1" "Namespace" "" (include "tenant.namespace" .) -}}
+{{- $n := 0 -}}
+{{- $refusal := include "tenant.adminsOnly" . -}}
 {{- range $s := .Values.services | default list -}}
+{{- $n = add1 $n -}}
 {{- if not (regexMatch "^[a-z][-a-z0-9]*$" (toString $s)) -}}
 {{- fail "services: each entry must be the plural of a composition kind (lowercase letters, digits and '-'); a wildcard is refused" -}}
 {{- end -}}
 {{- if has $s $never -}}
 {{- if not $exists -}}
-{{- fail (printf "services: %s: %s" $s (include "tenant.adminsOnly" $)) -}}
+{{- fail (printf "services: entry %d: %s" (int $n) $refusal) -}}
 {{- end -}}
 {{- $adminsOnly = append $adminsOnly $s -}}
 {{- $notOffered = append $notOffered $s -}}
