@@ -48,9 +48,9 @@
       "description": "Where authn's Person objects and its settings are. Needed by trigger person.",
       "additionalProperties": false,
       "properties": {
-        "namespace": {"type": "string", "description": "authn's own value people.namespace."},
-        "authnNamespace": {"type": "string", "description": "The namespace authn is installed in."},
-        "authnConfigMap": {"type": "string", "description": "The ConfigMap with authn's settings (the full name of its chart)."}
+        "namespace": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$", "description": "authn's own value people.namespace."},
+        "authnNamespace": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$", "description": "The namespace authn is installed in."},
+        "authnConfigMap": {"type": "string", "pattern": "^([a-z0-9]([-.a-z0-9]*[a-z0-9])?)?$", "description": "The ConfigMap with authn's settings (the full name of its chart)."}
       }
     },
     "kyvernoRbac": {
