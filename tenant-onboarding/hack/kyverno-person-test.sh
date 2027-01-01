@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The onboarding rule started by a Person object (values trigger: person), with the kyverno CLI on PATH (CI pins v1.19.2).
-# tests/kyverno-person/people.tsv has one line per case. The CLI can't assert "nothing generated", so this counts the objects in its output:
-# five for everybody who must have them, one (the namespace) for a retired username, none for anybody else. Planted faults follow: each broken copy of the policy must turn it red.
+# tests/kyverno-person/people.tsv has one line per case; hack/kyverno-cases.py compares every generated object: five for everybody who must have
+# them, one (the namespace) for a retired username, none for anybody else. Planted faults follow: each broken copy of the policy must turn it red.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
@@ -42,12 +42,8 @@ for line in open(tests + "/kyverno-person/people.tsv"):
     people.append({"apiVersion": "person.authn.krateo.io/v1alpha1", "kind": "Person", "metadata": {"name": name, "namespace": "people",
                    "labels": {"authn.krateo.io/username-label": label(user)}}, "spec": {"username": user}, "status": st})
     if area != "none": context.append(ns(user, area))
-    r = {"isGeneratingPolicy": True, "kind": "Person", "policy": "krateo-tenant-onboarding", "resources": [name], "result": "pass"}
-    if expected == "none":
-        # a condition that does not match is a skip; a matching person for whom nothing is written is a pass without objects
-        if state == "Retired": pass
-        elif state != "Active" or principal != "human" or group != "tenants": r["result"] = "skip"
-    else:
+    r = {"isGeneratingPolicy": True, "kind": "Person", "policy": "krateo-tenant-onboarding", "resources": [name], "person": user}
+    if expected != "none":
         lines = base.replace("tenant-example-user", "tenant-" + label(user)).replace("example-user", user).split("\n")
         at = next(i for i, l in enumerate(lines) if l.strip().startswith("krateo.io/tenant-username:"))
         add = [] if expected == "plain" else ["    krateo.io/tenant-account-issuer: " + ISS, "    krateo.io/tenant-account-id: " + ONE]
@@ -63,34 +59,24 @@ vc = {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition
       "spec": {"group": "composition.krateo.io", "names": {"kind": "Vcluster", "plural": "vclusters", "singular": "vcluster", "listKind": "VclusterList"},
                "scope": "Namespaced", "versions": [{"name": "v0-2-0", "served": True, "storage": True, "schema": {"openAPIV3Schema": {"type": "object"}}}]}}
 ledger = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "trial-ledger", "namespace": "krateo-system"}, "data": {"xledger": "2026-01-01T00:00:00Z"}}
+# The CLI can list a kind only when its context holds at least one object of it.
+elsewhere = [{"apiVersion": v, "kind": k, "metadata": {"name": "elsewhere", "namespace": "elsewhere"}}
+             for v, k in (("composition.krateo.io/v0-2-0", "Vcluster"), ("apps/v1", "Deployment"), ("apps/v1", "StatefulSet"))]
 crd = {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": {"name": "people.person.authn.krateo.io"},
        "spec": {"group": "person.authn.krateo.io", "names": {"kind": "Person", "plural": "people", "singular": "person", "listKind": "PersonList"}, "scope": "Namespaced",
                 "versions": [{"name": "v1alpha1", "served": True, "storage": True, "schema": {"openAPIV3Schema": {"type": "object", "x-kubernetes-preserve-unknown-fields": True}}}]}}
 def write(f, docs): open(out + "/" + f, "w").write("\n---\n".join(json.dumps(d) for d in docs) + "\n")
-open(out + "/labels", "w").write("".join("%s\t%s\n" % (p["spec"]["username"], p["metadata"]["labels"]["authn.krateo.io/username-label"]) for p in people))
 write("resources.yaml", people); write("people-crd.yaml", [crd])
-write("context.yaml", [{"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"}, "spec": {"resources": [vc, ledger] + context}}])
+write("context.yaml", [{"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"}, "spec": {"resources": [vc, ledger] + elsewhere + context}}])
 write("values.yaml", [{"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Values", "metadata": {"name": "values"},
                        "namespaceSelector": [{"name": "people", "labels": {"kubernetes.io/metadata.name": "people"}}]}])
 write("kyverno-test.yaml", [{"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Test", "metadata": {"name": "person"}, "policies": ["policy.yaml"], "resources": ["resources.yaml"],
-                             "context": "context.yaml", "crds": ["vclusters-crd.yaml", "people-crd.yaml"], "variables": "values.yaml", "results": results}])
+                             "context": "context.yaml", "variables": "values.yaml", "results": results}])
 PY
 }
-judge(){ # <directory>: 0 = every case as the table says
-  local rc=0 user rest expected n want area
-  kyverno test "$1" --detailed-results > "$1/out" 2>&1 || rc=1
-  while IFS=$'\t' read -r user rest; do
-    case "$user" in ''|\#*) continue;; esac
-    expected="${rest##*$'\t'}"
-    area="$(awk -F'\t' -v u="$user" '$1 == u {print $2}' "$1/labels")"; [ -n "$area" ] || { echo "RED $user: no label"; rc=1; continue; }
-    n="$(grep -cE "/tenant-$area( |\$)|/tenant-$area/tenant-(composition-role|composition-rolebinding|default-requests|quota)( |\$)" "$1/out" || true)"
-    case "$expected" in none) want=0;; retired) want=1;; *) want=5;; esac
-    [ "$n" = "$want" ] || { echo "RED $user: $n objects, $want expected"; rc=1; }
-  done < "$here/tests/kyverno-person/people.tsv"
-  return $rc
-}
+judge(){ python3 "$here/hack/kyverno-cases.py" "$1"; } # <directory>
 build "$work/real" "$work/policy.yaml"
-judge "$work/real" || { tail -120 "$work/real/out"; echo "FAIL: the Person rule"; exit 1; }
+judge "$work/real" || { echo "FAIL: the Person rule"; exit 1; }
 echo "ok: every case of people.tsv"
 planted(){ # <name> <text that stands exactly once> <its replacement> <a user whose line must turn red>
   python3 - "$work/policy.yaml" "$work/planted-$1.yaml" "$2" "$3" <<'PY' || { echo "FAIL: the planted fault '$1' does not apply exactly once"; exit 1; }
@@ -101,7 +87,7 @@ open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4]))
 PY
   build "$work/$1" "$work/planted-$1.yaml"
   if judge "$work/$1" > "$work/$1.red" 2>&1; then echo "FAIL: nothing turned red with the planted fault '$1'"; exit 1; fi
-  grep -q "^RED $4:" "$work/$1.red" || { cat "$work/$1.red"; echo "FAIL: '$1' turned something else red, not $4"; exit 1; }
+  grep -q "^RED $4: .*different:" "$work/$1.red" || { cat "$work/$1.red"; echo "FAIL: '$1' turned something else red, not $4"; exit 1; }
   echo "ok: red with the planted fault '$1' ($4)"
 }
 planted expired-counts 'timestamp(object.status.credentialUntil) <= time.now() ? "credential-expired" :' '' xexpired
@@ -111,4 +97,4 @@ planted any-account '&& size(variables.stamp) != 2 ? "account-not-confirmed"' '&
 planted blocked-counts '== "Active"' '!= "Reserved"' xblocked
 planted machine-counts '.orValue("") == "human"' '.orValue("") != ""' xmachine
 planted retired-area-is-free ' && variables.retiredMark == "")' ')' xsamenamelater
-planted retired-not-seen 'object.?status.retiredAt.orValue("") != ""' 'false' goneowner
+planted retired-not-written 'variables.retire ? variables.retiredNamespace : ' '' goneowner
