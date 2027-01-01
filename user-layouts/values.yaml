@@ -24,6 +24,26 @@ noAccess:
     adminGroups:
       - admins
 
+# What starts the policies: "secret" (the default) = the session Secret a sign-in writes; "person" = authn's Person object, with which
+# the policies need fewer rights. Change it only as docs/sign-in-trigger.md says: existing objects must follow, or they are never updated
+# again. Nothing is deleted by a change, in either direction.
+trigger: secret
+
+# Where the Person objects are. Needed by trigger person and by the comparison. The render then also reads, on a
+# real cluster, authn's Person definition and its settings, and stops with a clear sentence when one is missing.
+person:
+  # authn's own value people.namespace.
+  namespace: ""
+  # The ConfigMap with authn's settings: authn's release namespace, and the full name of its chart.
+  authnNamespace: krateo-system
+  authnConfigMap: authn
+
+# Two more policies, one per trigger, that change no layout: each records what it would do, one ConfigMap per person, in a namespace of
+# its own. Off again, the policies and the namespace are removed.
+compare:
+  enabled: false
+  namespace: krateo-layouts-compare
+
 kyvernoRbac:
   # Kyverno 1.19.2 reports a GeneratingPolicy ready only if its REPORTS controller can get, list and
   # watch the trigger kind cluster-wide (pkg/controllers/policystatus/controller.go:558-574, at

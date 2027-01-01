@@ -241,8 +241,35 @@ acceptedRequest:
     name: kyverno-background-controller
     namespace: kyverno
 
+# What starts the policies: "secret" (the default) = the session Secret a sign-in writes; "person" = authn's Person object, with which
+# the policies need fewer rights. Change it only as docs/sign-in-trigger.md says: existing objects must follow, or they are never updated
+# again. Nothing is deleted by a change, in either direction.
+trigger: secret
+
+# Where the Person objects are. Needed by trigger person and by the comparison. The render then also reads, on a
+# real cluster, authn's Person definition and its settings, and stops with a clear sentence when one is missing.
+person:
+  # authn's own value people.namespace.
+  namespace: ""
+  # The ConfigMap with authn's settings: authn's release namespace, and the full name of its chart.
+  authnNamespace: krateo-system
+  authnConfigMap: authn
+
+# Two more policies, one per trigger, that change no tenant namespace: each records what it would do, one ConfigMap per person, in a namespace of
+# its own. Off again, the policies and the namespace are removed.
+compare:
+  enabled: false
+  namespace: krateo-onboarding-compare
+
 kyvernoRbac:
   # Kyverno 1.19.2 reports a GeneratingPolicy ready only if its REPORTS controller can read the
   # trigger kind (kyverno/kyverno#18351, open). Grants it get/list/watch on Secrets. Turn off
   # once that is fixed, or when the Kyverno release already grants it.
   reportsControllerSecretRead: true
+  # The background controller's own read of Secrets (the trigger "secret"). Turn both off LAST, when trigger is person, compare is off and no
+  # other policy on the cluster starts from a Secret.
+  backgroundControllerSecretRead: true
+  # The service account Kyverno's background controller runs as: it writes the comparison's records, in that namespace only.
+  backgroundControllerServiceAccount:
+    name: kyverno-background-controller
+    namespace: kyverno

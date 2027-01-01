@@ -275,12 +275,44 @@
         "namePrefix": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}
       }
     },
+    "trigger": {"type": "string", "enum": ["secret", "person"], "description": "What starts the policies: the session Secret of a sign-in, or authn's Person object."},
+    "person": {
+      "type": "object",
+      "description": "Where authn's Person objects and its settings are. Needed by trigger person and the comparison.",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {"type": "string", "description": "authn's own value people.namespace."},
+        "authnNamespace": {"type": "string", "description": "The namespace authn is installed in."},
+        "authnConfigMap": {"type": "string", "description": "The ConfigMap with authn's settings (the full name of its chart)."}
+      }
+    },
+    "compare": {
+      "type": "object",
+      "description": "Two policies that only record what each trigger would do, in a namespace of their own.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "namespace": {"type": "string", "minLength": 1}
+      }
+    },
     "kyvernoRbac": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "reportsControllerSecretRead": {
           "type": "boolean"
+        },
+        "backgroundControllerSecretRead": {
+          "type": "boolean",
+          "description": "Grant Kyverno's background controller Secret read (the trigger secret). Turn off last, when nothing starts from a Secret."
+        },
+        "backgroundControllerServiceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "namespace": {"type": "string", "minLength": 1}
+          }
         }
       }
     }

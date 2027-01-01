@@ -1,0 +1,264 @@
+suite: user-layouts sign-in trigger
+templates:
+  - templates/policy.yaml
+  - templates/rbac.yaml
+release: {name: user-layouts, namespace: krateo-system}
+tests:
+  - it: at the defaults nothing of the Person trigger, or the comparison is rendered (planted control)
+    asserts:
+      - hasDocuments: {count: 2}
+        template: templates/policy.yaml
+      - hasDocuments: {count: 6}
+        template: templates/rbac.yaml
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [secrets]}
+        template: templates/policy.yaml
+        documentIndex: 0
+  - it: trigger person keeps the policy's name, which the existing objects carry, and starts from people in the one namespace
+    template: templates/policy.yaml
+    documentIndex: 0
+    set: {trigger: person, person.namespace: people}
+    asserts:
+      - equal: {path: metadata.name, value: krateo-user-layouts}
+      - equal: {path: spec.evaluation.synchronize.enabled, value: false}
+      - equal: {path: 'spec.matchConstraints.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]', value: people}
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value: [{apiGroups: [person.authn.krateo.io], apiVersions: [v1alpha1], operations: [CREATE, UPDATE], resources: [people]}]
+      - equal: {path: "spec.matchConditions[0].name", value: is-active}
+      - equal: {path: "spec.matchConditions[1].name", value: is-human}
+  - it: trigger person without the namespace is refused, also without a cluster
+    template: templates/policy.yaml
+    set: {trigger: person}
+    asserts:
+      - failedTemplate: {errorPattern: "person.namespace is required"}
+  - it: the comparison adds two policies that write into its own namespace only
+    template: templates/policy.yaml
+    set: {compare.enabled: true, person.namespace: people}
+    asserts:
+      - hasDocuments: {count: 4}
+      - equal: {path: metadata.name, value: krateo-user-layouts-compare-secret}
+        documentIndex: 2
+      - equal: {path: metadata.name, value: krateo-user-layouts-compare-person}
+        documentIndex: 3
+      - lengthEqual: {path: spec.generate, count: 1}
+        documentIndex: 2
+      - lengthEqual: {path: spec.generate, count: 1}
+        documentIndex: 3
+      - matchRegex: {path: "spec.generate[0].expression", pattern: '^generator\.Apply\("krateo-[a-z]+-compare", variables\.record\)$'}
+        documentIndex: 2
+      - matchRegex: {path: "spec.generate[0].expression", pattern: '^generator\.Apply\("krateo-[a-z]+-compare", variables\.record\)$'}
+        documentIndex: 3
+  - it: both controllers may read people while the Person trigger is on, and nobody may delete
+    template: templates/rbac.yaml
+    set: {trigger: person, person.namespace: people}
+    asserts:
+      - hasDocuments: {count: 8}
+      - equal: {path: metadata.name, value: "krateo-user-layouts:kyverno-background-people"}
+        documentIndex: 6
+      - equal: {path: metadata.name, value: "krateo-user-layouts:kyverno-reports-people"}
+        documentIndex: 7
+      - equal: {path: rules, value: [{apiGroups: [person.authn.krateo.io], resources: [people], verbs: [get, list, watch]}]}
+        documentIndex: 6
+  - it: with every setting in place the Person trigger renders (planted control of the refusals below)
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: people}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: people.person.authn.krateo.io}, spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {properties: {status: {properties: {state: {type: string}, issuedGroups: {type: string}, credentialUntil: {type: string}, account: {type: object}, signInEnded: {type: string}}}}}}}]}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: authn, namespace: krateo-system}, data: {AUTHN_PEOPLE_NAMESPACE: "people", AUTHN_PEOPLE_INCLUDE_GROUPS: "true", AUTHN_PEOPLE_INCLUDE_ACCOUNT: "true"}}
+    asserts:
+      - isKind: {of: GeneratingPolicy}
+        documentIndex: 0
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [people]}
+        documentIndex: 0
+  - it: without authn's Person definition the render stops
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: people}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: authn, namespace: krateo-system}, data: {AUTHN_PEOPLE_NAMESPACE: "people", AUTHN_PEOPLE_INCLUDE_GROUPS: "true", AUTHN_PEOPLE_INCLUDE_ACCOUNT: "true"}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs authn.s Person definition"}
+  - it: a Person definition without signInEnded stops the render
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: people}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: people.person.authn.krateo.io}, spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {properties: {status: {properties: {state: {type: string}, issuedGroups: {type: string}, credentialUntil: {type: string}, account: {type: object}}}}}}}]}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: authn, namespace: krateo-system}, data: {AUTHN_PEOPLE_NAMESPACE: "people", AUTHN_PEOPLE_INCLUDE_GROUPS: "true", AUTHN_PEOPLE_INCLUDE_ACCOUNT: "true"}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs the field status.signInEnded"}
+  - it: a Person definition without account stops the render
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: people}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: people.person.authn.krateo.io}, spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {properties: {status: {properties: {state: {type: string}, issuedGroups: {type: string}, credentialUntil: {type: string}, signInEnded: {type: string}}}}}}}]}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: authn, namespace: krateo-system}, data: {AUTHN_PEOPLE_NAMESPACE: "people", AUTHN_PEOPLE_INCLUDE_GROUPS: "true", AUTHN_PEOPLE_INCLUDE_ACCOUNT: "true"}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs the field status.account"}
+  - it: a Person definition without issuedGroups stops the render
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: people}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: people.person.authn.krateo.io}, spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {properties: {status: {properties: {state: {type: string}, credentialUntil: {type: string}, account: {type: object}, signInEnded: {type: string}}}}}}}]}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: authn, namespace: krateo-system}, data: {AUTHN_PEOPLE_NAMESPACE: "people", AUTHN_PEOPLE_INCLUDE_GROUPS: "true", AUTHN_PEOPLE_INCLUDE_ACCOUNT: "true"}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs the field status.issuedGroups"}
+  - it: a Person definition without credentialUntil stops the render
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: people}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: people.person.authn.krateo.io}, spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {properties: {status: {properties: {state: {type: string}, issuedGroups: {type: string}, account: {type: object}, signInEnded: {type: string}}}}}}}]}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: authn, namespace: krateo-system}, data: {AUTHN_PEOPLE_NAMESPACE: "people", AUTHN_PEOPLE_INCLUDE_GROUPS: "true", AUTHN_PEOPLE_INCLUDE_ACCOUNT: "true"}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs the field status.credentialUntil"}
+  - it: without authn's settings the render stops
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: people}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: people.person.authn.krateo.io}, spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {properties: {status: {properties: {state: {type: string}, issuedGroups: {type: string}, credentialUntil: {type: string}, account: {type: object}, signInEnded: {type: string}}}}}}}]}}
+    asserts:
+      - failedTemplate: {errorPattern: "there is no ConfigMap krateo-system/authn"}
+  - it: another people namespace stops the render
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: people}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: people.person.authn.krateo.io}, spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {properties: {status: {properties: {state: {type: string}, issuedGroups: {type: string}, credentialUntil: {type: string}, account: {type: object}, signInEnded: {type: string}}}}}}}]}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: authn, namespace: krateo-system}, data: {AUTHN_PEOPLE_NAMESPACE: "elsewhere", AUTHN_PEOPLE_INCLUDE_GROUPS: "true", AUTHN_PEOPLE_INCLUDE_ACCOUNT: "true"}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs authn.s people.namespace: people"}
+  - it: no people namespace at authn stops the render
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: people}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: people.person.authn.krateo.io}, spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {properties: {status: {properties: {state: {type: string}, issuedGroups: {type: string}, credentialUntil: {type: string}, account: {type: object}, signInEnded: {type: string}}}}}}}]}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: authn, namespace: krateo-system}, data: {OTHER: "x"}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs authn.s people.namespace: people"}
+  - it: includeGroups off stops the render
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: people}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: people.person.authn.krateo.io}, spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {properties: {status: {properties: {state: {type: string}, issuedGroups: {type: string}, credentialUntil: {type: string}, account: {type: object}, signInEnded: {type: string}}}}}}}]}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: authn, namespace: krateo-system}, data: {AUTHN_PEOPLE_NAMESPACE: "people", AUTHN_PEOPLE_INCLUDE_ACCOUNT: "true"}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs authn.s people.includeGroups: true"}
+  - it: includeAccount off stops the render
+    template: templates/policy.yaml
+    set: {trigger: person, person.namespace: people}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: people.person.authn.krateo.io}, spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {properties: {status: {properties: {state: {type: string}, issuedGroups: {type: string}, credentialUntil: {type: string}, account: {type: object}, signInEnded: {type: string}}}}}}}]}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: authn, namespace: krateo-system}, data: {AUTHN_PEOPLE_NAMESPACE: "people", AUTHN_PEOPLE_INCLUDE_GROUPS: "true"}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs authn.s people.includeAccount: true"}
+  - it: the comparison asks for the same settings
+    template: templates/policy.yaml
+    set: {compare.enabled: true, person.namespace: people}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: people.person.authn.krateo.io}, spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {properties: {status: {properties: {state: {type: string}, issuedGroups: {type: string}, credentialUntil: {type: string}, account: {type: object}, signInEnded: {type: string}}}}}}}]}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: authn, namespace: krateo-system}, data: {AUTHN_PEOPLE_NAMESPACE: "people", AUTHN_PEOPLE_INCLUDE_GROUPS: "true"}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs authn.s people.includeAccount: true"}
+  - it: the trigger secret asks for none of them
+    template: templates/policy.yaml
+    set: {trigger: secret}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+        "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+    asserts:
+      - isKind: {of: GeneratingPolicy}
+        documentIndex: 0
+  - it: the clean-up knows Person objects once their namespace is set, and decides by the session Secret all the same
+    templates: [templates/gc.yaml]
+    template: templates/gc.yaml
+    set: {person.namespace: people}
+    asserts:
+      - hasDocuments: {count: 11}
+      - equal: {path: "spec.conditions[0].expression", value: 'variables.sessionName.endsWith("-clientconfig")'}
+        documentIndex: 0

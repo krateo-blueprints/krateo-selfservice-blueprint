@@ -22,8 +22,10 @@
 {{- if not (hasKey (.Values.resourceQuota | default dict) "hard") }}
 {{- fail "resourceQuota.hard is required: the quota every tenant namespace gets" }}
 {{- end }}
-{{- if not (hasKey (.Values.kyvernoRbac | default dict) "reportsControllerSecretRead") }}
-{{- fail "kyvernoRbac.reportsControllerSecretRead is required (true or false)" }}
+{{- range $k := list "reportsControllerSecretRead" "backgroundControllerSecretRead" }}
+{{- if not (hasKey ($.Values.kyvernoRbac | default dict) $k) }}
+{{- fail (printf "kyvernoRbac.%s is required (true or false)" $k) }}
+{{- end }}
 {{- end }}
 {{- if include "tenant-onboarding.surge" . }}
 {{- range $k := list "cpu" "memory" }}

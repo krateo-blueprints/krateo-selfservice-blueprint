@@ -18,9 +18,11 @@ rules:
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings]
     verbs: [get, list, watch, create, update, patch]
+{{- if .Values.kyvernoRbac.backgroundControllerSecretRead }}
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get, list, watch]
+{{- end }}
   # The trial ledger, read by name only (tenant-onboarding.noAccessVariables).
   - apiGroups: [""]
     resources: [configmaps]
@@ -89,3 +91,4 @@ subjects:
     name: {{ .Values.acceptedRequest.backgroundControllerServiceAccount.name | quote }}
     namespace: {{ .Values.acceptedRequest.backgroundControllerServiceAccount.namespace | quote }}
 {{- end }}
+{{- include "sign-in-trigger.rbac" (dict "ctx" . "prefix" "krateo-tenant-onboarding") }}

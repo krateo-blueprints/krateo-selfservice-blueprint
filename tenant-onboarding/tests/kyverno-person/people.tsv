@@ -1,0 +1,32 @@
+# user	state	principal	strategy	account	until	ended	group	area	expected
+# One Person object per line; hack/kyverno-person-test.sh builds the objects, the existing namespaces and the expected result.
+# account: one | two | quote | - (none). until: future | past | - (none). ended: false | true | - (missing). area: none | plain (no account
+# marks) | marked (marks of account one) | other (another owner) | closed (marked, no access) | deleting.
+# expected: none | plain | marked | conflict.
+newoidc	Active	human	oidc	one	future	false	tenants	none	marked
+newpassword	Active	human	basic	-	future	false	tenants	none	plain
+newldap	Active	human	ldap	-	future	false	tenants	none	plain
+newoauth	Active	human	oauth	-	future	false	tenants	none	plain
+samemarks	Active	human	oidc	one	future	false	tenants	marked	marked
+otheraccount	Active	human	oidc	two	future	false	tenants	marked	conflict
+firstmarks	Active	human	oidc	one	future	false	tenants	plain	marked
+oidcnomarks	Active	human	oidc	-	future	false	tenants	plain	plain
+halfway	Active	human	oidc	one	past	false	tenants	marked	marked
+endedhasarea	Active	human	oidc	one	future	true	tenants	marked	marked
+passwordhasarea	Active	human	basic	-	past	false	tenants	plain	plain
+xexpired	Active	human	oidc	one	past	false	tenants	none	none
+xnocredential	Active	human	oidc	one	-	false	tenants	none	none
+xended	Active	human	oidc	one	future	true	tenants	none	none
+xendedunknown	Active	human	oidc	one	future	-	tenants	none	none
+xnoaccount	Active	human	oidc	-	future	false	tenants	none	none
+xquote	Active	human	oidc	quote	future	false	tenants	none	none
+xnostrategy	Active	human	-	-	future	false	tenants	none	none
+xunconfirmed	Active	human	basic	-	future	false	tenants	marked	none
+xblocked	Blocked	human	oidc	one	future	false	tenants	marked	none
+xreserved	Reserved	human	oidc	one	future	false	tenants	none	none
+xmachine	Active	service	oidc	one	future	false	tenants	none	none
+xothergroup	Active	human	oidc	one	future	false	visitors	none	none
+xotherowner	Active	human	oidc	one	future	false	tenants	other	none
+xclosed	Active	human	oidc	one	future	false	tenants	closed	none
+xdeleting	Active	human	oidc	one	future	false	tenants	deleting	none
+xledger	Active	human	oidc	one	future	false	tenants	none	none
