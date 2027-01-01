@@ -2,16 +2,22 @@
 # One Person object per line; hack/kyverno-person-test.sh builds the objects, the existing namespaces and the expected result.
 # account: one | two | quote | - (none). until: future | past | - (none). ended: false | true | - (missing). area: none | plain (no account
 # marks) | marked (marks of account one) | other (another owner) | closed (marked, no access) | deleting | retired (carries the retired mark).
+# conflicted = marked, and another account of this name was noted.
+# A name with a dot has another label than the name, as authn makes it (john.doe: john-doe--30f69670bba2); the area is found by the label.
+# xoidcnoaccount: only a sign-in through OpenID Connect needs an account for a NEW area; oauth, basic and ldap never have one.
 # state Retired: Blocked, retiredAt and nothing else, as authn leaves a deleted account.
 # expected: none | plain | marked | conflict | retired (the namespace alone, with the mark and without the account).
 newoidc	Active	human	oidc	one	future	false	tenants	none	marked
 newpassword	Active	human	basic	-	future	false	tenants	none	plain
 newldap	Active	human	ldap	-	future	false	tenants	none	plain
 newoauth	Active	human	oauth	-	future	false	tenants	none	plain
+oauthhasarea	Active	human	oauth	-	future	false	tenants	plain	plain
+john.doe	Active	human	oidc	one	future	false	tenants	none	marked
+john.roe	Active	human	oidc	one	future	false	tenants	marked	marked
 samemarks	Active	human	oidc	one	future	false	tenants	marked	marked
 otheraccount	Active	human	oidc	two	future	false	tenants	marked	conflict
 firstmarks	Active	human	oidc	one	future	false	tenants	plain	marked
-oidcnomarks	Active	human	oidc	-	future	false	tenants	plain	plain
+oidcnoaccounthasarea	Active	human	oidc	-	future	false	tenants	plain	plain
 halfway	Active	human	oidc	one	past	false	tenants	marked	marked
 endedhasarea	Active	human	oidc	one	future	true	tenants	marked	marked
 passwordhasarea	Active	human	basic	-	past	false	tenants	plain	plain
@@ -19,7 +25,7 @@ xexpired	Active	human	oidc	one	past	false	tenants	none	none
 xnocredential	Active	human	oidc	one	-	false	tenants	none	none
 xended	Active	human	oidc	one	future	true	tenants	none	none
 xendedunknown	Active	human	oidc	one	future	-	tenants	none	none
-xnoaccount	Active	human	oidc	-	future	false	tenants	none	none
+xoidcnoaccount	Active	human	oidc	-	future	false	tenants	none	none
 xquote	Active	human	oidc	quote	future	false	tenants	none	none
 xnostrategy	Active	human	-	-	future	false	tenants	none	none
 xunconfirmed	Active	human	basic	-	future	false	tenants	marked	none
@@ -33,6 +39,8 @@ xdeleting	Active	human	oidc	one	future	false	tenants	deleting	none
 xledger	Active	human	oidc	one	future	false	tenants	none	none
 goneowner	Retired	-	-	-	-	-	-	marked	retired
 goneagain	Retired	-	-	-	-	-	-	retired	retired
+goneconflict	Retired	-	-	-	-	-	-	conflicted	retired
+jane.doe	Retired	-	-	-	-	-	-	marked	retired
 goneclosed	Retired	-	-	-	-	-	-	closed	retired
 xgonenoarea	Retired	-	-	-	-	-	-	none	none
 xgoneother	Retired	-	-	-	-	-	-	other	none

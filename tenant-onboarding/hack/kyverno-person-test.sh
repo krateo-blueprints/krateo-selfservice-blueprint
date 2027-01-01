@@ -18,11 +18,13 @@ WHEN = "2026-12-31T10:00:00Z"
 ISS, ONE, TWO = "https://id.example.test/realms/one", "0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e", "11111111-2222-4333-8444-555555555555"
 base = open(tests + "/kyverno/generated/example-user.yaml").read()
 people, context, results = [], [], []
+def label(user): return user if "." not in user else "john-doe--30f69670bba2" if user == "john.doe" else user.replace(".", "-") + "--" + hashlib.sha256(user.encode()).hexdigest()[:12]
 def ns(user, kind):
     notes = {"krateo.io/tenant-username": "somebody-else" if kind == "other" else user}
-    if kind in ("marked", "closed", "deleting"):
+    if kind in ("marked", "closed", "deleting", "conflicted"):
         notes.update({"krateo.io/tenant-account-issuer": ISS, "krateo.io/tenant-account-id": ONE})
-    m = {"name": "tenant-" + user, "labels": {"krateo.io/tenant": "true", "krateo.io/tenant-user": user}, "annotations": notes}
+    m = {"name": "tenant-" + label(user), "labels": {"krateo.io/tenant": "true", "krateo.io/tenant-user": user}, "annotations": notes}
+    if kind == "conflicted": notes["krateo.io/tenant-account-conflict"] = "true"
     if kind == "retired": notes["krateo.io/tenant-retired"] = WHEN
     if kind == "closed": m["labels"]["identity.krateo.io/access"] = "none"
     if kind == "deleting": m.update(deletionTimestamp="2026-01-01T00:00:00Z", finalizers=["example.test/hold"])
@@ -38,7 +40,7 @@ for line in open(tests + "/kyverno-person/people.tsv"):
     if ended != "-": st["signInEnded"] = ended == "true"
     name = "person-" + hashlib.sha256(user.encode()).hexdigest()[:16]
     people.append({"apiVersion": "person.authn.krateo.io/v1alpha1", "kind": "Person", "metadata": {"name": name, "namespace": "people",
-                   "labels": {"authn.krateo.io/username-label": user}}, "spec": {"username": user}, "status": st})
+                   "labels": {"authn.krateo.io/username-label": label(user)}}, "spec": {"username": user}, "status": st})
     if area != "none": context.append(ns(user, area))
     r = {"isGeneratingPolicy": True, "kind": "Person", "policy": "krateo-tenant-onboarding", "resources": [name], "result": "pass"}
     if expected == "none":
@@ -46,7 +48,7 @@ for line in open(tests + "/kyverno-person/people.tsv"):
         if state == "Retired": pass
         elif state != "Active" or principal != "human" or group != "tenants": r["result"] = "skip"
     else:
-        lines = base.replace("example-user", user).split("\n")
+        lines = base.replace("tenant-example-user", "tenant-" + label(user)).replace("example-user", user).split("\n")
         at = next(i for i, l in enumerate(lines) if l.strip().startswith("krateo.io/tenant-username:"))
         add = [] if expected == "plain" else ["    krateo.io/tenant-account-issuer: " + ISS, "    krateo.io/tenant-account-id: " + ONE]
         if expected == "conflict": add.append("    krateo.io/tenant-account-conflict: 'true'")
@@ -65,6 +67,7 @@ crd = {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinitio
        "spec": {"group": "person.authn.krateo.io", "names": {"kind": "Person", "plural": "people", "singular": "person", "listKind": "PersonList"}, "scope": "Namespaced",
                 "versions": [{"name": "v1alpha1", "served": True, "storage": True, "schema": {"openAPIV3Schema": {"type": "object", "x-kubernetes-preserve-unknown-fields": True}}}]}}
 def write(f, docs): open(out + "/" + f, "w").write("\n---\n".join(json.dumps(d) for d in docs) + "\n")
+open(out + "/labels", "w").write("".join("%s\t%s\n" % (p["spec"]["username"], p["metadata"]["labels"]["authn.krateo.io/username-label"]) for p in people))
 write("resources.yaml", people); write("people-crd.yaml", [crd])
 write("context.yaml", [{"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"}, "spec": {"resources": [vc, ledger] + context}}])
 write("values.yaml", [{"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Values", "metadata": {"name": "values"},
@@ -74,12 +77,13 @@ write("kyverno-test.yaml", [{"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "T
 PY
 }
 judge(){ # <directory>: 0 = every case as the table says
-  local rc=0 user rest expected n want
+  local rc=0 user rest expected n want area
   kyverno test "$1" --detailed-results > "$1/out" 2>&1 || rc=1
   while IFS=$'\t' read -r user rest; do
     case "$user" in ''|\#*) continue;; esac
     expected="${rest##*$'\t'}"
-    n="$(grep -cE "/tenant-$user( |\$)|/tenant-$user/tenant-(composition-role|composition-rolebinding|default-requests|quota)( |\$)" "$1/out" || true)"
+    area="$(awk -F'\t' -v u="$user" '$1 == u {print $2}' "$1/labels")"; [ -n "$area" ] || { echo "RED $user: no label"; rc=1; continue; }
+    n="$(grep -cE "/tenant-$area( |\$)|/tenant-$area/tenant-(composition-role|composition-rolebinding|default-requests|quota)( |\$)" "$1/out" || true)"
     case "$expected" in none) want=0;; retired) want=1;; *) want=5;; esac
     [ "$n" = "$want" ] || { echo "RED $user: $n objects, $want expected"; rc=1; }
   done < "$here/tests/kyverno-person/people.tsv"
