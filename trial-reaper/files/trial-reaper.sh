@@ -147,7 +147,7 @@ def read_identity(user):
     return uid,strat,uname,[g for g in groups.split("\n") if g]
 people_ns=os.environ.get("PEOPLE_NAMESPACE","")
 def read_person(user):
-    """The user's Person object: (uid, username, state, strategy, principal, issued groups), None when there is none (or
+    """The user's Person object: (uid, username, state, strategy, principal, issued groups, list cut), None when there is none (or
     PEOPLE_NAMESPACE is empty), False when it cannot be read (a cluster without the kind included)."""
     if not people_ns: return None
     import hashlib
@@ -155,11 +155,11 @@ def read_person(user):
     name="person-"+hashlib.sha256(user.encode()).hexdigest()[:16]
     r=kubectl("get","people.person.authn.krateo.io",name,"-n",people_ns,"-o",
           'jsonpath={.metadata.uid}{"\\t"}{.spec.username}{"\\t"}{.status.state}{"\\t"}{.status.strategy}{"\\t"}'
-          '{.status.principal}{"\\t"}{range .status.issuedGroups[*]}{@}{"\\n"}{end}')
+          '{.status.principal}{"\\t"}{.status.issuedGroupsIncomplete}{"\\t"}{range .status.issuedGroups[*]}{@}{"\\n"}{end}')
     if r.returncode!=0:
         return None if "NotFound" in r.stderr else False
-    uid,uname,state,strat,principal,groups=(r.stdout.split("\t",5)+[""]*6)[:6]
-    return uid,uname,state,strat,principal,[g for g in groups.split("\n") if g]
+    uid,uname,state,strat,principal,cut,groups=(r.stdout.split("\t",6)+[""]*7)[:7]
+    return uid,uname,state,strat,principal,[g for g in groups.split("\n") if g],cut not in ("","false")
 def has_admin_group(groups):
     return bool(admin_groups & {norm(g) for g in groups})
 def is_admin(ident,person,user):
@@ -191,14 +191,14 @@ def identity_kind(m,user):
         # authn writes the groups with every session: a Secret without them does not say that the person is no administrator.
         proven=own and says_how(strat) and bool(groups)
     if person:
-        uid,uname,state,strat,principal,groups=person
+        uid,uname,state,strat,principal,groups,cut=person
         if uname==user and ((trig!="" and uid==trig) or exact):
             if strat in nonperson: return strat,False,False
             if principal not in ("","human"): return principal,False,False
             if has_admin_group(groups): return "",True,False
             # authn keeps the groups only when it is told to, none for a blocked person, and at most 256: an empty or a full
-            # list does not say that the person is no administrator.
-            proven=proven or (state=="Active" and says_how(strat) and 0<len(groups)<256)
+            # list, or one that authn says it cut (issuedGroupsIncomplete), does not say that the person is no administrator.
+            proven=proven or (state=="Active" and says_how(strat) and 0<len(groups)<256 and not cut)
     return "",False,proven
 dry=os.environ["DRY"]=="1"; prefix=os.environ["TENANT_NS_PREFIX"]
 lk,_,lv=os.environ["TENANT_LABEL"].partition("=")

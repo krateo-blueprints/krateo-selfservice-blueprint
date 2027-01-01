@@ -206,7 +206,8 @@ in `adminGroups` makes the user an admin; an absent or empty annotation says not
   (`status.issuedGroups`, `status.principal`, `status.strategy`). Either source is enough to recognise an administrator or a
   machine, whichever of the two the namespace was generated from, also when that object was recreated since (another uid).
 - **Only a proven person is torn down.** If neither source proves a person who is no administrator (the Secret is missing, it is
-  another user's, it does not say how the user signed in or lists no groups, the Person is blocked), the namespace stays and
+  another user's, it does not say how the user signed in or lists no groups, the Person is blocked, or its list of groups is empty,
+  missing or cut, which authn 0.124.0 says with `status.issuedGroupsIncomplete`), the namespace stays and
   every pass logs `WARN ns/<namespace>: ... NOT torn down, an administrator decides`. Its LLM credit is still metered and a
   ledger entry stays. To settle it: let the user sign in once, or delete the namespace by hand. A namespace without any user
   (made by hand) ends only by its own annotation `trial.krateo.io/duration-hours`.

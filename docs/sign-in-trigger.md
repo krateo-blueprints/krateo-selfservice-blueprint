@@ -41,7 +41,9 @@ With `person`, look at the person's object in `person.namespace`. Its name is `p
 2. **The label `authn.krateo.io/username-label`.** Without it the policies never see the person.
 3. **`status.credentialUntil` and `status.signInEnded`.** The time must be in the future and the second must be there and `false`. Otherwise the person signs in again.
 
-If all three are right, `status.state` must be `Active`, `status.principal` `human`, and `status.issuedGroups` must hold the tenants' group. An area that
+If all three are right, `status.state` must be `Active`, `status.principal` `human`, and `status.issuedGroups` must hold the tenants' group. A missing list means
+"unknown", and with `status.issuedGroupsIncomplete: true` (authn 0.124.0) the group may have been cut off. Neither takes anything away from an area that
+exists; only a new one is not created. An area that
 exists but belongs to another username, has no access, or carries the mark of a deleted account isn't completed either.
 
 ## Person objects missing, and after a restore
