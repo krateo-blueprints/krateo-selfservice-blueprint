@@ -49,7 +49,7 @@ bites on a real install and never under `helm template` (there kube-system is no
 {{- if not (hasKey $status $k) }}{{ fail (printf "the Person trigger needs the field status.%s, which authn's Person definition on this cluster does not have: update the chart authn-crds first. Nothing was changed." $k) }}{{ end }}
 {{- end }}
 {{- $cm := lookup "v1" "ConfigMap" $p.authnNamespace $p.authnConfigMap }}
-{{- if not $cm }}{{ fail (printf "the Person trigger needs authn's settings: there is no ConfigMap %s/%s (person.authnNamespace, person.authnConfigMap). Nothing was changed." $p.authnNamespace $p.authnConfigMap) }}{{ end }}
+{{- if not $cm }}{{ fail (printf "the Person trigger needs authn's settings: there is no ConfigMap %s/%s (person.authnNamespace, person.authnConfigMap). If authn is installed under another name or elsewhere, set these two values to its settings ConfigMap; if it is not installed, install it first. Nothing was changed." $p.authnNamespace $p.authnConfigMap) }}{{ end }}
 {{- $data := $cm.data | default dict }}
 {{- if ne (toString (get $data "AUTHN_PEOPLE_NAMESPACE")) $p.namespace }}{{ fail (printf "the Person trigger needs authn's people.namespace: %s, the value of person.namespace. Nothing was changed." $p.namespace) }}{{ end }}
 {{- if ne (toString (get $data "AUTHN_PEOPLE_INCLUDE_GROUPS")) "true" }}{{ fail "the Person trigger needs authn's people.includeGroups: true. Nothing was changed." }}{{ end }}
@@ -154,6 +154,7 @@ The relabel job (relabel.mode): see files/relabel.py. Nothing is rendered while 
 "write" is granted in mode apply only. Kubernetes lets an account change a Role, even only its labels, if it holds every right in that
 Role: "write" therefore carries those rights too. So that the job can use none of them, an admission policy comes with it: whatever its
 account holds, it may only change the trigger labels of an object; every other change, every create and every delete is refused.
+Helm creates kinds it doesn't know, this one included, after the Job: the program waits until the policy answers before it writes.
 */ -}}
 {{- define "sign-in-trigger.relabelJob" -}}
 {{- $a := . }}
@@ -233,8 +234,7 @@ spec:
       message: "the relabel job only changes existing objects"
     - expression: >-
         request.operation != "UPDATE" ||
-        (object.?spec == oldObject.?spec && object.?rules == oldObject.?rules && object.?roleRef == oldObject.?roleRef &&
-         object.?subjects == oldObject.?subjects && object.?data == oldObject.?data && object.?binaryData == oldObject.?binaryData &&
+        (object.all(k, k == "metadata" || (k in oldObject && object[k] == oldObject[k])) && oldObject.all(k, k in object) &&
          object.metadata.?annotations == oldObject.metadata.?annotations && object.metadata.?finalizers == oldObject.metadata.?finalizers &&
          object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences)
       message: "the relabel job changes labels only"

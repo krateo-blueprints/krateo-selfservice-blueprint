@@ -24,7 +24,8 @@ The render reads these settings on the cluster and stops with one sentence if on
 - Only a Person object of a human in state `Active` counts. For anybody else nothing is evaluated, and what exists stays as it is.
 - A tenant namespace, or a layout, that does not exist yet is created only while the sign-in is known to be open:
   `status.credentialUntil` is in the future and `status.signInEnded` is present and `false`. A missing value is unknown, and unknown creates nothing.
-- A sign-in through OpenID Connect without `status.account` creates no tenant namespace.
+- A sign-in through OpenID Connect without `status.account` creates no tenant namespace; an existing one stays as it is. The comparison
+  names the reason (`account-missing`); without it, the Person object shows strategy `oidc` and no `account`. `oauth`, `basic` and `ldap` never have an account and are treated as with `secret`.
 - A tenant namespace that carries an account id is not changed by a sign-in that names no account. It gets no conflict mark either.
 - A username of more than 50 characters works. With `secret` it does not.
 - A tenant namespace that is being deleted is not completed.
@@ -52,7 +53,21 @@ It changes the six labels `generate.kyverno.io/trigger-*`, and only where the po
 new trigger. Kubernetes lets an account change a Role's labels only if it holds the rights in that Role, so the job's account holds them while the
 mode is `apply`. An admission policy that comes with it refuses everything but a change of those labels, deletes included.
 
+Helm creates that admission policy after the Job. So before its first change the job asks for a change that must be refused (a dry run), until the policy
+has refused it five times in a row. If that hasn't happened after two minutes it ends with code 2 and has changed nothing: raise `relabel.run`.
+
+The job's log names tenant namespaces, and so usernames. It goes wherever the cluster's logs go.
+
+`NO LABEL person-...` names a Person object without the label `authn.krateo.io/username-label`. The policies never see such a person, a retired
+one included. The job then ends with code 1.
+
+The comparison's records name usernames too. They live in `compare.namespace`, which each chart creates for itself: give the two charts two different
+namespaces (the defaults are), because Helm refuses one that another release owns. With `compare.enabled: false` the namespace is removed, and the records with it.
+
 ## Way back
 
 Set the Secret rights to `true` again, then `trigger: secret` with `relabel.target: secret` and `relabel.mode: apply`. Leave `person.namespace` set until the
 job is done, so that the layouts' clean-up knows both triggers. The session Secrets were never touched.
+
+Towards `secret` the job's account may `get` every Secret in `krateo-system` by name, because it needs the uid of each session Secret (it asks for nothing
+else). Set `relabel.mode: "off"` at once when the job has ended: that removes the account and its rights.

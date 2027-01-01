@@ -5,6 +5,7 @@ import contextlib, copy, hashlib, importlib.util, io, json, os, types, unittest
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPEC = importlib.util.spec_from_file_location("relabel", HERE + "/tenant-onboarding/files/relabel.py")
 L = "generate.kyverno.io/"
+RULE = "ValidatingAdmissionPolicy denied request: the relabel job changes labels only"
 
 
 def h(u):
@@ -17,14 +18,15 @@ def secret_labels(user, uid="s-1", policy="krateo-tenant-onboarding"):
 
 
 def person(user, uid="p-1", state="Active"):
-    return {"metadata": {"name": "person-" + h(user), "namespace": "people", "uid": uid}, "spec": {"username": user}, "status": {"state": state}}
+    return {"metadata": {"name": "person-" + h(user), "namespace": "people", "uid": uid, "labels": {"authn.krateo.io/username-label": user}}, "spec": {"username": user}, "status": {"state": state}}
 
 
 class Cluster:
-    """Answers get and patch from a dict kind -> objects. `refuse` makes one kind unreadable."""
+    """Answers get and patch from a dict kind -> objects. `refuse` makes one kind unreadable.
+    `rule(n)` is the admission policy's answer to the n-th dry run ("" = accepted); None = in force from the start."""
 
     def __init__(self, objects, refuse=None):
-        self.o, self.refuse, self.patches, self.calls = objects, refuse, [], []
+        self.o, self.refuse, self.patches, self.calls, self.rule, self.dry = objects, refuse, [], [], None, 0
 
     def __call__(self, *a, stdin=None):
         self.calls.append(a)
@@ -40,6 +42,10 @@ class Cluster:
                 names = a[a.index("-l") + 1].split("(")[1].rstrip(")").split(",")
                 found = [x for x in found if (x["metadata"].get("labels") or {}).get(L + "policy-name") in names]
             return done(0, json.dumps({"items": found}))
+        if a[0] == "patch" and "--dry-run=server" in a:
+            self.dry += 1
+            say = self.rule(self.dry) if self.rule else RULE
+            return done(1, err=say) if say else done(0, a[2])
         if a[0] == "patch":
             obj = next(x for k in self.o.values() if isinstance(k, list) for x in k if x["metadata"]["name"] == a[2] and x["kind"].lower() == kind)
             for op in json.loads(a[a.index("-p") + 1]):
@@ -72,11 +78,14 @@ def record(source, user, decision="update", reason="", **data):
 
 
 class Relabel(unittest.TestCase):
-    def run_it(self, objects, refuse=None, **env):
+    def run_it(self, objects, refuse=None, rule=None, **env):
         mod = importlib.util.module_from_spec(SPEC)
         SPEC.loader.exec_module(mod)
         cluster = Cluster(objects, refuse)
         mod.kubectl = cluster
+        cluster.rule = rule
+        clock = [0.0]
+        mod.time = types.SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s))
         os.environ.update({"MODE": "apply", "TARGET": "person", "OBJECTS": "areas", "POLICIES": "krateo-tenant-onboarding", "PEOPLE_NAMESPACE": "people",
                            "COMPARE_NAMESPACE": "", "LAYOUTS_NAMESPACE": "layouts", **env})
         out = io.StringIO()
@@ -96,6 +105,33 @@ class Relabel(unittest.TestCase):
             self.assertEqual(a["metadata"]["labels"], want)
             b["metadata"]["labels"] = want
             self.assertEqual(a, b)
+
+    def test_without_the_rule_nothing_is_changed(self):
+        for name, rule in (("accepted", lambda n: ""), ("another reason", lambda n: "forbidden: User cannot patch"), ("only now and then", lambda n: RULE if n % 5 else "")):
+            rc, out, c = self.run_it({**area("alice"), "people": [person("alice")]}, rule=rule)
+            self.assertEqual((rc, c.patches), (2, []), name + out)
+            self.assertIn("NOT IN FORCE", out)
+
+    def test_a_late_rule_is_waited_for(self):
+        rc, out, c = self.run_it({**area("alice"), "people": [person("alice")]}, rule=lambda n: RULE if n > 20 else "")
+        self.assertEqual((rc, c.dry, len(c.patches)), (0, 25, 3), out)
+
+    def test_the_rule_is_asked_before_the_first_write_only_when_there_is_one(self):
+        o = {**area("alice"), "people": [person("alice")]}
+        _, _, c = self.run_it(o)
+        first = [a[0] for a in c.calls if a[0] == "patch"].index("patch")
+        patches = [("--dry-run=server" in a) for a in c.calls if a[0] == "patch"]
+        self.assertEqual((first, patches), (0, [True] * 5 + [False] * 3))
+        self.assertEqual(self.run_it(o)[2].dry, 0)
+        self.assertEqual(self.run_it({**area("bob"), "people": [person("bob")]}, MODE="report")[2].dry, 0)
+
+    def test_a_person_without_the_label_is_named(self):
+        bare = lambda st: {"metadata": {"name": "person-bare", "namespace": "people", "uid": "p", "labels": {}}, "spec": {"username": "carol"}, "status": st}
+        for st, n in (({"state": "Active", "principal": "human"}, 1), ({"state": "Blocked", "retiredAt": "2026-12-31T10:00:00Z"}, 1),
+                      ({"state": "Active", "principal": "service"}, 0), ({"state": "Reserved"}, 0)):
+            rc, out, _ = self.run_it({**area("alice"), "people": [person("alice"), bare(st)]}, MODE="report")
+            self.assertEqual(out.count("NO LABEL person-bare"), n, out)
+            self.assertEqual(rc, n, out)
 
     def test_a_second_run_changes_nothing(self):
         o = {**area("alice"), "people": [person("alice")]}
