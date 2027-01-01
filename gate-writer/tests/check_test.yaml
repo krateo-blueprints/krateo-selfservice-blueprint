@@ -164,7 +164,7 @@ tests:
     template: templates/check-alerts.yaml
     # searched by hack/check-forbidden-text.py
     asserts:
-      - hasDocuments: {count: 9}
+      - hasDocuments: {count: 10}
   - it: a stale limit under three intervals is refused
     set: {check: {enabled: true, staleAfterSeconds: 60}, interval: 30s}
     template: templates/validate.yaml
