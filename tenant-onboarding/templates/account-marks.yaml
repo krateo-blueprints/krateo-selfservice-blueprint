@@ -11,7 +11,7 @@ area carries it from the start), but on an existing namespace every change, remo
 accountMarks.writers (an empty value counts as absent).
 The annotation krateo.io/tenant-retired says that the account of this name was deleted. It is a mark too, so only a writer sets it, and three
 rules hold for everybody, writers included: the account's issuer and id leave a namespace only in the update that sets it; that update leaves none
-of them behind; and afterwards it stays as it is and no account is written again. An administrator ends it by deleting the namespace.
+of them behind (half a pair, which names no account, may still go or be completed); and afterwards it stays as it is and no account is written again. An administrator ends it by deleting the namespace.
 Only `object`, `oldObject` and `request` are used.
 */}}
 apiVersion: admissionregistration.k8s.io/v1
@@ -56,7 +56,8 @@ spec:
       message: "a namespace with the annotation krateo.io/tenant-retired carries no account"
     - expression: >-
         variables.retiredAfter != "" ||
-        ["krateo.io/tenant-account-issuer", "krateo.io/tenant-account-id"].all(k, variables.before[?k].orValue("") == "" || variables.after[?k].orValue("") != "")
+        ["krateo.io/tenant-account-issuer", "krateo.io/tenant-account-id"].exists(k, variables.before[?k].orValue("") == "") ||
+        ["krateo.io/tenant-account-issuer", "krateo.io/tenant-account-id"].all(k, variables.after[?k].orValue("") != "")
       message: "the account's issuer and id leave a namespace only together with the annotation krateo.io/tenant-retired"
 ---
 apiVersion: admissionregistration.k8s.io/v1

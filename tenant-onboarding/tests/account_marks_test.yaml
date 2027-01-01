@@ -44,3 +44,5 @@ tests:
       - notMatchRegex: {path: "spec.validations[2].expression", pattern: "writer"}
       - notMatchRegex: {path: "spec.validations[3].expression", pattern: "writer"}
       - notMatchRegex: {path: "spec.validations[4].expression", pattern: "writer"}
+      # half a pair names no account: the policy itself drops it when the sign-in names none, and must not be refused
+      - matchRegex: {path: "spec.validations[4].expression", pattern: "exists\\(k, variables.before\\[\\?k\\]"}
