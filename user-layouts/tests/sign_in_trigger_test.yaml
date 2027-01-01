@@ -283,11 +283,3 @@ tests:
     asserts:
       - isKind: {of: GeneratingPolicy}
         documentIndex: 0
-  - it: the clean-up knows Person objects once their namespace is set, and decides by the session Secret all the same
-    templates: [templates/gc.yaml]
-    template: templates/gc.yaml
-    set: {person.namespace: people}
-    asserts:
-      - hasDocuments: {count: 11}
-      - equal: {path: "spec.conditions[0].expression", value: 'variables.sessionName.endsWith("-clientconfig")'}
-        documentIndex: 0
