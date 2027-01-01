@@ -278,7 +278,7 @@
     "trigger": {"type": "string", "enum": ["secret", "person"], "description": "What starts the policies: the session Secret of a sign-in, or authn's Person object."},
     "person": {
       "type": "object",
-      "description": "Where authn's Person objects and its settings are. Needed by trigger person and the comparison.",
+      "description": "Where authn's Person objects and its settings are. Needed by trigger person, the comparison and a relabel towards person.",
       "additionalProperties": false,
       "properties": {
         "namespace": {"type": "string", "description": "authn's own value people.namespace."},
@@ -293,6 +293,17 @@
       "properties": {
         "enabled": {"type": "boolean"},
         "namespace": {"type": "string", "minLength": 1}
+      }
+    },
+    "relabel": {
+      "type": "object",
+      "description": "A one-off Job that points the existing objects at the other trigger. It changes the trigger labels only.",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"type": "string", "enum": ["off", "report", "apply"]},
+        "target": {"type": "string", "enum": ["secret", "person"]},
+        "run": {"type": "integer", "minimum": 1, "description": "Raise it to run the same setting again."},
+        "image": {"type": "string", "minLength": 1}
       }
     },
     "kyvernoRbac": {

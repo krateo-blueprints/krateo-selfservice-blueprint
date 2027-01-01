@@ -1,0 +1,10 @@
+{{- /* Points the existing tenant namespaces at the other sign-in trigger (docs/sign-in-trigger.md). Off: nothing is rendered. */ -}}
+{{- $kinds := list (dict "apiGroups" (list "") "resources" (list "namespaces" "limitranges" "resourcequotas")) (dict "apiGroups" (list "rbac.authorization.k8s.io") "resources" (list "roles" "rolebindings")) }}
+{{- $read := list }}
+{{- $write := list }}
+{{- range $kinds }}
+{{- $read = append $read (merge (dict "verbs" (list "get" "list")) .) }}
+{{- $write = append $write (merge (dict "verbs" (list "patch")) .) }}
+{{- end }}
+{{- $write = concat $write (include "tenant-onboarding.roleRules" . | fromJsonArray) }}
+{{- include "sign-in-trigger.relabelJob" (dict "ctx" . "prefix" "krateo-tenant-onboarding" "objects" "areas" "policies" (list "krateo-tenant-onboarding") "namespace" "" "read" $read "write" $write) }}

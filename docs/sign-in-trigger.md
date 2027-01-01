@@ -29,3 +29,30 @@ The render reads these settings on the cluster and stops with one sentence if on
 - A username of more than 50 characters works. With `secret` it does not.
 - A tenant namespace that is being deleted is not completed.
 - The layouts' clean-up still asks whether the session Secret exists, for objects of both triggers. A missing Person object removes nothing.
+
+## Change from `secret` to `person`
+
+Kyverno updates an object it generated only while the label `generate.kyverno.io/trigger-uid` names today's trigger. So existing objects must be
+relabelled after the change, or they are never updated again. Do each step in both charts.
+
+1. **Compare.** Wait until authn has logged `people reconcile done`. Set `person.namespace`, `compare.enabled: true` and `relabel.mode: report`.
+   Two more policies record what each trigger would do, one ConfigMap per person, in `compare.namespace`. They change no tenant namespace and no
+   layout. When the records are there, raise `relabel.run` and read the log of the Job `...-relabel-report-...`.
+2. **Read the result.** `EXPLAINED` lines are the intended differences listed above. Continue only with `0 UNEXPLAINED` and `0 failed`, and with every
+   `LEFT` line understood: that object will not follow.
+3. **Change.** Set `trigger: person` and `compare.enabled: false`. `relabel.mode: apply` may be set in the same step.
+4. **Check.** The Job's last line says how many objects it changed. Run it again with a higher `relabel.run`: it must find `0 changed`.
+   Then set `relabel.mode: "off"`.
+5. **Rights, last.** When nothing else on the cluster starts from a Secret, set `kyvernoRbac.backgroundControllerSecretRead: false` and
+   `kyvernoRbac.reportsControllerSecretRead: false`, and restart both Kyverno controllers.
+
+### What the job may do
+
+It changes the six labels `generate.kyverno.io/trigger-*`, and only where the policy name, the old trigger and the username name exactly one
+new trigger. Kubernetes lets an account change a Role's labels only if it holds the rights in that Role, so the job's account holds them while the
+mode is `apply`. An admission policy that comes with it refuses everything but a change of those labels, deletes included.
+
+## Way back
+
+Set the Secret rights to `true` again, then `trigger: secret` with `relabel.target: secret` and `relabel.mode: apply`. Leave `person.namespace` set until the
+job is done, so that the layouts' clean-up knows both triggers. The session Secrets were never touched.
