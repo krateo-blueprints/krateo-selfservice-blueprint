@@ -243,7 +243,8 @@ acceptedRequest:
 
 # What starts the policies: "secret" (the default) = the session Secret a sign-in writes; "person" = authn's Person object, with which
 # the policies need fewer rights. Objects that exist already stay as they are and are no longer updated after a change:
-# read docs/sign-in-trigger.md first. Nothing is deleted by a change, in either direction.
+# read docs/sign-in-trigger.md first. Nothing is deleted by a change, in either direction. Before a change to person, set every other value that changes
+# existing areas, the tenants' role included, and check that the change has arrived in all of them.
 trigger: secret
 
 # Where the Person objects are. Needed by trigger person. The render then also reads, on a

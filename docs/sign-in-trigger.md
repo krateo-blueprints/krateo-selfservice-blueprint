@@ -78,7 +78,8 @@ Do each step in both charts.
 1. Install authn's definitions, then authn with the values above, and wait until it has logged `people reconcile done`.
 2. If Kyverno was started before authn's definitions were installed, restart its background controller. It learns new kinds only when it starts; until
    then it sees people who sign in, but not those who were there before.
-3. Set `person.namespace` and `trigger: person`.
+3. Where tenant namespaces exist, set every other value that changes them first, the tenants' role included, and check that the change has arrived in all
+   of them: afterwards they are no longer updated. Then set `person.namespace` and `trigger: person`.
 4. **Rights, last.** When no other policy on the cluster starts from a Secret or reads one, set `kyvernoRbac.backgroundControllerSecretRead: false` and
    `kyvernoRbac.reportsControllerSecretRead: false` in both charts, and restart both Kyverno controllers.
 

@@ -275,7 +275,7 @@
         "namePrefix": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}
       }
     },
-    "trigger": {"type": "string", "enum": ["secret", "person"], "description": "What starts the policies: the session Secret of a sign-in, or authn's Person object."},
+    "trigger": {"type": "string", "enum": ["secret", "person"], "description": "What starts the policies: the session Secret of a sign-in, or authn's Person object. Before a change to person, set every other value that changes existing areas, the tenants' role included, and check that it has arrived in all of them."},
     "person": {
       "type": "object",
       "description": "Where authn's Person objects and its settings are. Needed by trigger person.",
