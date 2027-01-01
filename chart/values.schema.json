@@ -76,6 +76,7 @@
         },
         "password": {
           "type": "string",
+          "format": "password",
           "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
           "title": "Password (deprecated, refused)",
           "description": "Deprecated and refused on a new composition. A password in a composition is readable by anyone who can read the composition. The child admin's password is now generated into the Secret <instance>-admin-password in the tenant's namespace and synced into the child. A composition created before this change may still carry a value: it is read once, to carry that password over to the generated Secret so the current admin keeps signing in, and is never rendered again. Remove it from the composition afterwards."
@@ -190,6 +191,7 @@
             },
             "clientKey": {
               "type": "string",
+              "format": "password",
               "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$",
               "title": "Per-tenant client key",
               "description": "The API key the child presents to the parent broker as the OpenAI Bearer token. Leave empty to have one generated and kept for the life of the tenant. Stored raw only inside the child; the parent keeps only its sha256 hash. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
@@ -380,6 +382,12 @@
               "default": true,
               "title": "Read a request's status and timestamps",
               "description": "Default true. On (with enabled), the child installer gets zendesk-kog restDefinitions.history.enabled and the organisation gets a ZendeskRequestHistoryConfiguration and the matching read rules for requesterGroups. Read-only: nothing is written to the ticketing system. Needs a child installer release that pins both zendesk-kog and zendesk-organisations at 0.5.0 or later. The chart refuses the option at render when childKrateo.installer.version is older than that release, because the organisation chart would refuse the key and the child's install would fail."
+            },
+            "list": {
+              "type": "boolean",
+              "default": false,
+              "title": "List all requests of the organization",
+              "description": "Not available yet: leave it off. It will show your administrators one read-only list of all requests of your organization, also those that were not raised in the portal."
             },
             "verifyRequest": {
               "type": "object",

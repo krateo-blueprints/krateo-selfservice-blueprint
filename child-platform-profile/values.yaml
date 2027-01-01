@@ -679,6 +679,8 @@ childKrateo:
       # a key the installer's schema does not declare fails the child's render.
       queueFieldId: 0
       namespacePrefix: zendesk-
+      # organizations: [{namespace, name, organizationId}], one entry per platform that lists all requests of its organization
+      # (childKrateo.serviceDesk.list). Not set here: absent, no platform can turn the list on.
       tokenSecret:
         name: zendesk-request-token
         key: token

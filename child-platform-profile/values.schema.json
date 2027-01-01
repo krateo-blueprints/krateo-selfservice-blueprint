@@ -665,6 +665,39 @@
                   "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?-$",
                   "description": "The organisation's namespace in the child is this prefix followed by the instance name."
                 },
+                "organizations": {
+                  "type": "array",
+                  "description": "The organization at the service desk of each platform that has childKrateo.serviceDesk.list on. An entry is for the platform of that namespace and cluster name. Absent or empty: no platform can turn the list on.",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "namespace",
+                      "name",
+                      "organizationId"
+                    ],
+                    "properties": {
+                      "namespace": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                        "maxLength": 63,
+                        "description": "The platform's namespace."
+                      },
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                        "maxLength": 40,
+                        "description": "The platform's cluster name (instanceName, else the release name; lower case, 40 characters)."
+                      },
+                      "organizationId": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991,
+                        "description": "The organization's number at the service desk."
+                      }
+                    }
+                  }
+                },
                 "tokenSecret": {
                   "type": "object",
                   "additionalProperties": false,

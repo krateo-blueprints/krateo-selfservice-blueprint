@@ -198,6 +198,11 @@ jobs:
           python3 -I hack/check-schema-readable.py --self-test
           python3 -I hack/check-schema-readable.py
 
+      - name: Two fields of the order form are marked as a password (hack/check-password-fields.py)
+        run: |
+          python3 -I hack/check-password-fields.py --self-test
+          python3 -I hack/check-password-fields.py
+
       - name: Text fields are refused or written back unchanged, with a planted control (hack/check-text-fields.sh)
         run: |
           bash hack/check-text-fields.sh --self-test
@@ -216,6 +221,8 @@ jobs:
 
       - name: The check of platforms with their own inner installer finds each planted fault (hack/check-own-installers.py)
         run: python3 hack/check-own-installers.py --self-test
+      - name: The check of customers who would lose the Git login finds each planted fault (hack/check-git-login.py)
+        run: python3 hack/check-git-login.py --self-test
 
       - name: Error messages are fixed text (hack/check-error-message-text.py)
         run: |
@@ -501,6 +508,11 @@ jobs:
           bash hack/check-same-snapshots.sh
           # The vcluster config (what vClusterConfigHash covers) must not depend on runtime state; has its own planted controls.
           bash hack/vcluster-config-determinism.sh
+          # The service desk's request list, switched on, and who reads it; one planted fault per rule (hack/check-service-desk-list.sh).
+          bash hack/check-service-desk-list.sh
+          # Text that must stand in no render, searched in the whole render with a planted fault per pattern; refuses helm-unittest's ...Raw
+          # assertions on YAML templates, which see nothing there (hack/check-forbidden-text.py, needs PyYAML as hack/unittest-chart.sh does).
+          python3 -I hack/check-forbidden-text.py
           # The age of a stored time is the same in every time zone of the renderer (hack/check-child-access-timezone.sh).
           bash hack/check-child-access-timezone.sh
           helm unittest child-platform-profile

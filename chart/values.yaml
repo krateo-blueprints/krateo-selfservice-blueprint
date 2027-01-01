@@ -189,7 +189,7 @@ childKrateo:
   # the Secret platform.tokenSecret, and External Secrets Operator rotates it inside the child.
   #
   # TENANT-CHOOSABLE: enabled, oauthClientId, tokenRotation, requesterGroups.
-  # PLATFORM-WIDE: platform.* (the Zendesk instance, queue field and Secret name) is in the ChildPlatformProfile.
+  # PLATFORM-WIDE: platform.* (the Zendesk instance, queue field, Secret name and each platform's organization) is in the ChildPlatformProfile.
   serviceDesk:
     enabled: false
     # The public OAuth client the support contact's token was authorized with (one per customer).
@@ -213,6 +213,11 @@ childKrateo:
     # older than that release.
     # Only with enabled true. TENANT-CHOOSABLE.
     history: true
+    # One read-only list of every request of the customer's organization, also those not raised in the portal (kind ZendeskRequestOverview,
+    # zendesk-kog >= 0.6.0, docs/service-desk.md). Read by the customer's administrators only, whatever requesterGroups says. OFF by
+    # default. The organization comes from the ChildPlatformProfile (serviceDesk.platform.organizations), never from here. Needs a child
+    # installer that accepts the settings; otherwise the render stops. Only with enabled true. TENANT-CHOOSABLE.
+    list: false
     # One-shot verification Job in the child (docs/service-desk.md): set to the id of an existing Zendesk request
     # (its ZendeskRequest status.id) to render it. Needs enabled, conversation and reply. Empty = no Job.
     verifyRequest:
