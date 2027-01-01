@@ -198,6 +198,11 @@ jobs:
           python3 -I hack/check-schema-readable.py --self-test
           python3 -I hack/check-schema-readable.py
 
+      - name: The fields that hold a credential are marked as a password (hack/check-password-fields.py)
+        run: |
+          python3 -I hack/check-password-fields.py --self-test
+          python3 -I hack/check-password-fields.py
+
       - name: Text fields are refused or written back unchanged, with a planted control (hack/check-text-fields.sh)
         run: |
           bash hack/check-text-fields.sh --self-test
