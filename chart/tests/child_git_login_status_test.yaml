@@ -1,0 +1,110 @@
+# The customer's status says whether the platform's Git login is handed over, and if not, why: annotation krateo.io/git-login on the
+# portal route (docs/child-composition-status.md). The table is the one of docs/configuration.md, "The credential follows the customer's connection".
+suite: the Git login in the customer's status
+templates:
+  - templates/ingress.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ssoFederation.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+tests:
+  - it: "named: handed over"
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, os-interface: internal, underlay-mtu: "1460", git-provider-token-store: git-token-store, git-provider-token-secret: git-token, git-provider-token-tenants: "acme.acme"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e, creationTimestamp: "2026-11-01T00:00:00Z", labels: {krateo.io/tenant-user: alice}}}
+    documentSelector: {path: 'metadata.labels["krateo.io/portal-route"]', value: "true"}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/git-login"]', value: "handed over"}
+  - it: "the list names only somebody else: says so"
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, os-interface: internal, underlay-mtu: "1460", git-provider-token-store: git-token-store, git-provider-token-secret: git-token, git-provider-token-tenants: "other.one"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e, creationTimestamp: "2026-11-01T00:00:00Z", labels: {krateo.io/tenant-user: alice}}}
+    documentSelector: {path: 'metadata.labels["krateo.io/portal-route"]', value: "true"}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/git-login"]', value: "not named in git-provider-token-tenants"}
+  - it: "the list is absent: the same text, no error"
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, os-interface: internal, underlay-mtu: "1460", git-provider-token-store: git-token-store, git-provider-token-secret: git-token}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e, creationTimestamp: "2026-11-01T00:00:00Z", labels: {krateo.io/tenant-user: alice}}}
+    documentSelector: {path: 'metadata.labels["krateo.io/portal-route"]', value: "true"}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/git-login"]', value: "not named in git-provider-token-tenants"}
+  - it: "the list is empty: the same text"
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, os-interface: internal, underlay-mtu: "1460", git-provider-token-store: git-token-store, git-provider-token-secret: git-token, git-provider-token-tenants: ""}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e, creationTimestamp: "2026-11-01T00:00:00Z", labels: {krateo.io/tenant-user: alice}}}
+    documentSelector: {path: 'metadata.labels["krateo.io/portal-route"]', value: "true"}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/git-login"]', value: "not named in git-provider-token-tenants"}
+  - it: "a connection of their own, and not named: own Git connection"
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, os-interface: internal, underlay-mtu: "1460", git-provider-token-store: git-token-store, git-provider-token-secret: git-token, git-provider-token-tenants: "other.one"}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "1000", keySecretName: app-key, serverHost: git.example.org}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-tenant-acme, namespace: krateo-system}, data: {store: git-connection-tenant-acme, secret: git-connection-tenant-acme-token}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e, creationTimestamp: "2026-11-01T00:00:00Z", labels: {krateo.io/tenant-user: alice}}}
+    documentSelector: {path: 'metadata.labels["krateo.io/portal-route"]', value: "true"}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/git-login"]', value: "own Git connection"}
+  - it: "a connection of their own, and named: own Git connection"
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, os-interface: internal, underlay-mtu: "1460", git-provider-token-store: git-token-store, git-provider-token-secret: git-token, git-provider-token-tenants: "acme.acme"}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "1000", keySecretName: app-key, serverHost: git.example.org}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-tenant-acme, namespace: krateo-system}, data: {store: git-connection-tenant-acme, secret: git-connection-tenant-acme-token}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e, creationTimestamp: "2026-11-01T00:00:00Z", labels: {krateo.io/tenant-user: alice}}}
+    documentSelector: {path: 'metadata.labels["krateo.io/portal-route"]', value: "true"}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/git-login"]', value: "own Git connection"}
+  - it: "removed after a disconnect, although named"
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, os-interface: internal, underlay-mtu: "1460", git-provider-token-store: git-token-store, git-provider-token-secret: git-token, git-provider-token-tenants: "acme.acme"}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "1000", keySecretName: app-key, serverHost: git.example.org}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-record-tenant-acme-0b0d7a52, namespace: krateo-system}, data: {namespaceUID: "0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e, creationTimestamp: "2026-11-01T00:00:00Z", labels: {krateo.io/tenant-user: alice}}}
+    documentSelector: {path: 'metadata.labels["krateo.io/portal-route"]', value: "true"}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/git-login"]', value: "removed after a disconnect"}
+  - it: "removed, and named in both lists: handed over again"
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, os-interface: internal, underlay-mtu: "1460", git-provider-token-store: git-token-store, git-provider-token-secret: git-token, git-provider-token-tenants: "acme.acme", git-provider-token-after-disconnect: "acme.acme"}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "1000", keySecretName: app-key, serverHost: git.example.org}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-record-tenant-acme-0b0d7a52, namespace: krateo-system}, data: {namespaceUID: "0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e, creationTimestamp: "2026-11-01T00:00:00Z", labels: {krateo.io/tenant-user: alice}}}
+    documentSelector: {path: 'metadata.labels["krateo.io/portal-route"]', value: "true"}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/git-login"]', value: "handed over"}
+  - it: "removed, and named only in the list for after a disconnect"
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, os-interface: internal, underlay-mtu: "1460", git-provider-token-store: git-token-store, git-provider-token-secret: git-token, git-provider-token-tenants: "other.one", git-provider-token-after-disconnect: "acme.acme"}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-platform, namespace: krateo-system}, data: {appID: "1000", keySecretName: app-key, serverHost: git.example.org}}
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: git-connection-record-tenant-acme-0b0d7a52, namespace: krateo-system}, data: {namespaceUID: "0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e, creationTimestamp: "2026-11-01T00:00:00Z", labels: {krateo.io/tenant-user: alice}}}
+    documentSelector: {path: 'metadata.labels["krateo.io/portal-route"]', value: "true"}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/git-login"]', value: "not named in git-provider-token-tenants"}
+  - it: "the platform hands out no login: no annotation"
+    kubernetesProvider:
+      objects:
+        - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, os-interface: internal, underlay-mtu: "1460"}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e, creationTimestamp: "2026-11-01T00:00:00Z", labels: {krateo.io/tenant-user: alice}}}
+    documentSelector: {path: 'metadata.labels["krateo.io/portal-route"]', value: "true"}
+    asserts:
+      - notExists: {path: 'metadata.annotations["krateo.io/git-login"]'}

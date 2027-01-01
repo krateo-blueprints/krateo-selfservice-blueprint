@@ -216,6 +216,8 @@ jobs:
 
       - name: The check of platforms with their own inner installer finds each planted fault (hack/check-own-installers.py)
         run: python3 hack/check-own-installers.py --self-test
+      - name: The check of customers who would lose the Git login finds each planted fault (hack/check-git-login.py)
+        run: python3 hack/check-git-login.py --self-test
 
       - name: Error messages are fixed text (hack/check-error-message-text.py)
         run: |

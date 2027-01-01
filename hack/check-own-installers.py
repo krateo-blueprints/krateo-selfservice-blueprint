@@ -120,6 +120,8 @@ def judge(profile, platforms, pins_of):
         if now is None:
             note("%s: its object names no installer yet" % label); continue
         print("%s: installer %s -> %s (%s)" % (label, now, version, "own entry" if e else "default"))
+        if not e and str(((p.get("metadata") or {}).get("annotations") or {}).get("selfservice.krateo.io/installer-choice") or "").startswith("own/"):
+            note("%s: has an entry today and none in this list: it goes to the default, installer %s. A list is replaced as a whole" % (label, version))
         if e and e.get("allowDowngradeFrom") == now:
             note("%s: going back from %s is permitted" % (label, now)); continue
         if older(version, now):
@@ -164,6 +166,12 @@ def self_test():
         ("a removed hold was newer than the pin", run([entry()], [vc("tenant-a", "a", "1.1.0", [("b", "1.2.0")])]), "b would go back from 1.2.0 to 1.1.0"),
         ("a hold below what runs", run([entry(componentVersions={"a": "0.9.0"})]), "a would go back from 1.0.0 to 0.9.0"),
     ]
+    def left_out(entries):
+        b = vc("tenant-b", "b", "1.0.0"); b["metadata"]["annotations"] = {"selfservice.krateo.io/installer-choice": "own/1.0.0"}
+        prof = {"spec": {"childKrateo": {"releaseName": "installer", "installer": {"version": "1.1.0", "platforms": entries}}}}
+        return [t for k, t in judge(prof, [vc("tenant-a", "a", "1.0.0"), b], P.__getitem__) if k == "NOTE" and "none in this list" in t]
+    cases += [("an entry left out of the new list is named", left_out([entry()]), "tenant-b/b: has an entry today and none in this list: it goes to the default, installer 1.1.0"),
+              ("every entry is given again", left_out([entry(), entry(namespace="tenant-b", name="b", version="1.0.0")]), None)]
     bad = 0
     for name, reds, want in cases:
         ok = (not reds) if want is None else any(want in r for r in reds)

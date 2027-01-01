@@ -192,6 +192,8 @@ is active.
 
 Some settings belong to the platform, not to a tenant: the domain, the certificate issuer, the LLM broker, the agent registry credential and the network isolation ranges. A platform admin puts them in a ConfigMap `selfservice-platform` in `childKrateo.agents.parentBrokerNamespace` (default `krateo-system`) on the parent. Tenants can edit their own SelfserviceKrateo, so **on a platform the per-deployment fields never come from the CR**: each takes its key from this ConfigMap, else the chart default (empty domain, issuer and broker URL; GatewayClass `agentgateway`; key Secret `llm-gateway-key`; a generated client key; plan from the [trial lifecycle](trial-lifecycle.md) sources). A platform is recognised by `selfservice-platform` or `tenant-onboarding` in `krateo-system`. Without either (a standalone install) the CR is the whole configuration, a key present in a `selfservice-platform` in its broker namespace still winning.
 
+On a platform that is already installed, write a key on the `Installer` object (`spec.selfservicePlatform`), not in Helm values: there it is ignored without an error. Write only keys that the running installer declares, and check the ConfigMap afterwards.
+
 | Key | Sets |
 |---|---|
 | `ingress-domain`, `cluster-issuer`, `gateway-class` | `childKrateo.ingress.domain`, `.clusterIssuer`, `.gatewayClassName` |
@@ -260,6 +262,8 @@ A customer can have their own Git connection (the `git-connection` chart, one re
 | has a connection that isn't proven yet, and never had another | the platform's token, when the two keys are set and the customer is named in `git-provider-token-tenants` |
 | never had a connection | the same |
 | had a connection that was removed | none, unless named in both `git-provider-token-tenants` and `git-provider-token-after-disconnect` |
+
+Name every customer who has the login in `git-provider-token-tenants` before their platform goes to 0.2.177 or later; `hack/check-git-login.py` lists those who are missing. A name added later is enough to bring the login back. The customer's `status.gitLogin` shows the outcome.
 
 An excepted customer, one who gets the platform's token again after a disconnect, must be in both lists: `git-provider-token-tenants` and `git-provider-token-after-disconnect`.
 
