@@ -1,3 +1,11 @@
+---
+type: Decision
+title: Teams inside a platform (the tenant blueprint)
+description: The tenant chart gives a team on a platform its own namespace with a quota, its members, and the list of blueprints they may create there. The limit is a Kubernetes Role, so it holds for the portal, kubectl and any other client.
+tags: [tenant, team, blueprint, rbac, quota, namespace]
+timestamp: 2027-01-02T00:00:00Z
+---
+
 # Teams inside a platform: the `tenant` blueprint
 
 For a platform that has its own tenants. An administrator creates a team; its members can create the blueprints that team was given, in the

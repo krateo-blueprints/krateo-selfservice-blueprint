@@ -1,2 +1,4 @@
-# Stand-in inputs for renders without a person (image checks). Never used by an installation.
+# The team's name has no default (values.yaml). This file stands in for it where the chart must render with no caller: the release image
+# gate reads it as ci/render-values.yaml (kept out of the package); core-provider renders the packaged copy, render-values.yaml, to
+# record the chart's images (Chart.yaml annotation krateo.io/render-values). The two files must stay identical. No installation uses them.
 team: example

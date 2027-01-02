@@ -98,6 +98,14 @@ run_all() { # <repo-relative chart dirs...>; echoes outcomes, returns 1 if any c
     cmp -s trial-reaper/ci/render-values.yaml trial-reaper/render-values.yaml || { echo "::error::trial-reaper/render-values.yaml differs from ci/render-values.yaml"; fail=1; }
     helm show chart "$s" | grep -q 'krateo.io/render-values: render-values.yaml' || { echo "::error::trial-reaper/Chart.yaml lacks the krateo.io/render-values annotation"; fail=1; }
   fi
+  # tenant: the same pair of files, for the same two readers.
+  if [ -f tenant/Chart.yaml ]; then
+    s="$(stage tenant tenant-ci)"
+    check_one "tenant (ci/render-values.yaml)" "$s" "" -f tenant/ci/render-values.yaml || fail=1
+    check_one "tenant (render-values.yaml, the package's)" "$s" "" -f "$s/render-values.yaml" || fail=1
+    cmp -s tenant/ci/render-values.yaml tenant/render-values.yaml || { echo "::error::tenant/render-values.yaml differs from ci/render-values.yaml"; fail=1; }
+    helm show chart "$s" | grep -q 'krateo.io/render-values: render-values.yaml' || { echo "::error::tenant/Chart.yaml lacks the krateo.io/render-values annotation"; fail=1; }
+  fi
   # The profile chart ships the CR only; the CRD is the sibling child-platform-profile-crd, installed before it (chart-inspector
   # refuses a chart whose kind is not served yet). Neither may regress into the other.
   if [ -f child-platform-profile/Chart.yaml ] && [ -f child-platform-profile-crd/Chart.yaml ]; then
