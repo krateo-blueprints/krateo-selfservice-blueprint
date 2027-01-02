@@ -162,9 +162,9 @@ rec web "$G" "$C"
 # counts [consoleUnknown, consoleNotOk, consoleNotConfirmed, consoleNotVerified]. The planted faults at the end run ALL rows and must turn exactly their own row red,
 # so a row that is not about a name uses the console `grid`: only the rows `keystone` and `horizon` depend on the name keystone being known.
 recs() { # <record> <console's name> ...: approved records, each with a console mark
-  jq -nc '[$ARGS.positional | _nwise(2)] | {items: map({metadata:{name:("blueprint-record-" + .[0])},data:{"approved.digest":"sha256:x","approved.console":({clientId:.[1],requiresAcr:"urn:krateo:loa:2"} | tojson)}})}' --args "$@" > $FIX/records.json; }
+  jq -nc '$ARGS.positional as $a | [range(0; $a | length; 2) | $a[.:. + 2]] | {items: map({metadata:{name:("blueprint-record-" + .[0])},data:{"approved.digest":"sha256:x","approved.console":({clientId:.[1],requiresAcr:"urn:krateo:loa:2"} | tojson)}})}' --args "$@" > $FIX/records.json; }
 reps() { # <blueprint> <console> <confirmed> ...: reports of customers c1, c2, ... at the level gold; blueprint and console "-" leave both names out
-  jq -nc '[$ARGS.positional | _nwise(3)] | {items: (to_entries | map({metadata:{namespace:"krateo-system",name:"r\(.key)",creationTimestamp:"2027-01-15T07:00:00Z",labels:{"krateo.io/purpose":"console-state","selfservice.krateo.io/customer-namespace":"c\(.key + 1)","selfservice.krateo.io/cluster":"a"}},
+  jq -nc '$ARGS.positional as $a | [range(0; $a | length; 3) | $a[.:. + 3]] | {items: (to_entries | map({metadata:{namespace:"krateo-system",name:"r\(.key)",creationTimestamp:"2027-01-15T07:00:00Z",labels:{"krateo.io/purpose":"console-state","selfservice.krateo.io/customer-namespace":"c\(.key + 1)","selfservice.krateo.io/cluster":"a"}},
     data:({clientId:"c",found:"yes",written:"gold",confirmed:.value[2]} + (if .value[0] == "-" then {} else {blueprint:.value[0],console:.value[1]} end))}))}' --args "$@" > $FIX/consoles.json; }
 said() { run | jq -s -c '[(map(select(.event == "krateo.gate.console") | [.record, .state])), (.[] | select(.event == "krateo.gate.run") | [.consoleUnknown, .consoleNotOk, .consoleNotConfirmed, .consoleNotVerified])]'; }
 row() { # sets got and want for one row; the program is the one in EVALUATE_JQ
@@ -257,10 +257,14 @@ for r in $levrows; do levrow $r; check "levels: $r" "$got" "$want"; done
 check "levels that cannot be read make the run unknown" "$(CONSOLE_LEVELS_NS=krateo-system run | line krateo.gate.run | jq -c .result)" '"unknown"'
 rm -f $FIX/levels.fail
 check "switched off, the levels are not read and not mentioned" "$(run | jq -sc '[.[] | select(.event=="krateo.gate.levels")] | length')" 0
+# <row>: its name when $got holds both parts, the lines and the run line's counts; else the program did not get to its end, and that is no proof of a planted fault
+ended() { if echo "$got" | jq -e 'length == 2' >/dev/null 2>&1; then echo "$1"; else echo "$1(no run line)"; fi; }
+# <what is changed> <wrong answer>: counts only with the very answer the planted fault gives; the right answer, or none because the program broke, is a FAIL
+killed() { if [ "$got" = "$2" ]; then echo "ok   control $1 killed"; else echo "FAIL control $1: got '$got', the planted fault gives '$2'"; fail=1; fi; }
 plant_lev() { # <row> <what is changed> <sed-expression>: exactly this row is red
   sed "$3" "$files/evaluate.jq" > "$work/planted.jq"
   if cmp -s "$files/evaluate.jq" "$work/planted.jq"; then echo "FAIL control $2: the change did not apply"; fail=1; return; fi
-  local r red=""; for r in $levrows; do EVALUATE_JQ="$work/planted.jq" levrow $r; [ "$got" = "$want" ] || red="$red $r"; done
+  local r red=""; for r in $levrows; do EVALUATE_JQ="$work/planted.jq" levrow $r; [ "$got" = "$want" ] || red="$red $(ended "$r")"; done
   if [ "$red" = " $1" ]; then echo "ok   control: $2: exactly '$1' is red"; else echo "FAIL control $2: red are:$red, expected $1"; fail=1; fi; }
 plant_lev lev-stopped "an old answer counts"             's/elif \$in.now - \$t > 900 then "notVerified"//'
 plant_lev lev-current "the limit is shorter"             's/\$in.now - \$t > 900/$in.now - $t > 899/'
@@ -272,24 +276,24 @@ plant_lev lev-refused "an unreadable ConfigMap is absent" 's/then {event: "krate
 rm -f $FIX/levels.json $FIX/levels.fail
 
 # planted controls: a changed program must be caught by the cases above
-plant() { # name sed-expression; the case below is run against the changed program and must come out different
+plant() { # name sed-expression; the case below is run against the changed program and must give the wrong answer the change makes
   sed "$2" "$files/evaluate.jq" > "$work/planted.jq"
   if cmp -s "$files/evaluate.jq" "$work/planted.jq"; then echo "FAIL control $1: the change did not apply"; fail=1; return; fi
   rec web "$G"; slots3 ""
   got=$(EVALUATE_JQ="$work/planted.jq" bash "$files/check.sh" 2>/dev/null | line krateo.gate.record | jq -c .state)
-  if [ "$got" = '"notPlaced"' ]; then echo "FAIL control $1 survived"; fail=1; else echo "ok   control $1 killed"; fi
+  killed "$1" '"placed"'
 }
 plant_one() { # name sed-expression: the cases that must kill it are named in the check text
   sed "$2" "$files/evaluate.jq" > "$work/planted.jq"
   if cmp -s "$files/evaluate.jq" "$work/planted.jq"; then echo "FAIL control $1: the change did not apply"; fail=1; return; fi
   case "$1" in
-    *stale*) st '\"at\":\"2027-01-15T07:50:00Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'; want='"stale"'; q='.result'; ev=krateo.gate.writer;;
-    *future*) st '\"at\":\"2027-01-15T08:05:00Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'; want='"stale"'; q='.result'; ev=krateo.gate.writer;;
-    *invalid*) rec web 'not json {'; want='"invalid"'; q='.state'; ev=krateo.gate.record;;
-    *missing*) slots3 ""; rm "$FIX/slot-krateo-bp-gate-slot-02.json"; want='1'; q='.missingSeen'; ev=krateo.gate.writer;;
+    *stale*) st '\"at\":\"2027-01-15T07:50:00Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'; wrong='"ok"'; q='.result'; ev=krateo.gate.writer;;
+    *future*) st '\"at\":\"2027-01-15T08:05:00Z\",\"abstained\":\"\",\"missing\":0,\"findings\":[]'; wrong='"ok"'; q='.result'; ev=krateo.gate.writer;;
+    *invalid*) rec web 'not json {'; wrong='0'; q='.invalid'; ev=krateo.gate.run;;
+    *missing*) slots3 ""; rm "$FIX/slot-krateo-bp-gate-slot-02.json"; wrong='0'; q='.missingSeen'; ev=krateo.gate.writer;;
   esac
   got=$(EVALUATE_JQ="$work/planted.jq" bash "$files/check.sh" 2>/dev/null | line $ev | jq -c "$q")
-  if [ "$got" = "$want" ]; then echo "FAIL control $1 survived"; fail=1; else echo "ok   control $1 killed"; fi
+  killed "$1" "$wrong"
   status_ok; rec web "$G"; slots3 ""
 }
 plant_one "a stale status is read as ok" 's/\$age == null or \$age > \$staleAfter/false/'
@@ -301,7 +305,7 @@ plant_console() { # a changed console rule must be caught
   if cmp -s "$files/evaluate.jq" "$work/planted.jq"; then echo "FAIL control $1: the change did not apply"; fail=1; return; fi
   rec web "$G" "$C"; vcl '{"clientId":"c","found":"none","written":"","confirmed":""}'
   got=$(EVALUATE_JQ="$work/planted.jq" bash "$files/check.sh" 2>/dev/null | line krateo.gate.console | jq -c .state)
-  if [ "$got" = '"clientMissing"' ]; then echo "FAIL control $1 survived"; fail=1; else echo "ok   control $1 killed"; fi
+  killed "$1" '"ok"'
   status_ok; rec web "$G"; slots3 ""
 }
 plant_console "a missing client is read as ok" 's/elif (\$c.found \/\/ "") == "none" then "clientMissing"/elif ($c.found \/\/ "") == "none" then "ok"/'
@@ -309,7 +313,7 @@ plant_row() { # <row> <what is changed> <sed-expression>: with the changed progr
   sed "$3" "$files/evaluate.jq" > "$work/planted.jq"
   if cmp -s "$files/evaluate.jq" "$work/planted.jq"; then echo "FAIL control $2: the change did not apply"; fail=1; return; fi
   red=""
-  for r in $rows; do EVALUATE_JQ="$work/planted.jq" row $r; [ "$got" = "$want" ] || red="$red $r"; done
+  for r in $rows; do EVALUATE_JQ="$work/planted.jq" row $r; [ "$got" = "$want" ] || red="$red $(ended "$r")"; done
   check "control: $2: exactly the row '$1' is red" "$red" " $1"
 }
 plant_row reported   "only fixed names are known"                       's/and \.consoleName == \$name)/and .consoleName == $name and (.consoleName | IN("keystone", "grid")))/'
