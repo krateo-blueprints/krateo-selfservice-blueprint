@@ -4,6 +4,25 @@
 
 ## Unreleased
 
+## 0.2.182
+
+### Added
+
+- **A platform whose owner's account was deleted can still be updated.** No membership is written for that owner any more, in every stage of
+  `parent-sso-membership-by-id`, and `status.ownerMembership` says so. The component entry has one more field: the installer must carry the file of this release.
+  See `docs/owner-membership-by-account-id.md`.
+- **tenant-onboarding marks the namespace of a deleted account.** With `trigger: person` and authn 0.123.0 the namespace of a retired username gets the annotation
+  `krateo.io/tenant-retired`, and the account's issuer and id leave it in the same update. Everything else stays. A later person of the same name gets
+  nothing until an administrator has deleted the namespace. See `docs/tenant-onboarding.md`.
+- **tenant-onboarding and user-layouts can start from authn's Person object.** `trigger: person` needs authn 0.122.0, and the policies then need fewer
+  rights; the default stays `secret` and nothing changes by itself. It is for a platform without tenant namespaces: after a change, objects that exist stay as they are and are
+  no longer updated. The render checks authn's settings first. See `docs/sign-in-trigger.md`.
+
+### Fixed
+
+- **trial-reaper: a list of groups that authn had to cut is no proof.** With `status.issuedGroupsIncomplete` (authn 0.124.0) the namespace stays and the
+  pass reports it, as for a missing or an empty list. Earlier authn versions don't write the field and nothing changes for them.
+
 ## 0.2.181
 
 - **Before you go back to a version before 0.2.181.** This concerns you only if an approved blueprint version sets the sign-in level of the OpenStack console
