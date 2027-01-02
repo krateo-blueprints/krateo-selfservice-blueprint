@@ -339,6 +339,12 @@ provider is bound to the account's id.
   afterwards; the policy is not loosened for anybody else.
 - **The conflict mark stays.** Once `krateo.io/tenant-account-conflict` is `"true"`, every later sign-in sends it back unchanged,
   also one with the first account; only an account in `accountMarks.writers` removes it.
+- **A deleted account.** With `trigger: person` (docs/sign-in-trigger.md) the namespace of a retired username (`status.retiredAt`, authn 0.123.0) gets the
+  annotation `krateo.io/tenant-retired`, and the account's issuer, id and conflict mark leave it in the same update. Role, quota and content stay. Nobody
+  can change the annotation afterwards, and a later person of the same name gets nothing until an administrator has deleted the namespace.
+  If a second account of that name had been noted as a conflict, the recorded account leaves the namespace too: the whole name is retired, so neither
+  can sign in with it.
+  Outside that update nobody can remove a complete pair of issuer and id. A sign-in that names no account (a password, for example) keeps it.
 - **Who reads them.** The selfservice chart, for the platform key `parent-sso-membership-by-id` (docs/configuration.md).
 
 ### What it never does

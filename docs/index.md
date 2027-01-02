@@ -72,6 +72,8 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [tenant-onboarding](./tenant-onboarding.md): the `tenant-onboarding` platform chart, a Kyverno
   GeneratingPolicy that onboards human sign-ins as `tenant-<username-label>` and never deletes a
   tenant; replaces the hand-applied `tenant-namespace-on-login`.
+- [sign-in-trigger](./sign-in-trigger.md): what starts `tenant-onboarding` and `user-layouts`, the session Secret or authn's Person object, and what
+  a change means for objects that exist.
 - [tenant-onboarding-migration](./tenant-onboarding-migration.md): the runbook that hands onboarding from `tenant-namespace-on-login`
   to the chart with no tenant lost; its command blocks are run by a CI e2e on kind.
 - [user-layouts](./user-layouts.md): the `user-layouts` platform chart, two Kyverno GeneratingPolicies that

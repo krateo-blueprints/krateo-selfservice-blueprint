@@ -106,3 +106,4 @@ rules:
     resources: [configmaps]
     resourceNames: [{{ .Values.noAccess.ledger.configMap | quote }}]
     verbs: [get]
+{{- include "sign-in-trigger.rbac" (dict "ctx" . "prefix" "krateo-user-layouts") }}

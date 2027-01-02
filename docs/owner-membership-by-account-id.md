@@ -28,6 +28,10 @@ The owner of a tenant namespace `tenant-<owner>` is added to the group `child:<o
 
 In every stage no membership is written while the namespace carries `identity.krateo.io/access: none`.
 
+The same holds once it carries the annotation `krateo.io/tenant-retired`: the owner's account was deleted. The owner's memberships of this platform
+are removed at its next render, the platform itself stays as it is, and `status.ownerMembership` of the instance says so. An administrator
+then adds somebody on the groups page.
+
 The order, and nothing in between:
 
 1. **The change goes in with `parent-sso-membership-by-id` `off`.** With `off` the render of an owner that has a membership is

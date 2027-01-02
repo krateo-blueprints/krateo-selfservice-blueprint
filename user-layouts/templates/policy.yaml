@@ -45,8 +45,14 @@ dynamic_watcher.go handleUpdate/revertDownstream), which wipes the `data` the po
 removed person's ConfigMap is removed by the DeletingPolicy in templates/gc.yaml.
 The Role and RoleBinding do not synchronize either. One mechanism creates (these policies), one removes (the DeletingPolicy).
 orphanDownstreamOnPolicyDelete is on for both policies, so deleting a policy never deletes anyone's objects.
+
+Trigger person (value `trigger`; docs/sign-in-trigger.md): the same objects, started by authn's Person object of a human who is Active
+(variable `reason`, user-layouts.reason in _helpers.tpl).
 */}}
 {{- include "user-layouts.validate" . }}
+{{- include "sign-in-trigger.check" . }}
+{{- $person := eq .Values.trigger "person" }}
+{{- $write := ternary "variables.reason != \"\"" "variables.noAccess" $person }}
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
@@ -54,7 +60,7 @@ metadata:
   annotations:
     policies.kyverno.io/title: Per-person dashboard layouts (ConfigMap)
     policies.kyverno.io/description: >-
-      Generates, for each human's canonical authn session Secret, one ConfigMap dashboard-<hex> with
+      Generates, for each human's {{ ternary "authn Person object" "canonical authn session Secret" $person }}, one ConfigMap dashboard-<hex> with
       no data. Synchronize is off so the layout data the person saves is never reverted; the
       DeletingPolicy krateo-user-layouts-gc removes the ConfigMap of a removed person.
 spec:
@@ -66,7 +72,7 @@ spec:
       enabled: false
     orphanDownstreamOnPolicyDelete:
       enabled: true
-{{ include "user-layouts.trigger" . | indent 2 }}
+{{ include "user-layouts.trigger" (dict "ctx" . "person" $person) | indent 2 }}
     - name: layout
       expression: >-
         [
@@ -81,9 +87,12 @@ spec:
             })
           }
         ]
-{{ include "user-layouts.noAccessVariables" (dict "ctx" . "secret" "object") | indent 4 }}
+{{ include "user-layouts.noAccessVariables" (dict "ctx" . "secret" "object" "person" $person) | indent 4 }}
+{{- if $person }}
+{{ include "user-layouts.reason" . | indent 4 }}
+{{- end }}
   generate:
-    - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.noAccess ? [] : variables.layout)'
+    - expression: 'generator.Apply({{ .Values.namespace | toJson }}, {{ $write }} ? [] : variables.layout)'
 ---
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
@@ -92,7 +101,7 @@ metadata:
   annotations:
     policies.kyverno.io/title: Per-person dashboard layouts (access)
     policies.kyverno.io/description: >-
-      Generates, for each human's canonical authn session Secret, the Role and RoleBinding that let
+      Generates, for each human's {{ ternary "authn Person object" "canonical authn session Secret" $person }}, the Role and RoleBinding that let
       that person get, update and patch only their ConfigMap dashboard-<hex>. Synchronize is off:
       the DeletingPolicy krateo-user-layouts-gc removes them (a deleted session Secret, a person with no access),
       and a hand edit is put back at the next sign-in or scan.
@@ -105,7 +114,7 @@ spec:
       enabled: false
     orphanDownstreamOnPolicyDelete:
       enabled: true
-{{ include "user-layouts.trigger" . | indent 2 }}
+{{ include "user-layouts.trigger" (dict "ctx" . "person" $person) | indent 2 }}
     - name: access
       expression: >-
         [
@@ -123,6 +132,9 @@ spec:
             "subjects": dyn([{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": variables.user}])
           }
         ]
-{{ include "user-layouts.noAccessVariables" (dict "ctx" . "secret" "object") | indent 4 }}
+{{ include "user-layouts.noAccessVariables" (dict "ctx" . "secret" "object" "person" $person) | indent 4 }}
+{{- if $person }}
+{{ include "user-layouts.reason" . | indent 4 }}
+{{- end }}
   generate:
-    - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.noAccess ? [] : variables.access)'
+    - expression: 'generator.Apply({{ .Values.namespace | toJson }}, {{ $write }} ? [] : variables.access)'

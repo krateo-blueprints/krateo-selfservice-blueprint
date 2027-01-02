@@ -28,10 +28,22 @@
 {{- /*
   The part both GeneratingPolicies share: what triggers them and the three variables every object name and
   subject is built from. Rendered at the policy spec's indentation 0; the caller indents it and appends its
-  own variable.
+  own variable. (dict "ctx" . "person" <true = a Person object, false = the session Secret>)
 */ -}}
 {{- define "user-layouts.trigger" -}}
 matchConstraints:
+{{- if .person }}
+{{ include "sign-in-trigger.personConstraints" .ctx | indent 2 }}
+matchConditions:
+  # Blocked, Reserved, a machine or a missing status: not evaluated, so whatever exists stays as it is.
+  - name: is-active
+    expression: object.?status.state.orValue("") == "Active"
+  - name: is-human
+    expression: object.?status.principal.orValue("") == "human"
+variables:
+  - name: user
+    expression: object.spec.username
+{{- else }}
   resourceRules:
     - apiGroups: [""]
       apiVersions: [v1]
@@ -56,6 +68,7 @@ matchConditions:
 variables:
   - name: user
     expression: object.metadata.annotations["authn.krateo.io/username"]
+{{- end }}
   - name: hex
     expression: hash.sha256(variables.user).substring(0, 16)
   - name: name
@@ -66,7 +79,8 @@ variables:
 The one place that says "this person gets nothing new" (same two sources as tenant-onboarding, kept in step with it).
 It is used twice, from the same text, so the two can never drift apart: by the GeneratingPolicies (the Secret is `object`)
 and by the DeletingPolicy (the Secret is the one named by the trigger label, `variables.secret`). The caller passes the
-expression that yields the person's session Secret: (dict "ctx" . "secret" "object").
+expression that yields the person's session Secret: (dict "ctx" . "secret" "object"). A GeneratingPolicy started by a Person object passes
+(dict "ctx" . "person" true) instead: the username, the groups and the label are then read from that object.
   - ledger: an entry for the person in <noAccess.ledger.namespace>/<noAccess.ledger.configMap> (the trial ledger); key = the
     Secret's name without "-clientconfig" (the expression tenant-trial-relogin uses); administrators exempt, by the groups
     annotation with or without the slash. A missing ledger, a ledger without data, an entry
@@ -82,16 +96,17 @@ With no access the access policy and the layout policy generate nothing, and the
 RoleBinding (never the layout ConfigMap, so the person's saved layout stays).
 */ -}}
 {{- define "user-layouts.noAccessVariables" -}}
-{{- $s := .secret -}}
+{{- $s := .secret | default "object" -}}
+{{- $person := .person | default false -}}
 {{- with .ctx -}}
 - name: ledger
   expression: {{ printf "dyn(resource.Get(\"v1\", \"configmaps\", %s, %s))" (.Values.noAccess.ledger.namespace | toJson) (.Values.noAccess.ledger.configMap | toJson) | quote }}
 - name: ledgered
   expression: >-
-    dyn(variables.ledger).?data[?{{ $s }}.metadata.name.substring(0, size({{ $s }}.metadata.name) - size("-clientconfig"))].orValue("") != ""
+    dyn(variables.ledger).?data[?{{ if $person }}variables.user{{ else }}{{ $s }}.metadata.name.substring(0, size({{ $s }}.metadata.name) - size("-clientconfig")){{ end }}].orValue("") != ""
 - name: ledgerExempt
   expression: >-
-    {{ $s }}.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n")
+    {{ if $person }}object.?status.issuedGroups.orValue([]){{ else }}{{ $s }}.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n"){{ end }}
     .exists(g, (g.startsWith("/") ? g.substring(1) : g) in {{ $ag := list }}{{ range .Values.noAccess.ledger.adminGroups }}{{ $ag = append $ag (trimPrefix "/" .) }}{{ end }}{{ $ag | toJson }})
 - name: personNamespace
   expression: dyn(resource.Get("v1", "namespaces", "", "tenant-" + {{ $s }}.metadata.?labels[?"authn.krateo.io/username-label"].orValue(variables.user)))
@@ -102,4 +117,19 @@ RoleBinding (never the layout ConfigMap, so the person's saved layout stays).
 - name: noAccess
   expression: '[variables.ledgered && !variables.ledgerExempt, variables.marked].exists(x, x)'
 {{- end -}}
+{{- end -}}
+
+{{- /*
+Trigger person only: why this person gets no layout objects now, or "". The Person object stays when a person leaves, and the DeletingPolicy
+removes the layout once the session Secret is gone. So a layout that does not exist is created only while the sign-in is known to be open;
+without that the two would undo each other at every scan. An existing layout is kept up to date.
+*/ -}}
+{{- define "user-layouts.reason" -}}
+- name: existing
+  expression: dyn(resource.Get("v1", "configmaps", {{ .Values.namespace | toJson }}, variables.name))
+- name: reason
+  expression: >-
+    variables.noAccess ? "no-access" :
+    variables.existing != null ? "" :
+{{ include "sign-in-trigger.noOpenSignIn" . | indent 4 }}
 {{- end -}}

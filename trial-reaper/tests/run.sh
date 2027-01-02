@@ -373,13 +373,14 @@ check "mutation: the old comparison (as written) reaps an administrator whose gr
 rm -rf "$WORK/mutr"
 
 echo "# 18d who a tenant is, by both objects a namespace can be generated from (the Secret, the Person); only a proven person is torn down"
-# person USER UID STATE STRATEGY PRINCIPAL GROUPS(newline-separated, "" = none) -> an entry of "people"
+# person USER UID STATE STRATEGY PRINCIPAL GROUPS(newline-separated, "" = missing, "[]" = an empty list) [cut] -> an entry of "people"
 person(){ python3 - "$@" <<'PYX'
 import hashlib,json,sys
 u,uid,state,strat,principal,groups=sys.argv[1:7]
 n="person-"+hashlib.sha256(u.encode()).hexdigest()[:16]
 s={"state":state,"strategy":strat,"principal":principal}
-if groups: s["issuedGroups"]=groups.split("\n")
+if groups: s["issuedGroups"]=[] if groups=="[]" else groups.split("\n")
+if sys.argv[7:]==["cut"]: s["issuedGroupsIncomplete"]=True
 print('"authn-people/%s":%s' % (n,json.dumps({"metadata":{"name":n,"namespace":"authn-people","uid":uid},"spec":{"username":u},"status":s})),end="")
 PYX
 }
@@ -420,6 +421,18 @@ check "control: the Person proves a person who is no administrator: torn down" '
 check "a blocked Person holds no groups: cannot tell, kept and reported" 'reported pblock && untouched pblock "$LED"'
 check "a Person without groups: cannot tell, kept and reported" 'reported pnogr && untouched pnogr "$LED"'
 check "a reserved name: cannot tell, kept and reported" 'reported pres && untouched pres "$LED"'
+
+echo "# 18d2b the Person's list of groups: cut, empty, missing (no Secret)"
+D2B="$(ns tenant-pcut "$(usr pcut)" "$(kyvp pcut uid-c1)"),$(ns tenant-pcadm "$(usr pcadm)" "$(kyvp pcadm uid-c2)"),$(ns tenant-pempty "$(usr pempty)" "$(kyvp pempty uid-c3)"),$(ns tenant-pmiss "$(usr pmiss)" "$(kyvp pmiss uid-c4)"),$(ns tenant-pwhole "$(usr pwhole)" "$(kyvp pwhole uid-c5)"),$(ns tenant-pcsec "$(usr pcsec)" "$(kyvp pcsec uid-c6)")"
+D2BP="$(person pcut uid-c1 Active oidc human dev cut),$(person pcadm uid-c2 Active oidc human $'dev\n/admins' cut),$(person pempty uid-c3 Active oidc human '[]'),$(person pmiss uid-c4 Active oidc human ''),$(person pwhole uid-c5 Active oidc human dev),$(person pcsec uid-c6 Active oidc human dev cut)"
+d2b(){ astate "$D2B" "$(gsec pcsec-clientconfig uid-s1 pcsec oidc dev)" "{\"pcut\":\"$LED\",\"pempty\":\"$LED\",\"pmiss\":\"$LED\",\"pwhole\":\"$LED\",\"pcsec\":\"$LED\"}"; people "$D2BP"; }
+d2b; who
+check "a cut list: cannot tell, kept and reported" 'reported pcut && untouched pcut "$LED"'
+check "a cut list that still shows the administrators' group: exempt" 'grep -q "ns/tenant-pcadm: a platform admin -- exempt" "$WORK/out" && untouched pcadm ""'
+check "an empty list: kept and reported" 'reported pempty && untouched pempty "$LED"'
+check "a missing list: kept and reported" 'reported pmiss && untouched pmiss "$LED"'
+check "control: the same list, not cut, proves the person: torn down" 'gone pwhole'
+check "control: a cut list takes no proof away that the Secret gives: torn down" 'gone pcsec'
 
 echo "# 18d3 planted: both (the label's uid differs and the Secret is missing or another user's), trigger Person"
 D3NS="$(ns tenant-adm "$(usr adm)" "$(kyvp adm uid-old-1)"),$(ns tenant-pers "$(usr pers)" "$(kyvp pers uid-old-2)"),$(ns tenant-none "$(usr none)" "$(kyvp none uid-old-3)"),$(ns tenant-johndoe '{}' "$(kyvp johndoe uid-old-4)"),$(ns tenant-sadm "$(usr sadm)" "$(kyvp sadm uid-p5)"),$(ns tenant-spers "$(usr spers)" "$(kyvp spers uid-p6)")"
@@ -464,6 +477,7 @@ whomut ' or (uname==user and (exact or not trig))' '' && { d1; who "$WORK/mutw";
 whomut 'return None,False,False' 'pass' && { astate "$(ns tenant-pers "$(usr pers)" "$(kyv pers uid-3)")" "$(gsec pers-clientconfig uid-3 pers oidc dev)" "{\"pers\":\"$LED\"}"; who "$WORK/mutw"; check "mutation: an unreadable Person taken for none tears down (caught)" 'gone pers'; }
 whomut ' and bool(groups)' '' && { astate "$D1NS" "$(gsec adm-clientconfig uid-new-1 adm oidc -)" '{}'; people ""; who "$WORK/mutw"; check "mutation: a Secret without groups taken for a person who is no administrator (caught)" 'gone adm'; }
 whomut ' and 0<len(groups)<256' '' && { d2; who "$WORK/mutw"; check "mutation: a Person without groups taken for a person who is no administrator (caught)" 'gone pnogr'; }
+whomut ' and not cut)' ')' && { d2b; who "$WORK/mutw"; check "mutation: a cut list taken for a whole one tears down (caught)" 'gone pcut'; }
 whomut '((trig!="" and uid==trig) or exact)' 'True' && { d3; who "$WORK/mutw"; check "mutation: a rewritten name taken for the exact one tears down (caught)" 'gone johndoe'; }
 rm -rf "$WORK/mutw"
 

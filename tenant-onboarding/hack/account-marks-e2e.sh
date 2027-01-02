@@ -175,4 +175,18 @@ for u in bob carol dave erin frank gina; do
   waitNs "$u" || { echo "   FAIL tenant-$u never appeared"; FAIL=$((FAIL+1)); continue; }
   sleep 3; expect "$u: no id recorded, the tenant exists" "$(ann "$u" krateo.io/tenant-account-id)|$(ann "$u" krateo.io/tenant-username)" "|$u"
 done
+
+step "5. the policy's own writes are never refused: an account on the namespace, then a sign-in that names none; and half a pair"
+# The namespace is written first: a refused write would also leave the deleted object away. So its return shows that the write went through.
+returns() { # <user>: the policy makes the deleted LimitRange again at the next sign-in
+  k -n "tenant-$1" delete limitrange --all >/dev/null; expect "$1: CONTROL, the object is gone" "$(k -n "tenant-$1" get limitrange -o name | wc -l | tr -d ' ')" 0
+  signin "$@"; for _ in $(seq 1 90); do [ -n "$(k -n "tenant-$1" get limitrange -o name)" ] && break; sleep 1; done
+  expect "$1: the policy wrote the area" "$([ -n "$(k -n "tenant-$1" get limitrange -o name)" ] && echo yes)" yes; }
+returns kate basic -
+expect "kate: the pair stays after a sign-in with a password" "$(ann kate krateo.io/tenant-account-id)|$(ann kate krateo.io/tenant-account-issuer)" "f:3a1c9d52-0000-4000-8000-00000000abcd:someone|$ISS"
+W=system:serviceaccount:kyverno:kyverno-background-controller
+k --as="$W" annotate ns tenant-bob "krateo.io/tenant-account-id=$ID1" >/dev/null || { echo "   FAIL half a pair could not be prepared"; FAIL=$((FAIL+1)); }
+expect "bob: half a pair is there" "$(ann bob krateo.io/tenant-account-id)|$(ann bob krateo.io/tenant-account-issuer)" "$ID1|"
+returns bob - -
+OUT="$(k --as="$W" annotate ns tenant-kate krateo.io/tenant-account-id- 2>&1)"; case "$OUT" in *"leave a namespace only together"*) echo "   ok   the writer cannot just remove a whole pair";; *) echo "   FAIL the writer removes a whole pair: ${OUT:0:200}"; FAIL=$((FAIL+1));; esac
 echo; [ "$FAIL" = 0 ] && echo "ALL OK" || echo "FAILURES: $FAIL"; exit "$FAIL"

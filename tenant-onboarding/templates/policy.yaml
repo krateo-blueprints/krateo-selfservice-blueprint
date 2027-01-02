@@ -26,8 +26,19 @@ what it owns, on every sign-in and background scan. orphanDownstreamOnPolicyDele
 Never adopts, never squats. Kyverno skips an existing object it did not generate for this
 trigger. And both Apply calls render nothing when the namespace exists and its
 krateo.io/tenant-username annotation names someone else.
+
+Trigger person (value `trigger`; docs/sign-in-trigger.md): the same rule, started by authn's Person object instead of the Secret. What is
+generated is the same text. In addition it creates a namespace only while the person's sign-in is known to be open, and it leaves a
+namespace with account marks alone when the sign-in names no account (the variable `reason`).
+
+A retired username (Person: Blocked with status.retiredAt; authn keeps the name and nothing else of a deleted account). The one thing written for
+it: the person's existing namespace gets the annotation krateo.io/tenant-retired with that time, and the account's issuer and id leave it in the same
+update. Role, quota and everything in the namespace stay. From then on the namespace is nobody's (the variable `owned`, for both triggers): a later
+person of the same name gets nothing until an administrator has removed it.
 */}}
 {{- include "tenant-onboarding.guard" . }}
+{{- include "sign-in-trigger.check" . }}
+{{- $person := eq .Values.trigger "person" }}
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
@@ -36,7 +47,7 @@ metadata:
     policies.kyverno.io/title: Tenant onboarding
     policies.kyverno.io/description: >-
       Generates tenant-<username-label> (Role, RoleBinding to the exact username, LimitRange,
-      ResourceQuota) from a human's authn session Secret. Synchronize is off, so it never
+      ResourceQuota) from a human's authn {{ ternary "Person object" "session Secret" $person }}. Synchronize is off, so it never
       deletes a tenant.
 spec:
   useServerSideApply: true
@@ -48,6 +59,9 @@ spec:
     orphanDownstreamOnPolicyDelete:
       enabled: true
   matchConstraints:
+{{- if $person }}
+{{ include "sign-in-trigger.personConstraints" . | indent 4 }}
+{{- else }}
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]
@@ -56,42 +70,33 @@ spec:
     namespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: krateo-system
+{{- end }}
     objectSelector:
+{{- if not $person }}
       matchLabels:
         authn.krateo.io/principal: human
+{{- end }}
       matchExpressions:
         - key: authn.krateo.io/username-label
           operator: Exists
+{{- $isTrigger := include "tenant-onboarding.triggerConditions" $person }}
+{{- $isOnboarded := include "tenant-onboarding.conditions" (dict "ctx" . "person" $person) }}
+{{- if $person }}
   matchConditions:
-    # Implies the name ends in -clientconfig, so step-up Secrets (-clientconfig-stepup) and any
-    # other Secret never match.
-    - name: is-canonical
+    # A retired username passes the first three, which ask for what authn no longer keeps (the state Active, the principal, the groups).
+{{- range concat ($isTrigger | fromYamlArray) ($isOnboarded | fromYamlArray) }}
+    - name: {{ .name }}
       expression: >-
-        object.metadata.?annotations[?"authn.krateo.io/username"].orValue("") != "" &&
-        object.metadata.name == object.metadata.annotations["authn.krateo.io/username"] + "-clientconfig"
-    # Kyverno 1.19.2 stamps every generated object with the label generate.kyverno.io/trigger-name
-    # = the Secret's name, untruncated (pkg/cel/libs/context.go:418). A label value is at most 63
-    # characters, so a trigger named over 63 (a username over 50) fails EVERY write, and its update
-    # request retries forever. Skip it cleanly instead: such a user gets no tenant (fail-closed).
-    - name: trigger-name-fits-a-label
-      expression: size(object.metadata.name) <= 63
-    - name: is-tenant
-      expression: >-
-        object.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n")
-        .exists(g, g in {{ .Values.tenantGroups | toJson }})
-    - name: label-is-bounded
-      expression: >-
-        object.metadata.labels["authn.krateo.io/username-label"].matches("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$") &&
-        size(object.metadata.labels["authn.krateo.io/username-label"]) <= 56
-    - name: plain-label-is-the-username
-      expression: >-
-        !(object.metadata.annotations["authn.krateo.io/username"].matches("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$") &&
-          size(object.metadata.annotations["authn.krateo.io/username"]) <= 56 &&
-          !object.metadata.annotations["authn.krateo.io/username"].contains("--")) ||
-        object.metadata.labels["authn.krateo.io/username-label"] == object.metadata.annotations["authn.krateo.io/username"]
+        {{ if has .name (list "is-active" "is-human" "is-tenant") }}{{ include "tenant-onboarding.retired" $ }} || {{ end }}({{ .expression | replace "\n" " " }})
+{{- end }}
+{{- else }}
+  matchConditions:
+{{ $isTrigger | indent 4 }}
+{{ $isOnboarded | indent 4 }}
+{{- end }}
   variables:
     - name: user
-      expression: object.metadata.annotations["authn.krateo.io/username"]
+      expression: {{ include "tenant-onboarding.username" $person }}
     - name: ns
       expression: '"tenant-" + object.metadata.labels["authn.krateo.io/username-label"]'
     - name: existing
@@ -167,11 +172,17 @@ spec:
         variables.etcdUncounted.map(d, d.metadata.name + ": not counted (no Vcluster composition)")).sort().join("; ")
 {{- end }}
     # Nobody gets anything NEW while this is true (the ledger or the mark on the namespace): see tenant-onboarding.noAccessVariables.
-{{ include "tenant-onboarding.noAccessVariables" . | indent 4 }}
+{{ include "tenant-onboarding.noAccessVariables" (dict "ctx" . "person" $person) | indent 4 }}
+    # A namespace with the retired mark is nobody's, also for a person of the very same name.
+    - name: retiredMark
+      expression: >-
+        variables.existing != null
+        ? dyn(variables.existing).?metadata.annotations[?"krateo.io/tenant-retired"].orValue("")
+        : ""
     - name: owned
       expression: >-
         variables.existing == null ||
-        variables.existing.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == variables.user
+        (variables.existing.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == variables.user && variables.retiredMark == "")
     # The owner's membership is bound to the account's id. The session Secret's claim annotation (authn: a JSON array of exactly three
     # strings, [strategy, issuer, subject id]) is read, never the Secret's data. Only an oidc Secret whose claim has exactly that shape
     # and whose id is not empty, at most 255 characters and free of control characters counts; anything else is "not known" and stamps nothing. The pair is written to the namespace once: a
@@ -179,6 +190,18 @@ spec:
     # nothing is dropped), and a different pair is not written, only marked krateo.io/tenant-account-conflict=true, and that mark stays until an account in
     # accountMarks.writers removes it (a later sign-in with the first pair does not clear it). A step-up or
     # delegated Secret never reaches here: is-canonical admits only <username>-clientconfig, and a reservation has no strategy.
+{{- if $person }}
+    # Trigger person: authn states the account itself (status.account, for an oidc sign-in only). The same shape is required.
+    - name: stamp
+      expression: >-
+        object.?status.strategy.orValue("") == "oidc" &&
+        object.?status.account.issuer.orValue("").matches(r'^[^"\\]+$') &&
+        object.?status.account.id.orValue("").matches(r'^[^"\\]+$') &&
+        size(object.?status.account.id.orValue("")) <= 255 &&
+        !object.?status.account.id.orValue("").matches(r'[\x00-\x1f\x7f]')
+        ? [object.?status.account.issuer.orValue(""), object.?status.account.id.orValue("")]
+        : []
+{{- else }}
     - name: claimText
       expression: object.metadata.?annotations[?"authn.krateo.io/claim"].orValue("")
     - name: claimParts
@@ -194,6 +217,7 @@ spec:
         !variables.claimParts[2].matches(r'[\x00-\x1f\x7f]')
         ? [variables.claimParts[1], variables.claimParts[2]]
         : []
+{{- end }}
     - name: existingId
       expression: >-
         variables.existing != null
@@ -260,9 +284,7 @@ spec:
             "kind": dyn("Namespace"),
             "metadata": dyn({
               "name": dyn(variables.ns),
-              "labels": dyn(size(variables.user) <= 63
-                ? {{ "{" }}{{ .Values.tenantMark.label | quote }}: {{ .Values.tenantMark.value | quote }}, "krateo.io/tenant-user": variables.user}
-                : {{ "{" }}{{ .Values.tenantMark.label | quote }}: {{ .Values.tenantMark.value | quote }}}),
+              "labels": dyn({{ include "tenant-onboarding.nsLabels" . }}),
               "annotations": dyn(
 {{- if .Values.acceptedRequest.enabled }}
                 variables.requestStamp != "" ? ({{ include "tenant-onboarding.nsAnnotations" ", \"krateo.io/tenant-request-uid\": variables.requestStamp" }}) :
@@ -300,6 +322,47 @@ spec:
             "spec": dyn({"hard": {{ include "tenant-onboarding.hard" . }}})
           }
         ]
+{{- if $person }}
+    - name: retired
+      expression: {{ include "tenant-onboarding.retired" . }}
+    # The mark goes onto the namespace of exactly this name, and once there it is sent back unchanged at every scan. The account's annotations
+    # are left out of the same object, so server-side apply removes them with the same write (templates/account-marks.yaml allows it only so).
+    - name: retire
+      expression: >-
+        variables.retired && variables.existing != null && !has(variables.existing.metadata.deletionTimestamp) &&
+        variables.existing.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == variables.user
+    - name: retiredNamespace
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("Namespace"),
+            "metadata": dyn({
+              "name": dyn(variables.ns),
+              "labels": dyn({{ include "tenant-onboarding.nsLabels" . }}),
+              "annotations": dyn(
+{{- if .Values.acceptedRequest.enabled }}
+                variables.requestStamp != "" ? {"krateo.io/tenant-username": variables.user, "krateo.io/tenant-retired": variables.retiredMark != "" ? variables.retiredMark : string(object.status.retiredAt), "krateo.io/tenant-request-uid": variables.requestStamp} :
+{{- end }}
+                {"krateo.io/tenant-username": variables.user, "krateo.io/tenant-retired": variables.retiredMark != "" ? variables.retiredMark : string(object.status.retiredAt)})
+            })
+          }
+        ]
+{{- end }}
+{{- if $person }}
+    # Why nothing is written, or "". One question after the other, so a read that fails is an error and never an answer.
+    - name: reason
+      expression: >-
+        variables.retired ? "retired" :
+        !variables.owned ? "area-not-theirs" :
+        variables.noAccess ? "no-access" :
+        variables.existing != null
+        ? (has(variables.existing.metadata.deletionTimestamp) ? "area-being-deleted" :
+           variables.existingId != "" && variables.existingIssuer != "" && size(variables.stamp) != 2 ? "account-not-confirmed" : "")
+        : size(variables.stamp) != 2 && !(object.?status.strategy.orValue("") in ["basic", "ldap", "oauth"]) ? "account-missing" :
+{{ include "sign-in-trigger.noOpenSignIn" . | indent 8 }}
+{{- end }}
   generate:
-    - expression: 'generator.Apply("", variables.owned && !variables.noAccess ? variables.namespace : [])'
-    - expression: 'generator.Apply(variables.ns, variables.owned && !variables.noAccess ? variables.inNamespace : [])'
+{{- $write := ternary "variables.reason == \"\"" "variables.owned && !variables.noAccess" $person }}
+    - expression: 'generator.Apply("", {{ if $person }}variables.retire ? variables.retiredNamespace : {{ end }}{{ $write }} ? variables.namespace : [])'
+    - expression: 'generator.Apply(variables.ns, {{ $write }} ? variables.inNamespace : [])'

@@ -27,10 +27,10 @@
 #      carries krateo.io/composition-id = the composition's uid, and a real Ready condition.
 #   4. Transitions through snowplow /call and through the composition's status.health: no pods, then all Ready,
 #      then one NotReady, then Ready again, with ready:true only when all three are Ready.
-#   5. The CRD core-provider generates for the fixture lists all fourteen status fields of the component entry file
+#   5. The CRD core-provider generates for the fixture lists all fifteen status fields of the component entry file
 #      (selfservice-status/component-entry), each with the type or schema type the file gives; a copy of the file with a
 #      schema or a type removed must be reported.
-#   6. In the ready phase the composition's status carries every one of the fourteen fields with the value the fixture implies
+#   6. In the ready phase the composition's status carries every one of the fifteen fields with the value the fixture implies
 #      (the route's hostname and annotations, the labelled pods, a child-access state ConfigMap); none goes unchecked.
 #   7'. (tenancy rows) Without the host rule of tenancy: ApiResolved=True, no status.tenantIsolation, Ready. With the rule: the field is filled.
 #      With the rule removed again: ApiResolved stays True; what becomes of the field is printed.
@@ -418,12 +418,12 @@ spec:
 EOF
 K -n "$ns" rollout status deploy/fixture-repo --timeout=3m
 
-log "fixture CompositionDefinition: apiRef selfservice-status, and all fourteen statusDataTemplate entries exactly as the component entry file gives them"
-# The entries are lifted from the component entry file the installer carries, not retyped: all fourteen, so the live run is what the installer
+log "fixture CompositionDefinition: apiRef selfservice-status, and all fifteen statusDataTemplate entries exactly as the component entry file gives them"
+# The entries are lifted from the component entry file the installer carries, not retyped: all fifteen, so the live run is what the installer
 # registers. Only statusDataTemplate is taken; the fixture's apiRef names the RESTAction installed in its own namespace.
 yq '{"statusDataTemplate": .statusDataTemplate}' \
   "$here/component-entry/selfservice-krateo.component-entry.yaml" > "$work/entry.yaml"
-[ "$(yq '.statusDataTemplate | length' "$work/entry.yaml")" = 14 ] || fail "selfservice-status/component-entry/selfservice-krateo.component-entry.yaml does not hold fourteen statusDataTemplate entries"
+[ "$(yq '.statusDataTemplate | length' "$work/entry.yaml")" = 15 ] || fail "selfservice-status/component-entry/selfservice-krateo.component-entry.yaml does not hold fifteen statusDataTemplate entries"
 yq -o=json '.' "$work/entry.yaml" > "$work/entry.json"
 jq -n --argjson e "$(cat "$work/entry.json")" --arg ns "$ns" '{
   apiVersion: "core.krateo.io/v1alpha1", kind: "CompositionDefinition",
@@ -438,7 +438,7 @@ crd_kind="$(K get crd -o json | jq -r '.items[] | select(.spec.group == "composi
 [ -n "$crd_kind" ] || fail "no ChildReadinessFixture CRD generated"
 
 # ---------------------------------------------------------------------------------------------------------------
-log "5. the generated CRD lists the fourteen status fields of the component entry file with the file's types"
+log "5. the generated CRD lists the fifteen status fields of the component entry file with the file's types"
 # For each entry: the type is the entry's `type`, else its schema's type; an object schema's property names and an array schema's item
 # type must match too. Printed one line per mismatch; nothing printed means the CRD is what the file says.
 entry_vs_crd() { # <entry.json> <status.properties of the CRD, json>
@@ -454,8 +454,8 @@ entry_vs_crd() { # <entry.json> <status.properties of the CRD, json>
 }
 crd_props="$(K get crd "$crd_kind.composition.krateo.io" -o json | jq -c '[.spec.versions[] | select(.served)] | first | .schema.openAPIV3Schema.properties.status.properties')"
 echo "$crd_props" | jq -c 'to_entries | map({(.key): .value.type}) | add'
-check "5. the CRD has every one of the fourteen fields, typed as the entry file says" "$(entry_vs_crd "$work/entry.json" "$crd_props")" ""
-check "5. the fourteen forPaths of the file are all in the CRD's status" \
+check "5. the CRD has every one of the fifteen fields, typed as the entry file says" "$(entry_vs_crd "$work/entry.json" "$crd_props")" ""
+check "5. the fifteen forPaths of the file are all in the CRD's status" \
   "$(jq -nr --slurpfile e "$work/entry.json" --argjson c "$crd_props" '[$e[0].statusDataTemplate[].forPath | select($c[.] == null)] | length')" 0
 jq '(.statusDataTemplate[] | select(.forPath == "health")) |= del(.schema)' "$work/entry.json" > "$work/entry-planted-schema.json"
 check "5. planted control: the entry file with the schema of health removed is reported" \
@@ -728,14 +728,14 @@ sep_kept() { comp | jq -e --arg e "$end_entry" '.status.tenantSeparation | .stat
 if poll "T2c. rule kept without the key: status.tenantSeparation says kept, the entry that ends it, and the entry that isn't used" 300 sep_kept; then :; else rows_red=$((rows_red + 1)); fi
 comp | jq -c .status.tenantSeparation
 
-log "6. all fourteen status fields of the component entry file, in the ready phase"
+log "6. all fifteen status fields of the component entry file, in the ready phase"
 all_filled() { comp | jq -e '.status | (.url // "") != "" and (.plan // "") != "" and (.expiresAt // "") != "" and (.assistant // "") != "" and (.assistantReason // "") != "" and (.gitLogin // "") != ""
   and ((.runningImages // []) | length) > 0 and ((.runningImagesByComposition // []) | length) > 0 and (.childPlatform | type) == "object" and (.childAccess | type) == "object" and (.tenantIsolation | type) == "object" and (.tenantSeparation | type) == "object"' >/dev/null; }
 poll "6. the composition's status carries url, plan, expiresAt, assistant, assistantReason, gitLogin, runningImages, runningImagesByComposition, childPlatform, childAccess, tenantIsolation and tenantSeparation" 600 all_filled
 # keys sorted: the API server does not keep the order a controller wrote
 st() { comp | jq -cS ".status | $1"; }
-echo "status of the fourteen fields:"
-for f in url plan expiresAt assistant assistantReason gitLogin health runningImages runningImagesByComposition childPlatform childAccess console tenantIsolation tenantSeparation; do echo "  status.$f = $(st ".$f")"; done
+echo "status of the fifteen fields:"
+for f in url plan expiresAt assistant assistantReason gitLogin health runningImages runningImagesByComposition childPlatform childAccess console ownerMembership tenantIsolation tenantSeparation; do echo "  status.$f = $(st ".$f")"; done
 check "6. status.url is the route's hostname"                 "$(st .url)" '"https://ci-child.example.test"'
 check "6. status.plan is the route's krateo.io/plan"          "$(st .plan)" '"trial"'
 check "6. status.expiresAt is the route's trial-expires-at"   "$(st .expiresAt)" '"2099-01-01T00:00:00Z"'

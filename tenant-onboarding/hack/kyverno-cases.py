@@ -5,7 +5,7 @@
 ignores the Context and drops all annotations of what is generated. `kyverno apply` takes both. Each case runs by itself, with only its
 own trigger: everything it generates must be exactly the file generatedResource; a case without that file must generate nothing.
 The directory holds kyverno-test.yaml, policy.yaml, the files it names, and the definitions as *-crd.yaml.
-Prints one line per case, RED <person>: ... for a case that is not as expected. Exit 1 when one is red or nothing was compared.
+A case may carry "person", the name to print. Prints one line per case, RED <person>: ... for a case that is not as expected. Exit 1 when one is red or nothing was compared.
 """
 import glob, os, subprocess, sys, tempfile
 import yaml
@@ -45,6 +45,7 @@ def main():
         for case in test["results"]:
             for name in case["resources"]:
                 count += 1
+                who = case.get("person", name)
                 with open(one, "w") as f:
                     yaml.safe_dump(triggers[name], f)
                 if os.path.exists(out):
@@ -53,7 +54,7 @@ def main():
                 # The summary line must be there: without it nothing says that the policy was evaluated at all.
                 if r.returncode or "fail: 0, warn: 0, error: 0," not in r.stdout:
                     print((r.stdout + r.stderr)[-3000:])
-                    print("RED %s: the policy did not run without an error" % name)
+                    print("RED %s: the policy did not run without an error" % who)
                     red += 1
                     continue
                 got = {key(o): tidy(o) for o in docs(out)} if os.path.exists(out) else {}
@@ -61,10 +62,10 @@ def main():
                 wrong = sorted(k for k in set(got) | set(want) if got.get(k) != want.get(k))
                 if wrong:
                     red += 1
-                    print("RED %s: %d objects, %d expected, different: %s" % (name, len(got), len(want), ", ".join(wrong)))
+                    print("RED %s: %d objects, %d expected, different: %s" % (who, len(got), len(want), ", ".join(wrong)))
                     print("    got  %s\n    want %s" % (got.get(wrong[0]), want.get(wrong[0])))
                 else:
-                    print("ok  %s: %d objects" % (name, len(got)))
+                    print("ok  %s: %d objects" % (who, len(got)))
     print("%d cases, %d red" % (count, red))
     return 1 if red or not count else 0
 

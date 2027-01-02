@@ -9,6 +9,9 @@ separate procedure by an administrator, who adds their account to accountMarks.w
 The annotation krateo.io/tenant-username has its own rule: it may be set on CREATE by whoever may create a namespace (a prepared
 area carries it from the start), but on an existing namespace every change, removal or later addition is refused unless the requester is in
 accountMarks.writers (an empty value counts as absent).
+The annotation krateo.io/tenant-retired says that the account of this name was deleted. It is a mark too, so only a writer sets it, and three
+rules hold for everybody, writers included: the account's issuer and id leave a namespace only in the update that sets it; that update leaves none
+of them behind (half a pair, which names no account, may still go or be completed); and afterwards it stays as it is and no account is written again. An administrator ends it by deleting the namespace.
 Only `object`, `oldObject` and `request` are used.
 */}}
 apiVersion: admissionregistration.k8s.io/v1
@@ -25,7 +28,7 @@ spec:
         resources: ["namespaces"]
   variables:
     - name: marks
-      expression: '["krateo.io/tenant-account-issuer", "krateo.io/tenant-account-id", "krateo.io/tenant-account-conflict", "krateo.io/tenant-request-uid"]'
+      expression: '["krateo.io/tenant-account-issuer", "krateo.io/tenant-account-id", "krateo.io/tenant-account-conflict", "krateo.io/tenant-request-uid", "krateo.io/tenant-retired"]'
     - name: before
       expression: 'oldObject == null ? {} : oldObject.metadata.?annotations.orValue({})'
     - name: after
@@ -36,11 +39,26 @@ spec:
       expression: {{ printf "request.userInfo.username in %s" (.Values.accountMarks.writers | toJson) | quote }}
     - name: nameChanged
       expression: 'oldObject != null && variables.before[?"krateo.io/tenant-username"].orValue("") != variables.after[?"krateo.io/tenant-username"].orValue("")'
+    - name: account
+      expression: '["krateo.io/tenant-account-issuer", "krateo.io/tenant-account-id", "krateo.io/tenant-account-conflict"]'
+    - name: retiredBefore
+      expression: 'variables.before[?"krateo.io/tenant-retired"].orValue("")'
+    - name: retiredAfter
+      expression: 'variables.after[?"krateo.io/tenant-retired"].orValue("")'
   validations:
     - expression: '!variables.changed || variables.writer'
       message: "the marks krateo.io/tenant-account-issuer, krateo.io/tenant-account-id and krateo.io/tenant-account-conflict on a namespace are written only by the tenant onboarding policy"
     - expression: '!variables.nameChanged || variables.writer'
       message: "the owner's name, the annotation krateo.io/tenant-username, on an existing namespace is changed only by the tenant onboarding policy"
+    - expression: 'variables.retiredBefore == "" || variables.retiredAfter == variables.retiredBefore'
+      message: "the annotation krateo.io/tenant-retired stays as it was set: the account of this name was deleted"
+    - expression: 'variables.retiredAfter == "" || variables.account.all(k, variables.after[?k].orValue("") == "")'
+      message: "a namespace with the annotation krateo.io/tenant-retired carries no account"
+    - expression: >-
+        variables.retiredAfter != "" ||
+        ["krateo.io/tenant-account-issuer", "krateo.io/tenant-account-id"].exists(k, variables.before[?k].orValue("") == "") ||
+        ["krateo.io/tenant-account-issuer", "krateo.io/tenant-account-id"].all(k, variables.after[?k].orValue("") != "")
+      message: "the account's issuer and id leave a namespace only together with the annotation krateo.io/tenant-retired"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

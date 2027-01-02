@@ -137,11 +137,78 @@ resources in tenantRole.compositionResources (the read verbs on every compositio
 {{- if include "tenant-onboarding.org" (first .) }}{{ index . 2 }}{{ else }}{{ index . 1 }}{{ end -}}
 {{- end -}}
 
+{{- /* The exact username as CEL, by trigger (the argument: true = Person). */ -}}
+{{- define "tenant-onboarding.username" -}}
+{{- if . }}object.spec.username{{ else }}object.metadata.annotations["authn.krateo.io/username"]{{ end -}}
+{{- end -}}
+
+{{- /* The groups of the person's sign-in as a CEL list, by trigger (true = Person). */ -}}
+{{- define "tenant-onboarding.groups" -}}
+{{- if . }}object.?status.issuedGroups.orValue([]){{ else }}object.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n"){{ end -}}
+{{- end -}}
+
+{{- /* Is this a trigger at all. */ -}}
+{{- define "tenant-onboarding.triggerConditions" -}}
+{{- if . -}}
+# Blocked, Reserved, a machine or a missing status: not evaluated, so whatever exists stays as it is.
+- name: is-active
+  expression: object.?status.state.orValue("") == "Active"
+- name: is-human
+  expression: object.?status.principal.orValue("") == "human"
+{{- else -}}
+# Implies the name ends in -clientconfig, so step-up Secrets (-clientconfig-stepup) and any
+# other Secret never match.
+- name: is-canonical
+  expression: >-
+    object.metadata.?annotations[?"authn.krateo.io/username"].orValue("") != "" &&
+    object.metadata.name == object.metadata.annotations["authn.krateo.io/username"] + "-clientconfig"
+# Kyverno 1.19.2 stamps every generated object with the label generate.kyverno.io/trigger-name
+# = the Secret's name, untruncated (pkg/cel/libs/context.go:418). A label value is at most 63
+# characters, so a trigger named over 63 (a username over 50) fails EVERY write, and its update
+# request retries forever. Skip it cleanly instead: such a user gets no tenant (fail-closed).
+- name: trigger-name-fits-a-label
+  expression: size(object.metadata.name) <= 63
+{{- end -}}
+{{- end -}}
+
+{{- /* A Person object that keeps only the username of a deleted account. */ -}}
+{{- define "tenant-onboarding.retired" -}}
+(object.?status.state.orValue("") == "Blocked" && object.?status.retiredAt.orValue("") != "")
+{{- end -}}
+
+{{- /* The labels of the person's namespace. A label holds at most 63 characters; the annotation krateo.io/tenant-username always has the whole name. */ -}}
+{{- define "tenant-onboarding.nsLabels" -}}
+size(variables.user) <= 63
+                ? {{ "{" }}{{ .Values.tenantMark.label | quote }}: {{ .Values.tenantMark.value | quote }}, "krateo.io/tenant-user": variables.user}
+                : {{ "{" }}{{ .Values.tenantMark.label | quote }}: {{ .Values.tenantMark.value | quote }}}
+{{- end -}}
+
+{{- /* Who is onboarded, the same for both triggers: (dict "ctx" . "person" <true = Person>). */ -}}
+{{- define "tenant-onboarding.conditions" -}}
+{{- $user := include "tenant-onboarding.username" .person -}}
+- name: is-tenant
+  expression: >-
+    {{ include "tenant-onboarding.groups" .person }}
+    .exists(g, g in {{ .ctx.Values.tenantGroups | toJson }})
+- name: label-is-bounded
+  expression: >-
+    object.metadata.labels["authn.krateo.io/username-label"].matches("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$") &&
+    size(object.metadata.labels["authn.krateo.io/username-label"]) <= 56
+- name: plain-label-is-the-username
+  expression: >-
+    !({{ $user }}.matches("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$") &&
+      size({{ $user }}) <= 56 &&
+      !{{ $user }}.contains("--")) ||
+    object.metadata.labels["authn.krateo.io/username-label"] == {{ $user }}
+{{- end -}}
+
 {{- /*
 The one place that says "this person gets nothing new". Variables for the policy, in order; needs `user` (the username) and
-`existing` (the person's namespace, null when it does not exist) defined before it, and the person's session Secret as `object`.
+`existing` (the person's namespace, null when it does not exist) defined before it, and the trigger as `object`:
+(dict "ctx" . "person" <true = a Person object, false = the session Secret>).
 Two sources, either one is enough:
   - ledger: an entry for the person in <noAccess.ledger.namespace>/<noAccess.ledger.configMap> (the trial ledger). The key is the
+    username: a Person object states it, and for a Secret it is the
     same expression tenant-trial-relogin uses: the Secret's name without "-clientconfig", which for a canonical Secret (the only
     kind this policy matches) is the username. Administrators (the groups of the annotation, with or without the slash) are exempt,
     by the same expression as the trial clean-up. A missing ledger, a ledger without data, an entry with an EMPTY value and a person
@@ -153,14 +220,16 @@ Two sources, either one is enough:
 A third source later (authn's Person object, state Blocked) is one more variable and one more `||` in `noAccess`, here only.
 */ -}}
 {{- define "tenant-onboarding.noAccessVariables" -}}
+{{- $person := .person -}}
+{{- with .ctx -}}
 - name: ledger
   expression: {{ printf "dyn(resource.Get(\"v1\", \"configmaps\", %s, %s))" (.Values.noAccess.ledger.namespace | toJson) (.Values.noAccess.ledger.configMap | toJson) | quote }}
 - name: ledgered
   expression: >-
-    dyn(variables.ledger).?data[?object.metadata.name.substring(0, size(object.metadata.name) - size("-clientconfig"))].orValue("") != ""
+    dyn(variables.ledger).?data[?{{ if $person }}variables.user{{ else }}object.metadata.name.substring(0, size(object.metadata.name) - size("-clientconfig")){{ end }}].orValue("") != ""
 - name: ledgerExempt
   expression: >-
-    object.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n")
+    {{ include "tenant-onboarding.groups" $person }}
     .exists(g, (g.startsWith("/") ? g.substring(1) : g) in {{ $ag := list }}{{ range .Values.noAccess.ledger.adminGroups }}{{ $ag = append $ag (trimPrefix "/" .) }}{{ end }}{{ $ag | toJson }})
 - name: marked
   expression: >-
@@ -168,6 +237,7 @@ A third source later (authn's Person object, state Blocked) is one more variable
     dyn(variables.existing).?metadata.labels[?"identity.krateo.io/access"].orValue("") == "none"
 - name: noAccess
   expression: (variables.ledgered && !variables.ledgerExempt) || variables.marked
+{{- end -}}
 {{- end -}}
 
 {{- /*

@@ -198,6 +198,13 @@ check "console expr: the stage's console object is the status value" "$(cexpr "{
 check "console expr: no console object -> no output (not measured, never ok)" "$(cexpr "{\"api\":{\"vcluster\":$(vc vcluster-expected-portal)}}")" '<no output>'
 check "console expr: the stage failed (only its errorKey) -> no output" "$(cexpr '{"api":{"vclusterError":{"message":"forbidden"}}}')" '<no output>'
 
+# ---- the owner's account was deleted (annotation selfservice.krateo.io/owner-membership) -----------------------------------------------
+check "ownerMembership: the sentence comes through" "$(vc vcluster-owner-retired | jq -r .ownerMembership)" "the owner's account was deleted; no membership is written"
+check "ownerMembership: no annotation gives no key" "$(vc vcluster-console | jq -c 'has("ownerMembership")')" 'false'
+owner_expr=$(cat "$here/owner-membership-expression.jq")
+check "ownerMembership expr: the stage's sentence is the status value" "$(printf '{"api":{"vcluster":%s}}' "$(vc vcluster-owner-retired)" | jq -r "$owner_expr")" "the owner's account was deleted; no membership is written"
+check "ownerMembership expr: absent -> no output" "$(printf '{"api":{"vcluster":%s}}' "$(vc vcluster-console)" | jq -c "$owner_expr" | grep . || echo '<no output>')" '<no output>'
+
 # ---- the expected parts (the Vcluster's annotation) and the cause (childCause) -----------------------------------------------------
 check "vcluster: the annotation gives the expected parts and the creation time" "$(vc vcluster-expected-portal)" \
   '{"name":"acme","createdAt":"2026-12-22T08:00:00Z","expected":["frontend","authn","snowplow"]}'

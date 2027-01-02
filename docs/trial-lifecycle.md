@@ -60,13 +60,26 @@ tenant-onboarding and user-layouts generate nothing new for a person with no acc
 What happens: nothing new is generated (namespace, onboarding binding, layout binding, layout ConfigMap), also when the session Secret is
 updated after the namespace was deleted. Removed at the next sweep of the clean-up policy `krateo-user-layouts-gc` (default every 5 minutes): the person's right to their own dashboard layout (the layout Role and RoleBinding; the layout access is created by one policy and removed by the clean-up policy, see user-layouts.md). Stays: the namespace, the onboarding binding (until the writer deletes it once; after that it stays deleted)
 and the saved layout ConfigMap. Any other label value, a missing ledger or an entry removed gives access back at the next sign-in or
-scan (the namespace-triggered policies in `krateo-capability-roles` react at once). Until the identity component sets this label itself, a platform administrator sets it when deactivating a person, before deleting the person's bindings. Signing in treats a ledger that cannot be read as "allowed", generating treats it as "nothing new"; both are on purpose. A ledger that exists but cannot be read changes nothing
+scan (the namespace-triggered policies in `krateo-capability-roles` react at once). See "End somebody's access" below for who sets the label. Signing in treats a ledger that cannot be read as "allowed", generating treats it as "nothing new"; both are on purpose. A ledger that exists but cannot be read changes nothing
 on that run.
 
-What counts as an entry: any non-empty value for the person's key, also one that is not a time. An entry with an empty value, a ledger without data and a missing ledger count as no entry, so the person has access; to remove an entry, delete the key, and to end someone's access write a non-empty value. While the ledger cannot be read, a new administrator gets nothing new either, until the read works again.
+What counts as an entry: any non-empty value for the person's key, also one that is not a time. An entry with an empty value, a ledger without data and a missing ledger count as no entry, so new things are generated for the person; to remove an entry, delete the key. While the ledger cannot be read, a new administrator gets nothing new either, until the read works again.
 
 Concurrent writers: patching a key is a merge patch and safe in parallel; replacing the whole ConfigMap drops other entries and with them
 access restrictions, so write single keys only.
+
+### End somebody's access
+
+- **With identity-lifecycle installed:** deactivate the person on their page. It sets the label on the person's namespaces and keeps it there. Don't set the
+  label by hand: for a person in state Active it is taken off again at the next pass.
+- **Without it:** an administrator does two things, in this order, and blocks the person's sign-in:
+  1. Set the label on the person's tenant namespace: `kubectl label namespace tenant-acme identity.krateo.io/access=none`.
+  2. Delete the onboarding binding once: `kubectl -n tenant-acme delete rolebinding.rbac.authorization.k8s.io tenant-composition-rolebinding`. It isn't made again while the label is there.
+
+  The policies that start from the namespace react at once, and the right to the person's dashboard layout goes at the next sweep, as described above.
+
+The trial ledger is not for this. It belongs to the trial clean-up and says only that a trial is over: the person can't sign in again, and nothing new is generated. The
+right to the person's own dashboard layout goes at the next sweep; everything else that exists, role bindings included, goes when the clean-up deletes the namespace.
 
 ## Expiry: derived, reconciled
 

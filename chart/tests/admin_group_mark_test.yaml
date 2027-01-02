@@ -88,3 +88,4 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - equal: {path: 'metadata.annotations["selfservice.krateo.io/admin-group"]', value: "owner=not-proven"}
+      - notExists: {path: 'metadata.annotations["selfservice.krateo.io/owner-membership"]'}

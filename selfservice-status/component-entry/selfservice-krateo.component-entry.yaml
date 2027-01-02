@@ -168,6 +168,10 @@ statusDataTemplate:
       written:
         type: string
     type: object
+# status.ownerMembership: set only when the owner's account was deleted; an administrator then adds somebody to the instance's group.
+- forPath: ownerMembership
+  expression: '${ if (.api.vcluster.ownerMembership | type) == "string" then .api.vcluster.ownerMembership else empty end }'
+  type: string
 # status.tenantIsolation: unknown = namespaces of the customer platform that are neither on the list nor carry the tenant label on all their pods (they are treated as tenants and
 # cut off: ok is false); a tenant is recognised by the label the syncer copies from its namespace onto ALL its host pods, never by name. closed = namespaces the PLATFORM made for tenant code, information only, never changes ok. It is empty and unused. A namespace that is not recognised shows as unknown.
 - forPath: tenantIsolation

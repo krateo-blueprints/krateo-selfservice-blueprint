@@ -15,7 +15,8 @@ person's objects; the GeneratingPolicies only create and update (synchronize is 
     (orphanDownstreamOnPolicyDelete) and are removed here like any other.
 
 What it deletes: an object in the layouts namespace that carries a generate.kyverno.io/policy-name of either policy, when
-  1. the labels say the trigger is a Secret in krateo-system, with a name ending -clientconfig;
+  1. the labels say the trigger is a Secret in krateo-system, with a name ending -clientconfig; or (with person.namespace set) a Person
+     object that still exists in that namespace: its username then names the session Secret. A missing Person removes nothing;
   2. the krateo-system Namespace exists (so a lookup that cannot see the namespace is not "gone");
   3. and, for a ConfigMap: resource.Get of the trigger Secret returned null;
      for a Role or RoleBinding: that, OR the person has no access (read from the Secret the label names: its groups annotation
@@ -75,8 +76,27 @@ spec:
     - name: triggerKind
       expression: variables.labels[?"generate.kyverno.io/trigger-kind"].orValue("")
     # null only for NotFound; any other failure is an error and the object is kept.
+{{- if .Values.person.namespace }}
+    # An object made from a Person object names that one. The person's session Secret, by the username in it, is still what decides. Without
+    # the Person object there is no username and no proof of anything: sessionName stays empty and the object is kept.
+    - name: person
+      expression: >-
+        variables.triggerKind == "Person" && variables.triggerNamespace == {{ .Values.person.namespace | toJson }}
+        ? dyn(resource.Get("person.authn.krateo.io/v1alpha1", "people", variables.triggerNamespace, variables.triggerName)) : null
+    - name: sessionName
+      expression: >-
+        variables.triggerKind == "Secret" && variables.triggerNamespace == "krateo-system" ? variables.triggerName :
+        variables.person != null ? string(variables.person.spec.username) + "-clientconfig" : ""
+    # null = gone. An object whose person is not known must never look like that, so it gets the stand-in of `secret` below.
+    - name: trigger
+      expression: >-
+        variables.sessionName == ""
+        ? dyn({"metadata": dyn({"name": dyn("-clientconfig"), "annotations": dyn({}), "labels": dyn({})})})
+        : dyn(resource.Get("v1", "secrets", "krateo-system", variables.sessionName))
+{{- else }}
     - name: trigger
       expression: dyn(resource.Get("v1", "secrets", variables.triggerNamespace, variables.triggerName))
+{{- end }}
     - name: triggerNamespaceObject
       expression: dyn(resource.Get("v1", "namespaces", "", variables.triggerNamespace))
     # A Role or RoleBinding carries rules or roleRef; a ConfigMap never does. When in doubt an object counts as a ConfigMap,
@@ -93,9 +113,13 @@ spec:
 {{ include "user-layouts.noAccessVariables" (dict "ctx" . "secret" "variables.secret") | indent 4 }}
   conditions:
     - name: trigger-is-a-human-session-secret
+{{- if .Values.person.namespace }}
+      expression: variables.sessionName.endsWith("-clientconfig")
+{{- else }}
       expression: >-
         variables.triggerKind == "Secret" && variables.triggerNamespace == "krateo-system" &&
         variables.triggerName != "" && variables.triggerName.endsWith("-clientconfig")
+{{- end }}
     - name: trigger-namespace-exists
       expression: variables.triggerNamespaceObject != null
     # ConfigMap: only a gone Secret. Role, RoleBinding: a gone Secret, or no access. See the header for why this `||` is safe.
@@ -157,6 +181,32 @@ subjects:
     namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace | quote }}
 ---
 # The ledger, by name: one ConfigMap in its namespace, `get` only (user-layouts.noAccessVariables).
+{{- with .Values.person.namespace }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-user-layouts:kyverno-cleanup-people-read
+  namespace: {{ . }}
+rules:
+  - apiGroups: [person.authn.krateo.io]
+    resources: [people]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-user-layouts:kyverno-cleanup-people-read
+  namespace: {{ . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-user-layouts:kyverno-cleanup-people-read
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Values.kyvernoRbac.cleanupControllerServiceAccount.name }}
+    namespace: {{ $.Values.kyvernoRbac.cleanupControllerServiceAccount.namespace }}
+---
+{{- end }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

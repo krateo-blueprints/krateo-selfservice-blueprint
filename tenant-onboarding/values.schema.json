@@ -275,12 +275,27 @@
         "namePrefix": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029\ufeff]*$"}
       }
     },
+    "trigger": {"type": "string", "enum": ["secret", "person"], "description": "What starts the policies: the session Secret of a sign-in, or authn's Person object. Before a change to person, set every other value that changes existing areas, the tenants' role included, and check that it has arrived in all of them."},
+    "person": {
+      "type": "object",
+      "description": "Where authn's Person objects and its settings are. Needed by trigger person.",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$", "description": "authn's own value people.namespace."},
+        "authnNamespace": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$", "description": "The namespace authn is installed in."},
+        "authnConfigMap": {"type": "string", "pattern": "^([a-z0-9]([-.a-z0-9]*[a-z0-9])?)?$", "description": "The ConfigMap with authn's settings (the full name of its chart)."}
+      }
+    },
     "kyvernoRbac": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "reportsControllerSecretRead": {
           "type": "boolean"
+        },
+        "backgroundControllerSecretRead": {
+          "type": "boolean",
+          "description": "Grant Kyverno's background controller Secret read (the trigger secret). Turn off last, when nothing starts from a Secret."
         }
       }
     }
