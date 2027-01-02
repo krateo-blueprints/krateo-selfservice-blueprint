@@ -101,35 +101,43 @@ spec:
     # The selfservice chart's own rule is that the namespace decides, not the composition's datastore
     # field, which an older served version prunes: a child on etcd has a control-plane Deployment
     # <child> and a StatefulSet <child>-etcd, a SQLite child only a StatefulSet <child>. A child
-    # counts only when a Helm release Secret of the same name backs it: a tenant has no Secret verbs
-    # (role.rules) and the tenant reader guard refuses any grant of them, so only the composition
-    # controller can write that Secret, and a Deployment pair someone else made adds nothing. The
-    # Secret's data is never read, only its type and name. A namespace that does not exist yet lists
-    # nothing. A listing that FAILS is not read as "no child": CEL has no try, so the evaluation
-    # errors, nothing is generated or changed on that scan, and the next sign-in or scan retries.
+    # counts only when a Vcluster composition of this namespace names it as its release (the label
+    # krateo.io/release-name, which the selfservice chart sets and the composition controller installs
+    # under): a tenant may not write that kind (tenantRole.refusedCompositionResources), so a Deployment
+    # pair someone else made adds nothing. Its version is read from its CustomResourceDefinition, so a new
+    # version of the kind does not stop the count; without the kind there is no child. A namespace that
+    # does not exist yet lists nothing. A read that FAILS is not read as "no child": CEL has no try, so the
+    # evaluation errors, nothing is generated or changed on that scan, and the next sign-in or scan retries.
     - name: nsDeployments
       expression: dyn(resource.List("apps/v1", "deployments", variables.ns).items)
     - name: nsStatefulSets
       expression: dyn(resource.List("apps/v1", "statefulsets", variables.ns).items)
-    - name: nsReleaseSecrets
+    - name: vclusterKind
+      expression: dyn(resource.Get("apiextensions.k8s.io/v1", "customresourcedefinitions", "", "vclusters.composition.krateo.io"))
+    # Any served version lists every object of the kind. "vacuum" is the kind's placeholder version, never one to read through.
+    - name: vclusterVersions
       expression: >-
-        dyn(resource.List("v1", "secrets", variables.ns).items)
-        .filter(r, r.?type.orValue("") == "helm.sh/release.v1")
-        .map(r, r.metadata.name)
+        variables.vclusterKind == null ? [] :
+        variables.vclusterKind.spec.versions.filter(v, v.served && v.name != "vacuum").map(v, v.name)
+    - name: nsReleases
+      expression: >-
+        size(variables.vclusterVersions) == 0 ? [] :
+        dyn(resource.List("composition.krateo.io/" + string(variables.vclusterVersions[0]), "vclusters", variables.ns).items)
+        .map(c, c.metadata.?labels[?"krateo.io/release-name"].orValue(""))
     - name: etcdControlPlanes
       expression: >-
         variables.nsDeployments.filter(d, !has(d.metadata.deletionTimestamp) &&
         variables.nsStatefulSets.exists(s, !has(s.metadata.deletionTimestamp) &&
         s.metadata.name == d.metadata.name + "-etcd") &&
-        variables.nsReleaseSecrets.exists(r, r.startsWith("sh.helm.release.v1." + d.metadata.name + ".v")))
-    # The same pair with NO release Secret: not counted, granted nothing, and named in the report below
-    # so that a control plane that did not arrive through Helm (the only supported path) is visible.
+        variables.nsReleases.exists(r, r == d.metadata.name))
+    # The same pair that NO Vcluster composition names: not counted, granted nothing, and named in the report
+    # below so that a control plane that did not arrive as a composition (the only supported path) is visible.
     - name: etcdUncounted
       expression: >-
         variables.nsDeployments.filter(d, !has(d.metadata.deletionTimestamp) &&
         variables.nsStatefulSets.exists(s, !has(s.metadata.deletionTimestamp) &&
         s.metadata.name == d.metadata.name + "-etcd") &&
-        !variables.nsReleaseSecrets.exists(r, r.startsWith("sh.helm.release.v1." + d.metadata.name + ".v")))
+        !variables.nsReleases.exists(r, r == d.metadata.name))
     - name: etcdChildren
       expression: size(variables.etcdControlPlanes)
 {{- $max := required "resourceQuota.etcdSurge.max is required while the surge is on" (.Values.resourceQuota.etcdSurge | default dict).max }}
@@ -156,7 +164,7 @@ spec:
         string({{ include "tenant-onboarding.podRequest" (dict "key" "memory" "default" .Values.limitRange.defaultRequest.memory "max" .Values.resourceQuota.etcdSurge.max.memory) }}) + " granted" +
         ({{ include "tenant-onboarding.podRequest" (dict "raw" true "key" "cpu" "default" .Values.limitRange.defaultRequest.cpu) }} > {{ include "tenant-onboarding.capOf" (dict "key" "cpu" "max" .Values.resourceQuota.etcdSurge.max.cpu) }} ||
         {{ include "tenant-onboarding.podRequest" (dict "raw" true "key" "memory" "default" .Values.limitRange.defaultRequest.memory) }} > {{ include "tenant-onboarding.capOf" (dict "key" "memory" "max" .Values.resourceQuota.etcdSurge.max.memory) }} ? " (CAPPED)" : "")) +
-        variables.etcdUncounted.map(d, d.metadata.name + ": not counted (no Helm release Secret)")).sort().join("; ")
+        variables.etcdUncounted.map(d, d.metadata.name + ": not counted (no Vcluster composition)")).sort().join("; ")
 {{- end }}
     # Nobody gets anything NEW while this is true (the ledger or the mark on the namespace): see tenant-onboarding.noAccessVariables.
 {{ include "tenant-onboarding.noAccessVariables" . | indent 4 }}

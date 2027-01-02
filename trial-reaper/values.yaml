@@ -125,6 +125,12 @@ deletePolicy:
 adminGroups:
   - admins
 
+# The namespace of authn's Person objects (authn's own value people.namespace). Set it when the platform keeps them: the reaper then also
+# recognises an administrator or a machine by the Person object, next to the <user>-clientconfig Secret, and gets the right to read one of
+# them by name (`get`, in that namespace only). The namespace must exist before this chart is applied. Empty = only the Secret is read.
+# Whatever is read: only a namespace whose user is proven to be a person and no administrator is ever torn down; any other is reported.
+peopleNamespace: ""
+
 resources:
   requests:
     cpu: 10m

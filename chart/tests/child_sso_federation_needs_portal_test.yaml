@@ -58,3 +58,14 @@ tests:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
           pattern: "(?m)^  portal: false$"
+  - it: with federation on, the Vcluster object carries no Secret with content and no written-out credential, by shape
+    set:
+      childKrateo.ssoFederation.enabled: true
+      childKrateo.features.portal: true
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '(?:kind: Secret\n(?:[^-].*\n|-[^-].*\n|--[^-].*\n|\n)*(?:data|stringData):|(?m:^\s*stringData:))'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '(?im)^\s*(?:password|passwd|token|apiKey|clientSecret|client_secret|secretKey|privateKey)\s*:\s*["'']?[^\s"''{]'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?im)^\s*(?:password|passwd|token|apiKey|clientSecret|client_secret|secretKey|privateKey)\s*:\s*["'']?[^\s"''{]'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: '(?im)^\s*(?:password|passwd|token|apiKey|clientSecret|client_secret|secretKey|privateKey)\s*:\s*["'']?[^\s"''{]'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: '(?im)^\s*(?:password|passwd|token|apiKey|clientSecret|client_secret|secretKey|privateKey)\s*:\s*["'']?[^\s"''{]'}

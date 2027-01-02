@@ -84,6 +84,33 @@ subjects:
   - kind: ServiceAccount
     name: trial-reaper
     namespace: {{ $ns }}
+{{- with .Values.peopleNamespace }}
+---
+# Who a tenant's user is, from the identity service's own objects (peopleNamespace). Read only, that namespace only, one object by name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: trial-reaper-people
+  namespace: {{ . | quote }}
+rules:
+  - apiGroups: ["person.authn.krateo.io"]
+    resources: ["people"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: trial-reaper-people
+  namespace: {{ . | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: trial-reaper-people
+subjects:
+  - kind: ServiceAccount
+    name: trial-reaper
+    namespace: {{ $ns }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -121,6 +148,7 @@ spec:
             - { name: TENANT_NS_PREFIX, value: {{ .Values.tenantNamespacePrefix | quote }} }
             - { name: TENANT_LABEL, value: {{ .Values.tenantLabel | quote }} }
             - { name: CREDIT_NS, value: {{ .Values.creditNamespace | quote }} }
+            - { name: PEOPLE_NAMESPACE, value: {{ .Values.peopleNamespace | quote }} }
             - { name: ADMIN_GROUPS, value: {{ include "trial-reaper.adminGroupsList" . | quote }} }
             {{- with .Values.credits }}
             - { name: CREDITS_ENABLED, value: {{ .enabled | quote }} }

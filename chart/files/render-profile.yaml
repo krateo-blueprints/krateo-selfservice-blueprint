@@ -11,6 +11,7 @@ spec:
     enabled: false
     pluralOverrides: {}
     readResources: []
+    readers: []
     rotationDays: 90
     rotationEpoch: 0
   childKrateo:

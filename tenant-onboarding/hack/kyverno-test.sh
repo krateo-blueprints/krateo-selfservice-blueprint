@@ -49,12 +49,14 @@ helm template tenant-onboarding "$work/chart" --show-only templates/policy.yaml 
 # on its next write fails the script with 141 whenever it still has output to write (a timing race:
 # it passed on the PR and failed on main). Read all of it, print the first line.
 kv="$(kyverno version)"; echo "${kv%%$'\n'*}"
-suite(){ cp -R "$here/tests/$1" "$work/$1"; cp "$work/${2:-policy.yaml}" "$work/$1/policy.yaml"; kyverno test "$work/$1" --detailed-results; }
+suite(){ cp -R "$here/tests/$1" "$work/$1"; cp "$here/tests/vclusters-crd.yaml" "$work/$1/"; cp "$work/${2:-policy.yaml}" "$work/$1/policy.yaml"; python3 "$here/hack/kyverno-cases.py" "$work/$1"; }
+# Without a Vcluster in their context these run in `kyverno test`, which also says who was evaluated.
+gsuite(){ cp -R "$here/tests/$1" "$work/$1"; cp "$work/policy.yaml" "$work/$1/policy.yaml"; kyverno test "$work/$1" --detailed-results; }
 suite kyverno
 # The account marks: a claim stamps the namespace once, a different pair is never written (tests/kyverno-account-marks).
 # The expected objects are not kept here: each is tests/kyverno/generated/example-user.yaml with the name replaced and the marks of
 # tests/kyverno-account-marks/marks.tsv added to the namespace, built into the working copy before the CLI runs.
-cp -R "$here/tests/kyverno-account-marks" "$work/kyverno-account-marks"; cp "$work/policy.yaml" "$work/kyverno-account-marks/policy.yaml"
+cp -R "$here/tests/kyverno-account-marks" "$work/kyverno-account-marks"; cp "$work/policy.yaml" "$work/kyverno-account-marks/policy.yaml"; cp "$here/tests/vclusters-crd.yaml" "$work/kyverno-account-marks/"
 rm -rf "$work/kyverno-account-marks/generated"; mkdir -p "$work/kyverno-account-marks/generated"
 python3 - "$here/tests/kyverno/generated/example-user.yaml" "$here/tests/kyverno-account-marks/marks.tsv" "$work/kyverno-account-marks/generated" <<'PY'
 import sys
@@ -73,14 +75,33 @@ for line in open(marks):
     lines[at + 1:at + 1] = add
     open(out + "/" + user + ".yaml", "w").write("\n".join(lines))
 PY
-kyverno test "$work/kyverno-account-marks" --detailed-results
+python3 "$here/hack/kyverno-cases.py" "$work/kyverno-account-marks"
+# Planted controls for the count of etcd children: each broken copy of the policy must FAIL the suite.
+planted(){ # <name> <text that stands exactly once> <its replacement> [the text it must fail with; default: an object that differs]
+  cp -R "$here/tests/kyverno" "$work/planted-$1"; cp "$here/tests/vclusters-crd.yaml" "$work/planted-$1/"
+  python3 - "$work/policy.yaml" "$work/planted-$1/policy.yaml" "$2" "$3" <<'PY' || { echo "FAIL: the planted fault '$1' does not apply exactly once"; exit 1; }
+import sys
+s = open(sys.argv[1]).read()
+if s.count(sys.argv[3]) != 1: sys.exit(1)
+open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4]))
+PY
+  if python3 "$here/hack/kyverno-cases.py" "$work/planted-$1" >"$work/planted-$1.out" 2>&1; then echo "FAIL: the suite passed with the planted fault '$1'"; exit 1; fi
+  grep -q "${4:-^RED .*different:}" "$work/planted-$1.out" || { cat "$work/planted-$1.out"; echo "FAIL: '$1' broke the run instead of a case"; exit 1; }
+  echo "ok: the suite fails with the planted fault '$1'"
+}
+planted any-pair-counts ' variables.nsReleases.exists(r, r == d.metadata.name))' ' true)'
+# Reading through a version that isn't a real one: the context holds no object of it, which the CLI answers with this error.
+wrongversion='failed to list resource: vclusters.composition.krateo.io resource not found'
+planted placeholder-version ' && v.name != "vacuum"' '' "$wrongversion"
+planted unserved-version 'v.served && v.name' 'v.name' "$wrongversion"
+planted another-namespace '"vclusters", variables.ns)' '"vclusters", "tenant-elsewhere")'
 # Rounding, measured at values the default cap would hide: see tests/kyverno-rounding/context.yaml.
 helm template tenant-onboarding "$work/chart" --set-string resourceQuota.etcdSurge.max.cpu=64 --show-only templates/policy.yaml > "$work/policy-rounding.yaml"
 suite kyverno-rounding policy-rounding.yaml
 objects='/tenant-(composition-role|composition-rolebinding|default-requests|quota|mallory) '
-suite kyverno-guard-control | tee "$work/control.out"
+gsuite kyverno-guard-control | tee "$work/control.out"
 [ "$(grep -cE "$objects" "$work/control.out")" = 5 ] || { echo "FAIL: the control did not generate mallory's 5 objects"; exit 1; }
-suite kyverno-guard | tee "$work/guard.out"
+gsuite kyverno-guard | tee "$work/guard.out"
 grep -q 'v1/Secret/krateo-system/mallory-clientconfig .*Pass' "$work/guard.out" || { echo "FAIL: the guard suite did not evaluate mallory"; exit 1; }
 if grep -qE "$objects" "$work/guard.out"; then
   echo "FAIL: the ownership guard let mallory into a namespace owned by someone else"; exit 1
@@ -95,7 +116,7 @@ echo "ok: control generated mallory's 5 objects; with tenant-mallory owned by so
 osuite(){ # <suite dir> <policy file> [pvc,pods,cpu,memory <expected file name>]
   mkdir -p "$work/$1/generated"
   cp -R "$here/tests/$1/." "$work/$1/"
-  cp "$here/tests/kyverno/resources.yaml" "$here/tests/kyverno/context.yaml" "$here/tests/kyverno/values.yaml" "$work/$1/"
+  cp "$here/tests/kyverno/resources.yaml" "$here/tests/kyverno/context.yaml" "$here/tests/kyverno/values.yaml" "$here/tests/vclusters-crd.yaml" "$work/$1/"
   cp "$here/tests/kyverno/generated/etcdone.yaml" "$here/tests/kyverno/generated/example-user.yaml" "$work/$1/generated/"
   cp "$work/$2" "$work/$1/policy.yaml"
   # The expected objects are tests/kyverno's own, with only the quota's four figures changed ($3: the
@@ -106,7 +127,7 @@ osuite(){ # <suite dir> <policy file> [pvc,pods,cpu,memory <expected file name>]
         -e "s/requests.cpu: 18050m/requests.cpu: $cpu/" -e "s/requests.memory: '28991029248'/requests.memory: '$mem'/" \
         "$here/tests/kyverno/generated/etcdone.yaml" > "$work/$1/generated/$4"
   fi
-  kyverno test "$work/$1" --detailed-results
+  python3 "$here/hack/kyverno-cases.py" "$work/$1"
 }
 helm template tenant-onboarding "$work/chart" -f "$here/tests/kyverno-overrides-a/overrides.yaml" --show-only templates/policy.yaml > "$work/policy-ov-a.yaml"
 helm template tenant-onboarding "$work/chart" -f "$here/tests/kyverno-overrides-b/overrides.yaml" --show-only templates/policy.yaml > "$work/policy-ov-b.yaml"

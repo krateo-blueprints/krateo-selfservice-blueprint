@@ -1,0 +1,13 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: vclusters.composition.krateo.io
+spec:
+  group: composition.krateo.io
+  names: {kind: Vcluster, plural: vclusters, singular: vcluster, listKind: VclusterList}
+  scope: Namespaced
+  versions:
+  # the placeholder version and one that is no longer served come first: the policy must read through neither
+  - {name: vacuum, served: true, storage: true, schema: {openAPIV3Schema: {type: object}}}
+  - {name: v0-1-0, served: false, storage: false, schema: {openAPIV3Schema: {type: object}}}
+  - {name: v0-2-0, served: true, storage: false, schema: {openAPIV3Schema: {type: object}}}

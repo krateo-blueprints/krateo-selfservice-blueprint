@@ -969,10 +969,34 @@
           "default": 0,
           "description": "Bump it to force a rotation of the child access material before rotationDays elapse."
         },
+        "readers": {
+          "type": "array",
+          "maxItems": 16,
+          "description": "The parent ServiceAccounts that may read the child access material, by exact name: get on that one Secret of each customer, nothing else. While it is empty the deprecated collectorServiceAccount still counts; from the next version an empty list means nobody.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["namespace", "name"],
+            "properties": {
+              "namespace": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                "maxLength": 63,
+                "description": "ServiceAccount namespace."
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$",
+                "maxLength": 253,
+                "description": "ServiceAccount name."
+              }
+            }
+          }
+        },
         "collectorServiceAccount": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The parent ServiceAccount of the usage collector that reads the child access material.",
+          "description": "Deprecated, use readers: the one parent ServiceAccount that may read the child access material. It counts only while readers is empty.",
           "properties": {
             "name": {
               "type": "string",

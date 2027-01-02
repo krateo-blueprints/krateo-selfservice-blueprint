@@ -200,18 +200,24 @@ tests:
           value: >-
             size(variables.etcdControlPlanes) == 0 ? int(quantity("3Gi").asApproximateFloat() * 1.0 + 0.5) : [variables.etcdControlPlanes.map(d, [int([d.spec.template.spec.containers.map(c, quantity(c.?resources.requests.?memory.orValue("64Mi")).asApproximateFloat() * 1.0).sum(), (d.spec.template.spec.?initContainers.orValue([]).map(c, quantity(c.?resources.requests.?memory.orValue("64Mi")).asApproximateFloat() * 1.0) + [0.0]).max()].max() + 0.5), int(quantity("3136Mi").asApproximateFloat() * 1.0 + 0.5)].min()).sum(), int(quantity("3Gi").asApproximateFloat() * 1.0 + 0.5)].max()
 
-  - it: counts a child only when a Helm release Secret named for it backs the Deployment and StatefulSet pair
+  - it: counts a child only when a Vcluster composition names the Deployment and StatefulSet pair, and reads no Secret for it
     set:
       enabled: true
     asserts:
       - equal:
-          path: spec.variables[?(@.name == "nsReleaseSecrets")].expression
+          path: spec.variables[?(@.name == "vclusterVersions")].expression
           value: >-
-            dyn(resource.List("v1", "secrets", variables.ns).items) .filter(r, r.?type.orValue("") == "helm.sh/release.v1") .map(r, r.metadata.name)
+            variables.vclusterKind == null ? [] : variables.vclusterKind.spec.versions.filter(v, v.served && v.name != "vacuum").map(v, v.name)
+      - equal:
+          path: spec.variables[?(@.name == "nsReleases")].expression
+          value: >-
+            size(variables.vclusterVersions) == 0 ? [] : dyn(resource.List("composition.krateo.io/" + string(variables.vclusterVersions[0]), "vclusters", variables.ns).items) .map(c, c.metadata.?labels[?"krateo.io/release-name"].orValue(""))
+      - notExists:
+          path: spec.variables[?(@.name == "nsReleaseSecrets")]
       - equal:
           path: spec.variables[?(@.name == "etcdControlPlanes")].expression
           value: >-
-            variables.nsDeployments.filter(d, !has(d.metadata.deletionTimestamp) && variables.nsStatefulSets.exists(s, !has(s.metadata.deletionTimestamp) && s.metadata.name == d.metadata.name + "-etcd") && variables.nsReleaseSecrets.exists(r, r.startsWith("sh.helm.release.v1." + d.metadata.name + ".v")))
+            variables.nsDeployments.filter(d, !has(d.metadata.deletionTimestamp) && variables.nsStatefulSets.exists(s, !has(s.metadata.deletionTimestamp) && s.metadata.name == d.metadata.name + "-etcd") && variables.nsReleases.exists(r, r == d.metadata.name))
 
   - it: records what each counted child asked for and was granted on the quota, only while there is one
     set:
@@ -225,7 +231,7 @@ tests:
           pattern: '\)\.sort\(\)\.join\("; "\)$'
       - matchRegex:
           path: spec.variables[?(@.name == "etcdSurgeReport")].expression
-          pattern: 'not counted \(no Helm release Secret\)'
+          pattern: 'not counted \(no Vcluster composition\)'
       - matchRegex:
           path: spec.variables[?(@.name == "etcdSurgeReport")].expression
           pattern: '\(CAPPED\)'
@@ -334,11 +340,8 @@ tests:
         ledger:
           adminGroups: ["/admins", "ops"]
     asserts:
-      - equal:
-          path: spec.variables[14].name
-          value: ledgerExempt
       - matchRegex:
-          path: spec.variables[14].expression
+          path: spec.variables[?(@.name == "ledgerExempt")].expression
           pattern: 'in \["admins","ops"\]\)$'
 
   - it: the room of one control plane is there from the start, from resourceQuota.etcdSurge.reserve

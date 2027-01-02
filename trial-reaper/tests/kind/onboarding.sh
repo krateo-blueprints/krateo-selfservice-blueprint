@@ -78,6 +78,9 @@ pass "1: the ConfigMap holds default-llm-plan=trial and trial-duration-hours=0.0
 
 echo "== 2 a trial tenant and a standard tenant: both charts see the same values"
 K create namespace tenant-trial-x >/dev/null; K label namespace tenant-trial-x krateo.io/tenant=true krateo.io/tenant-user=trialx >/dev/null
+# their sessions, as authn records them (no data): only a user proven to be a person is torn down
+person() { K -n "$NS" create secret generic "$1-clientconfig" >/dev/null; K -n "$NS" annotate secret "$1-clientconfig" authn.krateo.io/strategy=oidc authn.krateo.io/username="$1" authn.krateo.io/groups=tenants authn.krateo.io/claim="[\"oidc\",\"https://idp\",\"$1\"]" >/dev/null; }
+person trialx; person stdx; person trialy
 K create namespace tenant-std-x >/dev/null; K label namespace tenant-std-x krateo.io/tenant=true krateo.io/tenant-user=stdx >/dev/null
 K annotate namespace tenant-std-x llm.krateo.io/plan=standard >/dev/null
 render() { H template "$1" "$work/chart" --dry-run=server -n "tenant-$2" --set instanceName="$1" --set childAdmin.username=a; }

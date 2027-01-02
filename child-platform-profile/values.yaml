@@ -836,7 +836,10 @@ childAccess:
   rotationDays: 90
   # Bump it to force a rotation before rotationDays elapse.
   rotationEpoch: 0
-  # The parent ServiceAccount of the usage collector that reads the access material.
+  # Who may read the access material: ServiceAccounts of the parent, as [{namespace: <namespace>, name: <name>}], exact names, no wildcard.
+  # Each gets `get` on that one Secret of every tenant, and nothing else. Name them here instead of giving a reader a wider right.
+  readers: []
+  # DEPRECATED, use readers. It counts only while readers is empty, and the next version drops it: an empty readers then means nobody.
   collectorServiceAccount:
     name: cmp-usage-collector
     namespace: krateo-system

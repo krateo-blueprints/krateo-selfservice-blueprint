@@ -467,7 +467,8 @@ Read from the cluster-scoped `ChildPlatformProfile` `default` (`selfservice.krat
 | `spec.childAccess.enabled` | off | the read-only identity in each child, the kubeconfig Secret for it on the parent and `status.childAccess` |
 | `spec.childAccess.rotationDays` | `90` | the child's token Secret and the parent Secret are re-created after this many days |
 | `spec.childAccess.rotationEpoch` | `0` | raise it to rotate at once |
-| `spec.childAccess.collectorServiceAccount.{name,namespace}` | `cmp-usage-collector`, `krateo-system` | the only principal the parent Secret's Role admits |
+| `spec.childAccess.readers` | `[]` | the parent's ServiceAccounts that may read the parent Secret, each `{namespace, name}`, exact names |
+| `spec.childAccess.collectorServiceAccount.{name,namespace}` | `cmp-usage-collector`, `krateo-system` | deprecated, use `readers`: the one reader while `readers` is empty; dropped in the next version |
 | `spec.childAccess.pluralOverrides` | `{}` | resource plural for a MeterDefinition kind whose plural is not the Kubernetes default, keyed `<group>/<Kind>` |
 | `spec.childAccess.readResources` | `[]` | more kinds the identity may get and list, each `{group, resource}`; a change reaches every customer platform's first manifests (docs/child-access.md, "More kinds to read") |
 

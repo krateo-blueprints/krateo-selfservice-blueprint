@@ -5,7 +5,7 @@ The Secrets are kept as METADATA only ("claims": uid, annotations, labels; never
 a Secret's content, so this fake neither stores nor prints any, and fails a call that asks for it (a get with -o json/yaml or a jsonpath
 into .data) with exit 99.
 State ($FAKE_STATE): {"namespaces": {name: obj}, "claims": {"ns/name": {"metadata": {...}}},
-"configmaps": {"ns/name": obj}, "ssk": [obj]}. Every mutating call is appended to $FAKE_LOG.
+"configmaps": {"ns/name": obj}, "ssk": [obj], "people": {"ns/name": Person} (absent = the kind is not installed)}. Every mutating call is appended to $FAKE_LOG.
 Only the calls trial-reaper.sh and trial-teardown.sh make are implemented; anything else
 fails loudly so a script change cannot silently pass.
 """
@@ -44,6 +44,8 @@ if args[:3] == ["apply", "-f", "-"]:
         sys.stderr.write("fake kubectl: apply of %s unsupported\n" % o["kind"]); sys.exit(97)
     sys.exit(0)
 
+# the one jsonpath the reaper may use on a Person object (trial-reaper.sh, read_person)
+PERSON_FIELDS = 'jsonpath={.metadata.uid}{"\\t"}{.spec.username}{"\\t"}{.status.state}{"\\t"}{.status.strategy}{"\\t"}{.status.principal}{"\\t"}{range .status.issuedGroups[*]}{@}{"\\n"}{end}'
 verb, kind = args[0], args[1]
 name = args[2] if len(args) > 2 and not args[2].startswith("-") else None
 ns = opt("-n")
@@ -83,6 +85,17 @@ if kind.startswith("selfservicekrateoes"):
     if verb == "delete":
         st["ssk"] = [i for i in st.get("ssk", []) if not (i["metadata"]["name"] == name and i["metadata"]["namespace"] == ns)]; save()
         log("delete ssk %s/%s via %s" % (ns, name, kind)); sys.exit(0)
+if verb == "get" and kind == "people.person.authn.krateo.io" and out == PERSON_FIELDS:
+    log("get person %s/%s" % (ns, name))
+    if st.get("people") is None:  # a cluster without the kind
+        sys.stderr.write('error: the server doesn\'t have a resource type "people"\n'); sys.exit(1)
+    o = st["people"].get("%s/%s" % (ns, name)) or notfound("people.person.authn.krateo.io", name)
+    if o.get("_error"):
+        sys.stderr.write('Error from server (%s): people "%s" is forbidden\n' % (o["_error"], name)); sys.exit(1)
+    s = o.get("status") or {}
+    sys.stdout.write("\t".join([o["metadata"]["uid"], o["spec"]["username"], s.get("state", ""), s.get("strategy", ""), s.get("principal", ""),
+                                "".join(g + "\n" for g in s.get("issuedGroups") or [])]))
+    sys.exit(0)
 if kind == "secret":
     key = "%s/%s" % (ns, name)
     if verb == "get":

@@ -54,6 +54,13 @@ tests:
               resources: [deployments, statefulsets]
               verbs: [get, list, watch]
             - apiGroups: [composition.krateo.io]
+              resources: [vclusters]
+              verbs: [list]
+            - apiGroups: [apiextensions.k8s.io]
+              resources: [customresourcedefinitions]
+              resourceNames: [vclusters.composition.krateo.io]
+              verbs: [get]
+            - apiGroups: [composition.krateo.io]
               resources: ["*"]
               verbs: [get, list, watch]
             - apiGroups: [templates.krateo.io]
@@ -87,6 +94,38 @@ tests:
             apiGroups: [apps]
             resources: [deployments, statefulsets]
             verbs: [get, list, watch]
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [composition.krateo.io]
+            resources: [vclusters]
+            verbs: [list]
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [apiextensions.k8s.io]
+            resources: [customresourcedefinitions]
+            resourceNames: [vclusters.composition.krateo.io]
+            verbs: [get]
+
+  - it: with the etcd surge on it may list the Vcluster compositions and read that one definition by name
+    set:
+      enabled: true
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [composition.krateo.io]
+            resources: [vclusters]
+            verbs: [list]
+      - contains:
+          path: rules
+          content:
+            apiGroups: [apiextensions.k8s.io]
+            resources: [customresourcedefinitions]
+            resourceNames: [vclusters.composition.krateo.io]
+            verbs: [get]
 
   - it: the reports-controller workaround can be turned off
     set:

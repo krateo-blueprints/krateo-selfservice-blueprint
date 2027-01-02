@@ -21,6 +21,8 @@ ns(){ printf '"%s":{"metadata":{"name":"%s","creationTimestamp":"2026-01-01T00:0
 claim(){ local a="{\"authn.krateo.io/claim\":\"[\\\"oidc\\\",\\\"https://idp\\\",\\\"sub-$1\\\"]\",\"authn.krateo.io/groups\":\"dev\"}"
   [ "$3" != "-" ] && a="{\"authn.krateo.io/claim\":\"[\\\"oidc\\\",\\\"https://idp\\\",\\\"sub-$1\\\"]\",\"authn.krateo.io/groups\":\"dev\",\"authn.krateo.io/username\":\"$3\"}"
   printf '"krateo-system/%s":{"metadata":{"name":"%s","namespace":"krateo-system","uid":"%s","resourceVersion":"7","annotations":%s}}' "$1" "$1" "$2" "$a"; }
+# session USER [UID]: the same with the sign-in method, which is what lets the reaper prove a person
+session(){ printf '"krateo-system/%s-clientconfig":{"metadata":{"name":"%s-clientconfig","namespace":"krateo-system","uid":"%s","resourceVersion":"7","annotations":{"authn.krateo.io/claim":"[\\"oidc\\",\\"https://idp\\",\\"sub-%s\\"]","authn.krateo.io/groups":"dev","authn.krateo.io/strategy":"oidc","authn.krateo.io/username":"%s"}}}' "$1" "$1" "${2:-uid-$1}" "$1" "$1"; }
 # stripped NAME: the Secret is still there, holds its claim and the marker, and the patch removed the certificate and the key (and nothing else)
 stripped(){ python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["claims"].get("krateo-system/"+sys.argv[2]); a=s["metadata"]["annotations"] if s else {}; sys.exit(0 if s and a.get("authn.krateo.io/claim") and a.get("authn.krateo.io/credential-stripped-at") and sorted(s.get("_removed",[]))==["client-certificate-data","client-key-data"] else 1)' "$FAKE_STATE" "$1"; }
 # kept_whole NAME: the Secret is there and nothing was changed on it
@@ -86,7 +88,7 @@ teardown tenant-acme
 check "ledger entry unchanged" '[ "$(ledger acme)" = "2026-01-02T00:00:00Z" ] && ! grep -q "patch configmap" "$FAKE_LOG"'
 
 echo "# 9 reaper: ledger membership by user, and by namespace for older entries"
-state "$(ns tenant-john-doe--30f69670bba2 '{"krateo.io/tenant-username":"john.doe"}' "$(kyv john.doe u1)"),$(ns tenant-old '{}' "$(kyv old u2)"),$(ns tenant-fresh '{}' "$(kyv fresh u3)")" "" \
+state "$(ns tenant-john-doe--30f69670bba2 '{"krateo.io/tenant-username":"john.doe"}' "$(kyv john.doe u1)"),$(ns tenant-old '{}' "$(kyv old u2)"),$(ns tenant-fresh '{}' "$(kyv fresh u3)")" "$(session john.doe u1),$(session old u2),$(session fresh u3)" \
   '{"john.doe":"2026-01-02T00:00:00Z","tenant-old":"2026-01-02T00:00:00Z"}'
 ONESHOT=1 DRY_RUN=1 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; rc=$?
 check "exit 0" '[ $rc = 0 ]'
@@ -97,11 +99,11 @@ check "dry run deletes nothing" '! grep -q "^delete" "$FAKE_LOG"'
 
 echo "# 10 reaper: a machine identity is never a trial, whatever the plan, length or ledger"
 # All namespaces are created 2026-01-01 with a 168h trial default, so every person's trial has expired.
-sa(){ # sa NAME UID STRATEGY -> a clientconfig Secret with authn's strategy annotation
-  printf '"krateo-system/%s":{"metadata":{"name":"%s","namespace":"krateo-system","uid":"%s","annotations":{"authn.krateo.io/strategy":"%s"}}}' "$1" "$1" "$2" "$3"; }
+sa(){ # sa NAME UID STRATEGY [GROUP] -> a clientconfig Secret with authn's strategy annotation, and the groups annotation when given
+  printf '"krateo-system/%s":{"metadata":{"name":"%s","namespace":"krateo-system","uid":"%s","annotations":{"authn.krateo.io/strategy":"%s"%s}}}' "$1" "$1" "$2" "$3" "${4:+,\"authn.krateo.io/groups\":\"$4\"}"; }
 cat > "$FAKE_STATE" <<JSON
 {"namespaces":{$(ns tenant-installer-core-provider '{}' "$(kyv installer-core-provider uid-icp)"),$(ns tenant-cdc-x '{}' "$(kyv cdc-x uid-cdc)"),$(ns tenant-authn '{}' "$(kyv authn uid-authn)"),$(ns tenant-alice '{}' "$(kyv alice uid-alice)"),$(ns tenant-imposter '{}' "$(kyv imposter uid-real)"),$(ns tenant-ghost '{}' "$(kyv ghost uid-ghost)"),$(ns tenant-locked '{}' "$(kyv locked uid-locked)")},
- "claims":{$(sa installer-core-provider-clientconfig uid-icp serviceaccount),$(sa cdc-x-clientconfig uid-cdc serviceaccount),$(sa authn-clientconfig uid-authn self),$(sa alice-clientconfig uid-alice oidc),$(sa imposter-clientconfig uid-other serviceaccount),"krateo-system/locked-clientconfig":{"_error":"Forbidden","metadata":{"name":"locked-clientconfig"}}},
+ "claims":{$(sa installer-core-provider-clientconfig uid-icp serviceaccount),$(sa cdc-x-clientconfig uid-cdc serviceaccount),$(sa authn-clientconfig uid-authn self),$(sa alice-clientconfig uid-alice oidc dev),$(sa imposter-clientconfig uid-other serviceaccount),"krateo-system/locked-clientconfig":{"_error":"Forbidden","metadata":{"name":"locked-clientconfig"}}},
  "configmaps":{"krateo-system/tenant-onboarding":{"metadata":{"name":"tenant-onboarding"},"data":{"default-llm-plan":"trial","trial-duration-hours":"168"}},
                "krateo-system/trial-ledger":{"metadata":{"name":"trial-ledger"},"data":{"tenant-installer-core-provider":"2026-11-15T07:18:59Z"}}},
  "ssk":[]}
@@ -113,12 +115,13 @@ check "serviceaccount in the ledger: kept, entry flagged" 'grep -q "ns/tenant-in
 check "expired serviceaccount trial: kept" 'grep -q "ns/tenant-cdc-x: identity cdc-x is a serviceaccount, not a person" "$WORK/out" && ! grep -q "ns/tenant-cdc-x: EXPIRED" "$WORK/out"'
 check "authn (strategy self): kept" 'grep -q "ns/tenant-authn: identity authn is a self, not a person" "$WORK/out"'
 check "expired person (oidc): still reaped" 'grep -q "ns/tenant-alice: EXPIRED .* -> DRY_RUN" "$WORK/out"'
-check "same-name Secret with another uid: not this identity, trial rules apply" 'grep -q "ns/tenant-imposter: EXPIRED" "$WORK/out"'
-check "no clientconfig (NotFound): trial rules apply" 'grep -q "ns/tenant-ghost: EXPIRED" "$WORK/out"'
+check "same-name Secret with another uid: whose the namespace is cannot be told, so it is reported and kept" 'grep -q "WARN ns/tenant-imposter: EXPIRED .*NOT torn down" "$WORK/out" && ! grep -q "ns/tenant-imposter: .*DRY_RUN (would tear down)" "$WORK/out"'
+check "no clientconfig (NotFound): reported and kept" 'grep -q "WARN ns/tenant-ghost: EXPIRED .*NOT torn down" "$WORK/out" && ! grep -q "ns/tenant-ghost: .*DRY_RUN (would tear down)" "$WORK/out"'
 check "unreadable clientconfig: skipped, never reaped" 'grep -q "ns/tenant-locked: cannot read locked-clientconfig" "$WORK/out" && ! grep -q "ns/tenant-locked: EXPIRED" "$WORK/out"'
 check "person check reads Secret metadata only (jsonpath, never -o json)" 'grep -q "^get secret krateo-system/alice-clientconfig -o jsonpath={.metadata.uid}" "$FAKE_LOG" && ! grep -q "^get secret .* -o json$" "$FAKE_LOG"'
 ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
 check "enforcing pass deletes no machine namespace" '! grep -E -q "delete (namespace|secret).*(installer-core-provider|cdc-x|authn)" "$FAKE_LOG"'
+check "enforcing pass deletes nothing of a tenant whose user is not proven, and does not ledger it" '! grep -E -q "(delete|patch|create) .*(imposter|ghost)" "$FAKE_LOG"'
 check "enforcing pass still tears down the expired person" 'grep -q "delete namespace tenant-alice" "$FAKE_LOG"'
 
 
@@ -145,10 +148,10 @@ errors(){ python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sy
 # tenant-a (trial, owner alice) and tenant-b (standard via tenant-plans, owner bob), both signed up 2026-01-01;
 # tenant-c has no krateo.io/tenant-user label
 credit_state(){ # $1 = tenant-plans data JSON
-  printf '{"namespaces":{%s,%s,%s},"claims":{%s,%s},"configmaps":{"krateo-system/tenant-plans":{"metadata":{"name":"tenant-plans"},"data":%s}},"ssk":[]}' \
+  printf '{"namespaces":{%s,%s,%s},"claims":{%s,%s,%s,%s},"configmaps":{"krateo-system/tenant-plans":{"metadata":{"name":"tenant-plans"},"data":%s}},"ssk":[]}' \
     "$(ns tenant-a '{}' '{"krateo.io/tenant":"true","krateo.io/tenant-user":"alice"}')" "$(ns tenant-b '{}' '{"krateo.io/tenant":"true","krateo.io/tenant-user":"bob"}')" \
     "$(ns tenant-c '{}' '{"krateo.io/tenant":"true"}')" \
-    "$(claim acme-llm-client-key uid-1 -)" "$(claim globex-llm-client-key uid-2 -)" "$1" > "$FAKE_STATE"; : > "$FAKE_LOG"; }
+    "$(claim acme-llm-client-key uid-1 -)" "$(claim globex-llm-client-key uid-2 -)" "$(session alice)" "$(session bob)" "$1" > "$FAKE_STATE"; : > "$FAKE_LOG"; }
 credit(){ # $1 = CREDIT_NOW
   CREDITS_ENABLED=1 CREDIT_NOW="$1" SHOWBACK_URL="http://127.0.0.1:$PORT" SHOWBACK_TOKEN_FILE="$WORK/token" \
     ONESHOT=1 DRY_RUN="${DRYRUN:-0}" bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; }
@@ -274,7 +277,10 @@ ns["tenant-ann"]["metadata"]["annotations"]={"trial.krateo.io/duration-hours":"1
 cms=json.loads(sys.argv[2])
 cms["krateo-system/tenant-onboarding"]={"metadata":{"name":"tenant-onboarding"},"data":{"default-llm-plan":"trial","trial-duration-hours":"168"}}
 cms["krateo-system/tenant-plans"]={"metadata":{"name":"tenant-plans"},"data":json.loads(sys.argv[3])}
-json.dump({"namespaces":ns,"claims":{},"configmaps":cms,"ssk":[]},open(sys.argv[1],"w"))
+# a proven person for each namespace (the user of the label, no trigger): the length alone decides
+claims={"krateo-system/%s-clientconfig" % u:{"metadata":{"name":u+"-clientconfig","namespace":"krateo-system","uid":"uid-"+u,"resourceVersion":"7","annotations":{
+        "authn.krateo.io/claim":json.dumps(["oidc","https://idp","sub-"+u]),"authn.krateo.io/strategy":"oidc","authn.krateo.io/username":u,"authn.krateo.io/groups":"dev"}}} for u in (n[len("tenant-"):] for n in ns)}
+json.dump({"namespaces":ns,"claims":claims,"configmaps":cms,"ssk":[]},open(sys.argv[1],"w"))
 PY
   : > "$FAKE_LOG"; }
 dpass(){ ONESHOT=1 DRY_RUN=1 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; }
@@ -308,24 +314,28 @@ PYX
 astate(){ # $1 namespaces, $2 secret metadata (claims), $3 ledger data JSON
   printf '{"namespaces":{%s},"claims":{%s},"configmaps":{"krateo-system/tenant-onboarding":{"metadata":{"name":"tenant-onboarding"},"data":{"default-llm-plan":"trial","trial-duration-hours":"168"}},"krateo-system/trial-ledger":{"metadata":{"name":"trial-ledger"},"data":%s}},"ssk":[]}' "$1" "$2" "$3" > "$FAKE_STATE"; : > "$FAKE_LOG"; }
 ledger_keys(){ python3 -c 'import json,sys; print(" ".join(sorted(json.load(open(sys.argv[1]))["configmaps"]["krateo-system/trial-ledger"].get("data",{}))))' "$FAKE_STATE"; }
-NSS="$(ns tenant-root '{"krateo.io/tenant-username":"root"}' "$(kyv root uid-root)"),$(ns tenant-multi '{"krateo.io/tenant-username":"multi"}' "$(kyv multi uid-multi)"),$(ns tenant-bob '{"krateo.io/tenant-username":"bob"}' "$(kyv bob uid-bob)"),$(ns tenant-noann '{"krateo.io/tenant-username":"noann"}' "$(kyv noann uid-noann)"),$(ns tenant-gone '{"krateo.io/tenant-username":"gone"}' "$(kyv gone uid-gone)")"
-SECS="$(gsec root-clientconfig uid-root root oidc admins),$(gsec multi-clientconfig uid-multi multi oidc $'tenants\nadmins\nsales'),$(gsec bob-clientconfig uid-bob bob oidc tenants),$(gsec noann-clientconfig uid-noann noann oidc -)"
+NSS="$(ns tenant-root '{"krateo.io/tenant-username":"root"}' "$(kyv root uid-root)"),$(ns tenant-multi '{"krateo.io/tenant-username":"multi"}' "$(kyv multi uid-multi)"),$(ns tenant-bob '{"krateo.io/tenant-username":"bob"}' "$(kyv bob uid-bob)"),$(ns tenant-noann '{"krateo.io/tenant-username":"noann"}' "$(kyv noann uid-noann)"),$(ns tenant-gone '{"krateo.io/tenant-username":"gone"}' "$(kyv gone uid-gone)"),$(ns tenant-empty '{"krateo.io/tenant-username":"empty"}' "$(kyv empty uid-empty)"),$(ns tenant-robot '{"krateo.io/tenant-username":"robot"}' "$(kyv robot uid-robot)")"
+SECS="$(gsec root-clientconfig uid-root root oidc admins),$(gsec multi-clientconfig uid-multi multi oidc $'tenants\nadmins\nsales'),$(gsec bob-clientconfig uid-bob bob oidc tenants),$(gsec noann-clientconfig uid-noann noann oidc -),$(gsec empty-clientconfig uid-empty empty oidc ''),$(gsec robot-clientconfig uid-robot robot serviceaccount -)"
 astate "$NSS" "$SECS" '{}'
 ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 CREDITS_ENABLED=0 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; rc=$?
 check "exit 0" '[ $rc = 0 ]'
 check "expired admin: not torn down, logged as exempt" '! grep -q "tenant-root" "$FAKE_LOG" && grep -q "ns/tenant-root: a platform admin -- exempt" "$WORK/out"'
 check "admin group among several lines: exempt" '! grep -q "tenant-multi" "$FAKE_LOG" && grep -q "ns/tenant-multi: a platform admin" "$WORK/out"'
-check "admin not ledgered (the reaped non-admins are)" '[ "$(ledger_keys)" = "bob gone noann" ]'
+check "admin not ledgered (the reaped non-admin is)" '[ "$(ledger_keys)" = "bob" ]'
 check "control: expired non-admin still reaped" 'grep -q "delete namespace tenant-bob" "$FAKE_LOG" && grep -q "ns/tenant-bob: EXPIRED" "$WORK/out"'
-check "no groups annotation: not an admin, reaped" 'grep -q "delete namespace tenant-noann" "$FAKE_LOG"'
-check "no clientconfig at all (cannot tell): today's behaviour, reaped" 'grep -q "delete namespace tenant-gone" "$FAKE_LOG"'
-check "logs name no user (only the namespace)" '! grep -E "a platform admin" "$WORK/out" | grep -vE "ns/tenant-(root|multi):|trial-ledger:" | grep -q .'
+check "no groups annotation: nothing says that the person is no administrator, kept and reported" '! grep -q "tenant-noann" "$FAKE_LOG" && grep -q "WARN ns/tenant-noann: EXPIRED .*NOT torn down" "$WORK/out"'
+kept_count(){ grep -qF "[reap] pass: $1 expired tenant namespace(s) kept" "$WORK/out"; }
+check "an empty groups annotation: the same, kept and reported" '! grep -q "tenant-empty" "$FAKE_LOG" && grep -q "WARN ns/tenant-empty: EXPIRED .*NOT torn down" "$WORK/out"'
+check "a machine without groups: exempt, not one of the kept ones" '! grep -q "tenant-robot" "$FAKE_LOG" && grep -q "ns/tenant-robot: identity robot is a serviceaccount" "$WORK/out" && ! grep -q "WARN ns/tenant-robot" "$WORK/out"'
+check "the pass counts the kept ones: no groups, empty groups, no Secret" 'kept_count 3'
+check "no clientconfig at all (cannot tell): kept and reported" '! grep -q "tenant-gone" "$FAKE_LOG" && grep -q "WARN ns/tenant-gone: EXPIRED .*NOT torn down" "$WORK/out"'
+check "logs name no user (only the namespace)" '! grep -E "a platform admin -- exempt" "$WORK/out" | grep -vE "ns/tenant-(root|multi):|trial-ledger:" | grep -q .'
 check "the admin check reads annotations by metadata jsonpath" 'grep -q "^get secret krateo-system/root-clientconfig -o jsonpath=" "$FAKE_LOG"'
 
 echo "# 18b an admin already in the ledger is released; every other entry is untouched"
 astate "$NSS" "$SECS" '{"root":"2026-01-02T00:00:00Z","multi":"2026-01-02T00:00:00Z","bob":"2026-01-02T00:00:00Z","stranger":"2026-01-02T00:00:00Z","tenant-root":"2026-01-02T00:00:00Z"}'
 ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 CREDITS_ENABLED=0 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
-check "admin entries removed (user-keyed and namespace-keyed), others kept" '[ "$(ledger_keys)" = "bob gone noann stranger" ]'
+check "admin entries removed (user-keyed and namespace-keyed), others kept" '[ "$(ledger_keys)" = "bob stranger" ]'
 check "removal is logged without a name" 'grep -c "trial-ledger: removed an entry of a platform admin" "$WORK/out" | grep -qx 3'
 check "the admin namespaces are still not torn down" '! grep -qE "delete namespace tenant-(root|multi)" "$FAKE_LOG"'
 check "the ledgered non-admin is still reaped" 'grep -q "delete namespace tenant-bob" "$FAKE_LOG"'
@@ -355,12 +365,107 @@ check "an administrator with /admins in the ledger is released when ADMIN_GROUPS
 astate "$NSS2" "$SECS2" '{}'
 ONESHOT=1 DRY_RUN=0 ADMIN_GROUPS=/admins bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
 check "ADMIN_GROUPS written with a slash matches too" '! grep -qE "tenant-slash" "$FAKE_LOG"'
-mkdir -p "$WORK/mutr"; cp -R "$FILES"/. "$WORK/mutr"; sed -i.bak 's|bool(admin_groups \& {norm(g) for g in ident\[3\]})|bool(admin_groups \& set(ident[3]))|' "$WORK/mutr/trial-reaper.sh"; rm -f "$WORK/mutr/trial-reaper.sh.bak"
+mkdir -p "$WORK/mutr"; cp -R "$FILES"/. "$WORK/mutr"; sed -i.bak 's|bool(admin_groups \& {norm(g) for g in groups})|bool(admin_groups \& set(groups))|' "$WORK/mutr/trial-reaper.sh"; rm -f "$WORK/mutr/trial-reaper.sh.bak"
 cmp -s "$FILES/trial-reaper.sh" "$WORK/mutr/trial-reaper.sh" && ko "reaper mutation changed nothing"
 astate "$NSS2" "$SECS2" '{}'
 ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 CREDITS_ENABLED=0 bash "$WORK/mutr/trial-reaper.sh" > "$WORK/out" 2>&1
 check "mutation: the old comparison (as written) reaps an administrator whose group is /admins (caught)" 'grep -q "delete namespace tenant-slash" "$FAKE_LOG"'
 rm -rf "$WORK/mutr"
+
+echo "# 18d who a tenant is, by both objects a namespace can be generated from (the Secret, the Person); only a proven person is torn down"
+# person USER UID STATE STRATEGY PRINCIPAL GROUPS(newline-separated, "" = none) -> an entry of "people"
+person(){ python3 - "$@" <<'PYX'
+import hashlib,json,sys
+u,uid,state,strat,principal,groups=sys.argv[1:7]
+n="person-"+hashlib.sha256(u.encode()).hexdigest()[:16]
+s={"state":state,"strategy":strat,"principal":principal}
+if groups: s["issuedGroups"]=groups.split("\n")
+print('"authn-people/%s":%s' % (n,json.dumps({"metadata":{"name":n,"namespace":"authn-people","uid":uid},"spec":{"username":u},"status":s})),end="")
+PYX
+}
+kyvp(){ printf '{"krateo.io/tenant":"true","krateo.io/tenant-user":"%s","generate.kyverno.io/trigger-kind":"Person","generate.kyverno.io/trigger-namespace":"authn-people","generate.kyverno.io/trigger-uid":"%s"}' "$1" "$2"; }
+people(){ python3 -c 'import json,sys; p=sys.argv[1]; st=json.load(open(p)); st["people"]=json.loads("{"+sys.argv[2]+"}"); json.dump(st,open(p,"w"))' "$FAKE_STATE" "$1"; }
+usr(){ printf '{"krateo.io/tenant-username":"%s"}' "$1"; }
+who(){ ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 CREDITS_ENABLED=0 PEOPLE_NAMESPACE="${PN-authn-people}" bash "${1:-$FILES}/trial-reaper.sh" > "$WORK/out" 2>&1; }
+gone(){ grep -q "^delete namespace tenant-$1$" "$FAKE_LOG"; }
+untouched(){ ! grep -Eq "^(delete|patch|create|apply) .*[ /-]$1( |-|$)" "$FAKE_LOG" && [ "$(ledger "$1")" = "$2" ]; }
+reported(){ grep -q "WARN ns/tenant-$1: .*NOT torn down" "$WORK/out"; }
+LED='2026-01-02T00:00:00Z'
+
+echo "# 18d1 planted: the label's uid differs (the Secret was recreated), the user is in the ledger"
+D1NS="$(ns tenant-adm "$(usr adm)" "$(kyv adm uid-old-1)"),$(ns tenant-mach "$(usr mach)" "$(kyv mach uid-old-2)"),$(ns tenant-pers "$(usr pers)" "$(kyv pers uid-old-3)"),$(ns tenant-legacy '{}' "$(kyv legacy uid-old-4)")"
+D1SEC="$(gsec adm-clientconfig uid-new-1 adm oidc admins),$(gsec mach-clientconfig uid-new-2 mach serviceaccount -),$(gsec pers-clientconfig uid-new-3 pers oidc dev),$(gsec legacy-clientconfig uid-new-4 legacy oidc dev)"
+d1(){ astate "$D1NS" "$D1SEC" "{\"mach\":\"$LED\",\"pers\":\"$LED\",\"legacy\":\"$LED\"}"; people ""; }
+d1; who
+check "administrator: exempt" 'grep -q "ns/tenant-adm: a platform admin -- exempt" "$WORK/out" && untouched adm ""'
+check "machine in the ledger: kept" 'grep -q "ns/tenant-mach: identity mach is a serviceaccount" "$WORK/out" && untouched mach "$LED"'
+check "control: a person named by the exact username is still torn down" 'gone pers'
+check "a name from the older label alone is no proof (it may be a rewritten one): kept and reported" 'reported legacy && untouched legacy "$LED"'
+check "the pass counts that one and no exempt one" 'kept_count 1'
+astate "$D1NS" "$(gsec adm-clientconfig uid-new-1 adm oidc -),$(gsec pers-clientconfig uid-new-3 pers oidc dev)" '{}'; people ""; who
+check "the uid differs and the Secret lists no groups: an administrator's area is kept and reported" 'reported adm && untouched adm ""'
+check "control: no ledger entry, only expired: the proven person is torn down" 'gone pers && grep -q "ns/tenant-pers: EXPIRED" "$WORK/out"'
+
+echo "# 18d2 planted: the Secret is missing"
+D2NS="$(ns tenant-adm "$(usr adm)" "$(kyv adm uid-1)"),$(ns tenant-mach "$(usr mach)" "$(kyv mach uid-2)"),$(ns tenant-left '{"krateo.io/tenant-username":"left","krateo.io/tenant-retired":"2026-06-01T00:00:00Z"}' "$(kyv left uid-9)"),$(ns tenant-pers "$(usr pers)" "$(kyv pers uid-3)"),$(ns tenant-padm "$(usr padm)" "$(kyvp padm uid-p1)"),$(ns tenant-pmach "$(usr pmach)" "$(kyvp pmach uid-p2)"),$(ns tenant-ppers "$(usr ppers)" "$(kyvp ppers uid-p3)"),$(ns tenant-pblock "$(usr pblock)" "$(kyvp pblock uid-p4)"),$(ns tenant-pnogr "$(usr pnogr)" "$(kyvp pnogr uid-p5)"),$(ns tenant-pres "$(usr pres)" "$(kyvp pres uid-p6)")"
+D2PEO="$(person padm uid-p1 Active oidc human $'dev\n/admins'),$(person pmach uid-p2 Active oidc service dev),$(person ppers uid-p3 Active oidc human dev),$(person pblock uid-p4 Blocked oidc human ''),$(person pnogr uid-p5 Active oidc human ''),$(person pres uid-p6 Reserved '' '' '')"
+D2LED="{\"adm\":\"$LED\",\"mach\":\"$LED\",\"left\":\"$LED\",\"pers\":\"$LED\",\"pmach\":\"$LED\",\"ppers\":\"$LED\",\"pblock\":\"$LED\",\"pnogr\":\"$LED\",\"pres\":\"$LED\"}"
+d2(){ astate "$D2NS" "" "$D2LED"; people "$D2PEO"; }
+d2; who
+check "no Secret, no Person: an administrator and a person look the same, both kept and reported" 'reported adm && reported pers && untouched adm "$LED" && untouched pers "$LED"'
+check "the same for a machine, and for a user marked as retired: kept and reported" 'reported mach && reported left && untouched mach "$LED" && untouched left "$LED"'
+check "the Person proves an administrator (group with the full path): exempt" 'grep -q "ns/tenant-padm: a platform admin -- exempt" "$WORK/out" && untouched padm ""'
+check "the Person proves a machine: kept" 'grep -q "ns/tenant-pmach: identity pmach is a service, not a person" "$WORK/out" && untouched pmach "$LED"'
+check "control: the Person proves a person who is no administrator: torn down" 'gone ppers'
+check "a blocked Person holds no groups: cannot tell, kept and reported" 'reported pblock && untouched pblock "$LED"'
+check "a Person without groups: cannot tell, kept and reported" 'reported pnogr && untouched pnogr "$LED"'
+check "a reserved name: cannot tell, kept and reported" 'reported pres && untouched pres "$LED"'
+
+echo "# 18d3 planted: both (the label's uid differs and the Secret is missing or another user's), trigger Person"
+D3NS="$(ns tenant-adm "$(usr adm)" "$(kyvp adm uid-old-1)"),$(ns tenant-pers "$(usr pers)" "$(kyvp pers uid-old-2)"),$(ns tenant-none "$(usr none)" "$(kyvp none uid-old-3)"),$(ns tenant-johndoe '{}' "$(kyvp johndoe uid-old-4)"),$(ns tenant-sadm "$(usr sadm)" "$(kyvp sadm uid-p5)"),$(ns tenant-spers "$(usr spers)" "$(kyvp spers uid-p6)")"
+D3PEO="$(person adm uid-new-1 Active oidc human admins),$(person pers uid-new-2 Active oidc human dev),$(person johndoe uid-new-4 Active oidc human dev),$(person spers uid-p6 Active oidc human '')"
+D3SEC="$(gsec sadm-clientconfig uid-s5 sadm oidc admins),$(gsec spers-clientconfig uid-s6 spers oidc dev)"
+d3(){ astate "$D3NS" "$D3SEC" "{\"pers\":\"$LED\",\"none\":\"$LED\",\"johndoe\":\"$LED\",\"spers\":\"$LED\"}"; people "$D3PEO"; }
+d3; who
+check "a recreated Person still proves the administrator" 'grep -q "ns/tenant-adm: a platform admin -- exempt" "$WORK/out" && untouched adm ""'
+check "control: a recreated Person still proves the person: torn down" 'gone pers'
+check "nothing left to read: kept and reported" 'reported none && untouched none "$LED"'
+check "another user's Person under a rewritten name is no proof: kept and reported" 'reported johndoe && untouched johndoe "$LED"'
+check "generated from the Person, the Secret alone proves the administrator" 'grep -q "ns/tenant-sadm: a platform admin -- exempt" "$WORK/out" && untouched sadm ""'
+check "control: generated from the Person, the Secret alone proves the person: torn down, session gone (it holds no name claim)" 'gone spers && grep -q "deleted spers-clientconfig" "$WORK/out"'
+
+echo "# 18d4 a record that cannot be read, a record that does not say how the user signed in, and the ledger"
+astate "$(ns tenant-pers "$(usr pers)" "$(kyv pers uid-3)")" "$(gsec pers-clientconfig uid-3 pers oidc dev)" "{\"pers\":\"$LED\"}"; who
+check "the Person kind is not installed although it is configured: skipped this pass, nothing torn down" 'grep -q "ns/tenant-pers: cannot read" "$WORK/out" && untouched pers "$LED"'
+PN="" who
+check "control: the same with no people namespace configured: the Secret proves the person" 'gone pers'
+astate "$(ns tenant-unk "$(usr unk)" "$(kyv unk uid-1)"),$(ns tenant-nostrat "$(usr nostrat)" "$(kyv nostrat uid-2)"),$(ns tenant-other "$(usr other)" "$(kyv other uid-3)")" \
+  "$(gsec unk-clientconfig uid-1 unk unknown dev),$(claim nostrat-clientconfig uid-2 nostrat),$(gsec other-clientconfig uid-3 somebody oidc dev)" "{\"unk\":\"$LED\",\"nostrat\":\"$LED\",\"other\":\"$LED\"}"; PN="" who
+check "sign-in method unknown, absent, or a Secret that names somebody else: kept and reported" 'reported unk && reported nostrat && reported other && ! grep -q "^delete" "$FAKE_LOG"'
+astate "$(ns tenant-hand '{"trial.krateo.io/duration-hours":"1"}' '{}'),$(ns tenant-plain '{}' '{}')" "" '{}'; PN="" who
+check "a namespace without a user ends by its own duration annotation only" 'gone hand && ! gone plain && grep -q "WARN ns/tenant-plain: EXPIRED .*NOT torn down" "$WORK/out"'
+d3; python3 - "$FAKE_STATE" <<'PYX'
+import json,sys
+p=sys.argv[1]; st=json.load(open(p)); st["configmaps"]["krateo-system/trial-ledger"]["data"]={"adm":"2026-01-02T00:00:00Z","pers":"2026-01-02T00:00:00Z"}; json.dump(st,open(p,"w"))
+PYX
+who
+check "an administrator proven by the Person alone is released from the ledger, a person is not" '[ -z "$(ledger adm)" ] && [ "$(ledger pers)" = "$LED" ]'
+
+echo "# 18d5 mutations: each broken copy must do the harm the checks above look for"
+whomut(){ rm -rf "$WORK/mutw"; cp -R "$FILES" "$WORK/mutw"; python3 - "$WORK/mutw/trial-reaper.sh" "$1" "$2" <<'PYX' || { ko "mutation '$1' does not apply exactly once"; return 1; }
+import sys
+p,a,b=sys.argv[1:4]; s=open(p).read()
+if s.count(a)!=1: sys.exit(1)
+open(p,"w").write(s.replace(a,b))
+PYX
+}
+whomut '    if not person:' '    if False:' && { d2; who "$WORK/mutw"; check "mutation: tearing down without proof ends the administrator whose Secret is missing (caught)" 'gone adm'; }
+whomut ' or (uname==user and (exact or not trig))' '' && { d1; who "$WORK/mutw"; check "mutation: the uid alone no longer recognises the administrator and the machine (caught)" '! grep -q "ns/tenant-adm: a platform admin" "$WORK/out" && ! grep -q "identity mach is" "$WORK/out"'; }
+whomut 'return None,False,False' 'pass' && { astate "$(ns tenant-pers "$(usr pers)" "$(kyv pers uid-3)")" "$(gsec pers-clientconfig uid-3 pers oidc dev)" "{\"pers\":\"$LED\"}"; who "$WORK/mutw"; check "mutation: an unreadable Person taken for none tears down (caught)" 'gone pers'; }
+whomut ' and bool(groups)' '' && { astate "$D1NS" "$(gsec adm-clientconfig uid-new-1 adm oidc -)" '{}'; people ""; who "$WORK/mutw"; check "mutation: a Secret without groups taken for a person who is no administrator (caught)" 'gone adm'; }
+whomut ' and 0<len(groups)<256' '' && { d2; who "$WORK/mutw"; check "mutation: a Person without groups taken for a person who is no administrator (caught)" 'gone pnogr'; }
+whomut '((trig!="" and uid==trig) or exact)' 'True' && { d3; who "$WORK/mutw"; check "mutation: a rewritten name taken for the exact one tears down (caught)" 'gone johndoe'; }
+rm -rf "$WORK/mutw"
 
 echo "# 19 preview (TRIAL_PREVIEW_HOURS / TRIAL_PREVIEW_PLAN): a read-only pass for a length that is not configured yet"
 # dstate: tenant-onboarding says trial/168; tenant-recent is 2h old, the others were created 2026-01-01.

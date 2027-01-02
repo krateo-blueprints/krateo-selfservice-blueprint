@@ -102,7 +102,7 @@ kind: ResourceQuota
 metadata:
   name: tenant-quota
   annotations:
-    krateo.io/etcd-surge: 'a: not counted (no Helm release Secret); b: not counted (no Helm release Secret); child1: cpu 1000m read, 1000m granted; memory 134217728 read, 134217728 granted; child2: cpu 1000m read, 1000m granted; memory 134217728 read, 134217728 granted'
+    krateo.io/etcd-surge: 'a: not counted (no Vcluster composition); b: not counted (no Vcluster composition); child1: cpu 1000m read, 1000m granted; memory 134217728 read, 134217728 granted; child2: cpu 1000m read, 1000m granted; memory 134217728 read, 134217728 granted'
   namespace: tenant-mixed
 spec:
   hard:
