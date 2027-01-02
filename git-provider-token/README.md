@@ -12,6 +12,7 @@ selfservice-krateo then copies the token into each tenant child as the Secret `g
 | GithubAccessToken `<tokenSecretName>-generator` | The generator: App ID, installation ID, the key Secret, and the permissions: `administration: write`, `metadata: read` while the tenant store is on; with `tenantStore.enabled: false` exactly the ones you name (see Values). |
 | ExternalSecret `<tokenSecretName>` | Mints the token every 50 minutes (GitHub tokens last 60) into Secret `<tokenSecretName>`, key `token`. |
 | ServiceAccount, Role, RoleBinding `<tokenSecretName>-reader` | The Role grants `get` on the one Secret `<tokenSecretName>` (by `resourceNames`) and nothing else. It cannot read the private key Secret. |
+| Role, RoleBinding `<tokenSecretName>-reader-token` | Grants External Secrets a token for the store's own account: `create` on `serviceaccounts/token` for `<tokenSecretName>-reader` alone, bound to External Secrets' controller (`externalSecretsController`). |
 | ClusterSecretStore `<tokenStoreName>` | Kubernetes provider reading this namespace as that ServiceAccount. `conditions` allow only namespaces labelled `krateo.io/tenant=true`. |
 
 Why not a ClusterGenerator: ESO reads a generator's private key Secret from the namespace of the ExternalSecret that references it, and a ClusterGenerator has no namespace restriction. Serving tenants that way would mean copying the long-lived key into every tenant namespace.
@@ -59,6 +60,7 @@ additionalTokens:
 | `tokenStoreName` | Name of the ClusterSecretStore tenants read through. Required only with `tenantStore.enabled: true`; with `false` no store is rendered and the value is not needed. |
 
 Optional:
+- `externalSecretsController.name`, `.namespace` (default `external-secrets` in `krateo-system`, where the platform installer puts External Secrets): the ServiceAccount its controller runs as. Installed another way it is usually `external-secrets` in the namespace `external-secrets`. It works with either setting of External Secrets' chart value `rbac.serviceAccountTokenCreate`; with `false`, a wrong account here keeps the store from being Ready.
 - `tenantStore.enabled` (default `true`; `false` renders no store, Role or RoleBinding, for a parent-only token that is never served to tenants).
 - `permissions` (accepted: `administration: write`, `metadata: read`, `repository_custom_properties: write`; and only with `tenantStore.enabled: false`: `organization_custom_properties: admin`, `contents: write`, `pull_requests: write`, `workflows: write`).
   - **`tenantStore.enabled: true`:** the defaults `administration: write` and `metadata: read` apply, and what you set is laid over them.

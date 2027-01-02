@@ -317,6 +317,9 @@ spec:
     keep: 28
     maxAgeHours: 6
     schedule: ''
+  externalSecretsController:
+    name: external-secrets
+    namespace: krateo-system
   logShipper:
     compositionVersion: v0-1-43
   vcluster:

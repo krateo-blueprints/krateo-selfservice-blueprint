@@ -1,0 +1,53 @@
+name: store-accounts-kind
+
+# hack/kind-store-accounts.sh: the stores of the log shipper (chart/), git-connection and restore-check on a disposable kind cluster that the
+# script creates and deletes itself, with the real External Secrets and its chart value rbac.serviceAccountTokenCreate off. Each store signs in
+# with its own account, for which its chart grants External Secrets a token; without that Role the store is not Ready. The script's header says
+# what is real and what is a stand-in. A separate workflow rather than a lint job: it needs the network and images.
+on:
+  pull_request:
+    paths:
+      - "chart/templates/log-shipper.yaml"
+      - "chart/templates/_log-shipper.tpl"
+      - "git-connection/**"
+      - "restore-check/templates/secretstore.yaml"
+      - "restore-check/values.yaml"
+      - "hack/kind-store-accounts.sh"
+      - ".github/workflows/store-accounts-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels that pull request's older in-progress runs of this workflow. Every other run has its own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  store-accounts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        external-secrets: ["2.15.0", "3.0.0"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: The stores' accounts and their token Roles (hack/kind-store-accounts.sh)
+        env:
+          ESO_CHART_VERSION: ${{ matrix.external-secrets }}
+        run: bash hack/kind-store-accounts.sh

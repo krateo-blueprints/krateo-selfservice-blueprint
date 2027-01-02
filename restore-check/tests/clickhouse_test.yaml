@@ -263,7 +263,7 @@ tests:
     template: templates/secretstore.yaml
     set: {scratchStore: {enabled: true, name: reader-store, remoteNamespace: platform-secrets}}
     asserts:
-      - hasDocuments: {count: 2}
+      - hasDocuments: {count: 4}
       - equal: {path: kind, value: ServiceAccount}
         documentIndex: 0
       - equal: {path: metadata.namespace, value: restore-check-scratch}
@@ -280,6 +280,37 @@ tests:
         documentIndex: 1
       - equal: {path: spec.provider.kubernetes.auth.serviceAccount.name, value: reader-store}
         documentIndex: 1
+  - it: External Secrets' controller may ask for a token of the store's own account, and of no other
+    template: templates/secretstore.yaml
+    set: {scratchStore: {enabled: true, name: own-store, remoteNamespace: platform-secrets}}
+    asserts:
+      - equal: {path: kind, value: Role}
+        documentIndex: 2
+      - equal: {path: metadata.name, value: own-store-token}
+        documentIndex: 2
+      - equal: {path: metadata.namespace, value: restore-check-scratch}
+        documentIndex: 2
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [serviceaccounts/token], resourceNames: [own-store], verbs: [create]}]}
+        documentIndex: 2
+      - equal: {path: kind, value: RoleBinding}
+        documentIndex: 3
+      - equal: {path: metadata.namespace, value: restore-check-scratch}
+        documentIndex: 3
+      - equal: {path: roleRef, value: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: own-store-token}}
+        documentIndex: 3
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: external-secrets, namespace: krateo-system}]}
+        documentIndex: 3
+  - it: the controller's account is a value
+    template: templates/secretstore.yaml
+    set: {scratchStore: {enabled: true, remoteNamespace: platform-secrets}, externalSecretsController: {name: eso, namespace: external-secrets}}
+    asserts:
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: eso, namespace: external-secrets}]}
+        documentIndex: 3
+  - it: an empty controller name is refused
+    template: templates/secretstore.yaml
+    set: {scratchStore: {enabled: true, remoteNamespace: platform-secrets}, externalSecretsController: {name: ""}}
+    asserts:
+      - failedTemplate: {errorPattern: externalSecretsController}
   - it: scratchStore without a remote namespace is refused
     template: templates/validate.yaml
     set: {scratchStore: {enabled: true}}

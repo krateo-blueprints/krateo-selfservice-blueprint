@@ -29,6 +29,12 @@ etcdSnapshots:
 logShipper:
   compositionVersion: v0-1-43
 
+# The ServiceAccount External Secrets' controller runs as on the main platform. The log shipper's store has an account of its own, and the
+# controller is granted a token for that account alone. The default is where the platform installer puts External Secrets.
+externalSecretsController:
+  name: external-secrets
+  namespace: krateo-system
+
 # ---------------------------------------------------------------------------
 # vcluster virtual cluster (STATIC substrate; loft/vcluster 0.37, syncer mode)
 # ---------------------------------------------------------------------------

@@ -31,6 +31,7 @@ tests:
       - equal: {path: spec.childKrateo.exposure.edgeType, value: Gateway}
       - equal: {path: spec.childKrateo.serviceDesk.platform.baseUrl, value: ""}
       - equal: {path: spec.childKrateo.agents.registryPull.username, value: krateo}
+      - equal: {path: spec.externalSecretsController, value: {name: external-secrets, namespace: krateo-system}}
       - equal: {path: spec.etcdSnapshots.keep, value: 28}
       - equal: {path: spec.etcdSnapshots.maxAgeHours, value: 6}
       - equal: {path: spec.etcdSnapshots.alertAfterHours, value: 8}

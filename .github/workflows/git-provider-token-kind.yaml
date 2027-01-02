@@ -12,6 +12,7 @@ on:
       - "chart/templates/vcluster.yaml"
       - "hack/kind-git-provider-token.sh"
       - "hack/kind-git-provider-token-null.sh"
+      - "hack/kind-git-provider-token-account.sh"
       - "hack/kind-git-server-host.sh"
       - "hack/lib-git-server-host.sh"
       - "chart/templates/_helpers.tpl"
@@ -57,3 +58,32 @@ jobs:
 
       - name: The token's Secret names the server it is for; a host change reaches a platform without a control-plane restart (hack/kind-git-server-host.sh)
         run: bash hack/kind-git-server-host.sh
+
+  # The token Role of the store's own account, with both settings of External Secrets' rbac.serviceAccountTokenCreate, from the published
+  # chart to this one and back (hack/kind-git-provider-token-account.sh).
+  account-token:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        external-secrets: ["2.15.0", "3.0.0"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: The store's account and its token Role (hack/kind-git-provider-token-account.sh)
+        env:
+          ESO_CHART_VERSION: ${{ matrix.external-secrets }}
+        run: bash hack/kind-git-provider-token-account.sh

@@ -20,6 +20,7 @@ In krateo-tenant-logs (the platform's shared shipper namespace):
   - ServiceAccount, SecretStore (External Secrets Operator, Kubernetes provider, remoteNamespace =
     the host namespace) and ExternalSecret: the child's Secret chlog-writer, key password, is copied
     into the Secret the shipper mounts. The credential is never rendered by this chart.
+  - Role + RoleBinding   External Secrets' controller may ask for a token of that reader ServiceAccount, and of no other.
   - OtelCollectorDaemonset (composition.krateo.io), named <owner>-<child> (<n>): the shipper.
 
 The child's Secret chlog-writer (krateo-observability, in the child's krateo-system) reaches the host as
@@ -165,4 +166,31 @@ subjects:
   - kind: ServiceAccount
     name: {{ $s.serviceAccount }}
     namespace: {{ $s.shipperNamespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $s.reader }}-token
+  namespace: {{ $s.shipperNamespace }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: [{{ $s.reader | quote }}]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $s.reader }}-token
+  namespace: {{ $s.shipperNamespace }}
+  labels: {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $s.reader }}-token
+subjects:
+  - kind: ServiceAccount
+    name: {{ $s.controllerName | quote }}
+    namespace: {{ $s.controllerNamespace | quote }}
 {{- end }}

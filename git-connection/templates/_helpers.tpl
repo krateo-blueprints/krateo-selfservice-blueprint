@@ -44,6 +44,15 @@ only ever read as "not proven": it never takes away what the record says exists.
 {{- if and $app.serverHost (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" ($app.serverHost | toString))) -}}
 {{-   fail "key serverHost of the ConfigMap git-connection-platform must be one bare host name in lower case, for example git.example.org: no scheme, port, path, list or wildcard. Leave it out for github.com. Nothing is changed until it is corrected." -}}
 {{- end -}}
+{{/*  External Secrets' controller: the two keys are optional, the defaults are where the platform installer puts it. */}}
+{{- $controller := dict "name" ($app.externalSecretsControllerName | default "external-secrets" | toString) "namespace" ($app.externalSecretsControllerNamespace | default "krateo-system" | toString) -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $controller.name) -}}
+{{-   fail "key externalSecretsControllerName of the ConfigMap git-connection-platform must be one name in lower case: the name of the ServiceAccount External Secrets' controller runs as. Nothing is changed until it is corrected." -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $controller.namespace) -}}
+{{-   fail "key externalSecretsControllerNamespace of the ConfigMap git-connection-platform must be one name in lower case: the namespace of the ServiceAccount External Secrets' controller runs as. Nothing is changed until it is corrected." -}}
+{{- end -}}
+{{- $_ := set $s "controller" $controller -}}
 {{- $nsObj := lookup "v1" "Namespace" "" $cn -}}
 {{- $uid := ((($nsObj | default dict).metadata | default dict).uid) | default "" -}}
 {{- if not $cn -}}

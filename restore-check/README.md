@@ -252,6 +252,8 @@ never in an argument.
 - **Nothing outside the scratch namespace is written.** The chart renders no ClusterRole. Its two Roles (the job's and the sweeper's) are in
   the scratch namespace, plus one read-only Role (`get` on the one Cluster, for its image) in the source namespace; the job creates and deletes only `clusters.postgresql.cnpg.io` and `objectstores.barmancloud.cnpg.io` there. The
   script has two `kubectl` call sites: one pins the scratch namespace, the other can only `get` in the source namespace. The kind test proves it with impersonated access reviews.
+- With `scratchStore.enabled` the chart also makes a Role and RoleBinding `<scratchStore.name>-token` in the scratch namespace: External Secrets' controller
+  (`externalSecretsController`, default `external-secrets` in `krateo-system`) gets a token for the store's own account, and for no other.
 - Cleanup always runs (on success, failure, SIGTERM). A stuck finalizer is never removed by the job: it prints
   `restore-check-cleanup ... result=failed`, and the sweeper retries.
 - The sweeper (hourly) deletes the ObjectStores and Clusters in the scratch namespace that carry the label `restore-check.krateo.io/run`,

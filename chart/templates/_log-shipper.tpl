@@ -82,6 +82,10 @@ Used by log-shipper.yaml and networkpolicy.yaml.
 {{-   $comp := printf "%s-%s" (trimSuffix "-" (trunc 28 (printf "%s-%s" $owner $cluster))) (substr 0 10 (sha256sum (printf "%s/%s" $owner $cluster))) -}}
 {{-   $alias := printf "%s-log-clickhouse" $cluster -}}
 {{-   $hostSecret := include "selfservice-krateo.hostName" (dict "name" "chlog-writer" "namespace" "krateo-system" "cluster" $cluster) -}}
+{{/* External Secrets' controller, read from the profile itself: no composition may name it. A profile written before the key existed lacks the default here. */}}
+{{-   $eso := (include "selfservice-krateo.profileSpec" . | fromJson).externalSecretsController | default dict }}
+controllerName: {{ $eso.name | default "external-secrets" | quote }}
+controllerNamespace: {{ $eso.namespace | default "krateo-system" | quote }}
 shipperNamespace: {{ $shipperNs | quote }}
 tenantNamespace: {{ $ns | quote }}
 cluster: {{ $cluster | quote }}

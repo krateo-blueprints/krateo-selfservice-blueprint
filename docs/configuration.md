@@ -457,6 +457,7 @@ the objects rendered: [per-tenant log shipper](log-shipper.md).
 | Value | Default | Meaning |
 |---|---|---|
 | `logShipper.compositionVersion` | `v0-1-43` | served version of the `OtelCollectorDaemonset` composition (`composition.krateo.io/<version>`) the shipper is created from. Platform-wide: part of the `ChildPlatformProfile`. |
+| `externalSecretsController.name`, `.namespace` | `external-secrets`, `krateo-system` | the ServiceAccount External Secrets' controller runs as on the main platform. It is granted a token for the log shipper's reader account, and for no other. Platform-wide: part of the `ChildPlatformProfile`. |
 
 ## Child access
 

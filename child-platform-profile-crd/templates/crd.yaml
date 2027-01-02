@@ -86,6 +86,25 @@
                       }
                     }
                   },
+                  "externalSecretsController": {
+                    "type": "object",
+                    "title": "External Secrets' controller",
+                    "description": "The ServiceAccount External Secrets' controller runs as on the main platform. The log shipper's store has an account of its own, and the controller is granted a token for that account alone.",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+                        "maxLength": 253,
+                        "description": "Name of the controller's ServiceAccount. Default external-secrets."
+                      },
+                      "namespace": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                        "maxLength": 63,
+                        "description": "Namespace of the controller's ServiceAccount. Default krateo-system."
+                      }
+                    }
+                  },
                   "nameOverride": {
                     "type": "string",
                     "description": "Overrides the chart name in resource labels."

@@ -232,6 +232,11 @@ scratchStore:
   enabled: false
   name: reader-store
   remoteNamespace: ""
+# The ServiceAccount External Secrets' controller runs as. With scratchStore.enabled the chart grants it a token for the store's own account
+# (scratchStore.name) alone. The default is where the platform installer puts External Secrets; set it where it runs elsewhere.
+externalSecretsController:
+  name: external-secrets
+  namespace: krateo-system
 
 # Network isolation of the throwaway pods (scratch namespace). Needs a CNI that enforces NetworkPolicy.
 # - ClickHouse sets (audit, billing): no ingress, egress only to DNS and to the store's port(s). With allowPrivate false the store must be on

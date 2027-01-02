@@ -18,6 +18,8 @@ EXCEPT = {
     ("log-shipper.yaml", "ServiceAccount", "{{ $s.shipperNamespace }}"): "removed by their controller",
     ("log-shipper.yaml", "SecretStore", "{{ $s.shipperNamespace }}"): "removed by their controller",
     ("log-shipper.yaml", "ExternalSecret", "{{ $s.shipperNamespace }}"): "removed by their controller",
+    ("log-shipper.yaml", "Role", "{{ $s.shipperNamespace }}"): "removed by their controller",
+    ("log-shipper.yaml", "RoleBinding", "{{ $s.shipperNamespace }}"): "removed by their controller",
     ("log-shipper.yaml", "OtelCollectorDaemonset", "{{ $s.shipperNamespace }}"): "removed by their controller",
     ("vcluster.yaml", "ConfigMap", "%s"): "text of a manifest applied in the child cluster",
     ("vcluster.yaml", "Namespace", None): "text of a manifest applied in the child cluster",
