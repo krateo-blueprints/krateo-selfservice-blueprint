@@ -5,6 +5,15 @@ vclusterCompositionVersion: v0-37-9
 # The inner namespace of the child whose pods' app.kubernetes.io/version labels become status.childPlatform.versions
 # (the namespace the child installer installs the platform components into).
 platformNamespace: krateo-system
+# The customer platform's own namespaces, used only while the platform has no rules between tenants: status.tenantSeparation.wouldBeTenants then names every
+# other namespace. With the rules, the list is read from the rule itself. hack/check-platform-namespaces-drift.sh compares it with the two other lists.
+platformNamespaces:
+  - krateo-system
+  - kube-system
+  - kyverno
+  - cert-manager
+  - krateo-incident-checks
+  - krateo-incident-records
 # Child access (docs/child-access.md). On, the RESTAction gains the childAccess stage that status.childAccess is projected from. Off (default): the action is exactly what it was. Set together with the ChildPlatformProfile childAccess switch.
 childAccess:
   enabled: false

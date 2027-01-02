@@ -1,0 +1,30 @@
+{{- $asked := include "tenant.services" . | fromJson -}}
+{{- $members := include "tenant.members" . | fromJson -}}
+{{- $open := list -}}
+{{- with len $members.waiting -}}
+{{- $open = append $open (printf "waiting for first sign-in: %d %s" . (ternary "person" "people" (eq . 1))) -}}
+{{- end -}}
+{{- with len $members.closed -}}
+{{- $open = append $open (printf "access closed: %d %s" . (ternary "person" "people" (eq . 1))) -}}
+{{- end -}}
+{{- range $asked.notOffered -}}
+{{- if has . $asked.adminsOnly -}}
+{{- $open = append $open (printf "%s: %s" . (include "tenant.adminsOnly" $)) -}}
+{{- else -}}
+{{- $open = append $open (printf "%s: not offered, no blueprint of that name is registered in krateo-catalog" .) -}}
+{{- end -}}
+{{- end -}}
+# A small report for whoever reads the team's own record (a platform that shows reports puts it in the record's status). People are counted, never
+# named: more people may read the record than the ConfigMap team-members. It informs; nothing is allowed or refused because of it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-team-report
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+    krateo.io/composition-report: team
+data:
+  state: {{ ternary "incomplete" "complete" (gt (len $open) 0) }}
+  message: {{ ternary "Part of the form has no effect yet. The ConfigMap team-members in the team's namespace has the names." "" (gt (len $open) 0) | quote }}
+  notHeld: {{ join "\n" $open | quote }}

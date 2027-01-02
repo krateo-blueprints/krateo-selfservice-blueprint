@@ -17,6 +17,15 @@
       "default": "krateo-system",
       "description": "Inner namespace of the child whose pods' versions are reported in status.childPlatform.versions."
     },
+    "platformNamespaces": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+      },
+      "description": "The customer platform's own namespaces. While a platform has no rules between tenants, status.tenantSeparation.wouldBeTenants names the others."
+    },
     "vclusterCompositionVersion": {
       "type": "string",
       "pattern": "^v[0-9]+-[0-9]+-[0-9]+$",

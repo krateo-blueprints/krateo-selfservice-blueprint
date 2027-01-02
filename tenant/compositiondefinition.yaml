@@ -1,0 +1,10 @@
+# Registers this blueprint: core-provider pulls the chart, generates the CRD from values.schema.json and serves the Kind Tenant.
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+metadata:
+  name: tenant
+  namespace: krateo-system
+spec:
+  chart:
+    url: oci://ghcr.io/krateo-blueprints/charts/tenant
+    version: CHART_VERSION

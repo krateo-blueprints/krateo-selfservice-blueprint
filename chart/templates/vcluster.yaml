@@ -702,9 +702,10 @@ GONE under vcluster's syncer.
 {{-   $serviceDeskFeature = printf "%s\n  tenantOnboarding: true" $serviceDeskFeature -}}
 {{-   $serviceDeskOwned = printf "%s\n  - tenantOnboarding" $serviceDeskOwned -}}
 {{-   $tenancyValues = printf "\n  tenant-onboarding:\n    tenantGroups: %s%s" ($parentSSO.tenantClaimGroups | toJson) (ternary (printf "\n    tenantRole:\n      compositionResources: %s" ($parentSSO.tenantCompositions | toJson)) "" (not (empty $parentSSO.tenantCompositions))) -}}
-{{- /* What a tenant reads in its own portal: the shell (floor under every page), the compositions page and the dashboard, which filter per person. Arrays replace wholesale in a
-       merge patch, so the pages keep the groups their chart presets (admins and devs in compositions-page and dashboard-page 1.8.313, the version installer 0.3.978 pins; read from the published charts) and add the tenant group. Other pages are for administrators' groups and are not listed. */ -}}
-{{-   $tenancyValues = printf "%s\n  portal:\n    readerGroups: %s\n  compositions-page:\n    readerGroups: %s\n  dashboard-page:\n    readerGroups: %s" $tenancyValues ($parentSSO.tenantClaimGroups | toJson) (concat (list "admins" "devs") $parentSSO.tenantClaimGroups | toJson) (concat (list "admins" "devs") $parentSSO.tenantClaimGroups | toJson) -}}
+{{- /* What a tenant reads in its own portal: the shell (floor under every page), the compositions page, the dashboard and the blueprints page. The first two filter per person, and the
+       create form offers a person only the namespaces where that person may create; the blueprint records aren't filtered. Arrays replace wholesale in a
+       merge patch, so the pages keep the groups their chart presets (admins and devs in compositions-page, dashboard-page and blueprints-page 1.8.313, the version installer 0.3.978 pins; read from the published charts) and add the tenant group. Other pages are for administrators' groups and are not listed. */ -}}
+{{-   $tenancyValues = printf "%s\n  portal:\n    readerGroups: %s\n  compositions-page:\n    readerGroups: %s\n  dashboard-page:\n    readerGroups: %s\n  blueprints-page:\n    readerGroups: %s" $tenancyValues ($parentSSO.tenantClaimGroups | toJson) (concat (list "admins" "devs") $parentSSO.tenantClaimGroups | toJson) (concat (list "admins" "devs") $parentSSO.tenantClaimGroups | toJson) (concat (list "admins" "devs") $parentSSO.tenantClaimGroups | toJson) -}}
 {{- /* Several tenants need the child's authn to name each person's session Secret after the exact username and to write the marks that tenant-onboarding looks for (authn
        chart exactUsernames, default false); without it nobody in the tenant group would get a namespace. It goes into the authn block above when that block exists
        (a second authn: key would silently replace it), else here. It is never written false: switching the key off does not turn exact names off, because a
@@ -1909,6 +1910,10 @@ adminTokenSecret:
 {{- $toHostPods := $toHost.pods | default dict -}}
 {{- $_ := set $toHostPods "useSecretsForSATokens" true -}}
 {{- $_ := set $toHost "pods" $toHostPods -}}
+{{- /* While the rules between the tenants stand without the key, network rules written inside the platform are not synced (selfservice-krateo.tenantPolicy). */ -}}
+{{- if ($toHost.networkPolicies | default dict).enabled -}}
+{{-   if (include "selfservice-krateo.tenantPolicy" . | fromJson).syncOff -}}{{- $_ := set $toHost "networkPolicies" (dict "enabled" false) -}}{{- end -}}
+{{- end -}}
 {{- $_ := set $sync "toHost" $toHost -}}
 {{- $_ := set $spec "sync" $sync -}}
 {{/* Trusted tenants see their OWN pool's real nodes (2026-11-16). A DaemonSet in the child

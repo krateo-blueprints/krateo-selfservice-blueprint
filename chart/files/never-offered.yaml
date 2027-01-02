@@ -1,0 +1,61 @@
+# Kinds the platform key child-tenancy-compositions may not name: only the platform's administrators order them. The same list as the tenant chart's
+# files/never-offered.yaml, where a change starts; tenant/tests/check_refused_kinds.py fails when the two differ.
+
+# the platform's own
+- selfservicekrateoes
+- selfservicekrateos
+- selfservicekrateo
+- tenants
+- vclusters
+- installers
+- compositiondefinitions
+
+# accounts
+- krateoauthbasics
+- krateoauthbasic
+
+# OpenStack and its components
+- openstacks
+- openstacknetworks
+- openstackvolumes
+- aodhs
+- barbicans
+- blazars
+- ceilometers
+- cinders
+- cloudkitties
+- cyborgs
+- designates
+- freezers
+- glances
+- gnocchis
+- heats
+- horizons
+- ironics
+- keystones
+- libvirts
+- magna
+- magnums
+- manila
+- manilas
+- mariadbs
+- masakaris
+- memcacheds
+- mistrals
+- neutrons
+- nova
+- novas
+- octavia
+- octavias
+- openstackmonitorings
+- openvswitches
+- placements
+- powerdns
+- rabbitmqs
+- redis
+- skylines
+- swifts
+- tackers
+- troves
+- watchers
+- zaqars

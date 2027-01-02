@@ -1,0 +1,148 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Team",
+  "description": "A team: its own namespace with a quota, its members, and the services they may create there.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "team"
+  ],
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Injected by Krateo at install. Not set by hand."
+    },
+    "team": {
+      "type": "string",
+      "title": "Team name",
+      "minLength": 1,
+      "maxLength": 58,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "description": "Lowercase letters, digits and '-'. The team's namespace is team-<name>; it must not exist yet.",
+      "x-kubernetes-validations": [
+        {
+          "rule": "self == oldSelf",
+          "message": "A team cannot be renamed. Delete it and create another."
+        },
+        {
+          "rule": "!('team-' + self).contains('-x-')",
+          "message": "This team name is reserved by the platform: it can't start with 'x-' or contain '-x-'."
+        }
+      ]
+    },
+    "members": {
+      "type": "array",
+      "title": "Members",
+      "default": [],
+      "maxItems": 100,
+      "description": "People of your organisation, by user name. Only people added to your organisation by the platform team can be put in a team, and each gets access once they have signed in. The ConfigMap team-members in the team's namespace lists who was added and who was not.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "User name",
+            "minLength": 1,
+            "maxLength": 253
+          }
+        }
+      }
+    },
+    "services": {
+      "type": "array",
+      "title": "Services",
+      "default": [],
+      "maxItems": 50,
+      "description": "Blueprints the members may create in the team's namespace, named by the plural of their kind (for example webapps). Only blueprints registered in the namespace krateo-catalog can be given; another name gives nothing and is listed under notOffered in the ConfigMap team-members. Empty: they can create none. Removing one stops new and changed requests; what runs stays until it is deleted.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63,
+        "pattern": "^[a-z][-a-z0-9]*$",
+        "x-kubernetes-validations": [
+          {
+            "rule": "!(self in ['selfservicekrateoes', 'selfservicekrateos', 'selfservicekrateo', 'tenants', 'vclusters', 'installers', 'compositiondefinitions', 'krateoauthbasics', 'krateoauthbasic', 'openstacks', 'openstacknetworks', 'openstackvolumes', 'aodhs', 'barbicans', 'blazars', 'ceilometers', 'cinders', 'cloudkitties', 'cyborgs', 'designates', 'freezers', 'glances', 'gnocchis', 'heats', 'horizons', 'ironics', 'keystones', 'libvirts', 'magna', 'magnums', 'manila', 'manilas', 'mariadbs', 'masakaris', 'memcacheds', 'mistrals', 'neutrons', 'nova', 'novas', 'octavia', 'octavias', 'openstackmonitorings', 'openvswitches', 'placements', 'powerdns', 'rabbitmqs', 'redis', 'skylines', 'swifts', 'tackers', 'troves', 'watchers', 'zaqars'])",
+            "message": "This service can only be ordered by the platform's administrators."
+          }
+        ]
+      }
+    },
+    "quota": {
+      "type": "object",
+      "additionalProperties": false,
+      "title": "Size",
+      "description": "The most the team's namespace can use. When it is deleted, what runs inside goes with it.",
+      "properties": {
+        "pods": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 20,
+          "description": "Maximum number of pods."
+        },
+        "requestsCpu": {
+          "type": "string",
+          "pattern": "^([0-9]+(\\.[0-9]+)?|[0-9]+m)$",
+          "default": "4",
+          "description": "Total CPU requests of all pods, in cores or millicores (4, 500m)."
+        },
+        "requestsMemory": {
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$",
+          "default": "8Gi",
+          "description": "Total memory requests of all pods (512Mi, 8Gi)."
+        },
+        "limitsCpu": {
+          "type": "string",
+          "pattern": "^([0-9]+(\\.[0-9]+)?|[0-9]+m)$",
+          "default": "8",
+          "description": "Total CPU limits of all pods."
+        },
+        "limitsMemory": {
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$",
+          "default": "16Gi",
+          "description": "Total memory limits of all pods."
+        },
+        "persistentVolumeClaims": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 10,
+          "description": "Maximum number of persistent volume claims."
+        },
+        "services": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 10,
+          "description": "Maximum number of Kubernetes Services."
+        },
+        "requestsStorage": {
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$",
+          "default": "20Gi",
+          "description": "Total size of all persistent volume claims (20Gi)."
+        },
+        "loadBalancers": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 0,
+          "description": "Maximum number of Services of type LoadBalancer. Each can be a paid load balancer."
+        },
+        "nodePorts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 0,
+          "description": "Maximum number of node ports used by Services. A Service of type LoadBalancer usually needs one per port."
+        }
+      }
+    }
+  }
+}

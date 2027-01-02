@@ -5,6 +5,9 @@ backup-copy/templates/validate.yaml :: (int $jn) :: a position in a list, counte
 break-glass/templates/_helpers.tpl :: (int $n) :: a position in a list, counted by the chart
 break-glass/templates/scope-guard.yaml :: (int $n) :: a position in a list, counted by the chart
 chart/templates/_helpers.tpl :: (int $n) :: a position in a list, counted by the chart
+chart/templates/_helpers.tpl :: (int $compN) :: a position in a list, counted by the chart
+tenant/templates/_helpers.tpl :: (int $n) :: a position in a list, counted by the chart
+tenant/templates/_helpers.tpl :: (include "tenant.adminsOnly" .) :: one fixed sentence of the chart
 tenant-onboarding/templates/validate.yaml :: (int $i) :: a position in a list, counted by the chart
 chart/templates/_helpers.tpl :: $key :: the name of a platform setting, written by the chart at each call
 chart/templates/_helpers.tpl :: $name :: the name of a setting, written by the chart at each call

@@ -1,0 +1,63 @@
+# Kinds no team is ever given, as resource plurals: only the platform's administrators order them. The one list of this chart: the template reads it, and
+# the form's rule (values.schema.json) and the tests are compared with it (tests/check_refused_kinds.py). It is part of the chart, not of the form, so
+# nobody can shorten it in an order. To add a kind: add it here, in the form's rule, in tests/never_offered_test.yaml
+# in tenant-onboarding/values.yaml (tenantRole.refusedCompositionResources) and in chart/files/never-offered.yaml.
+
+# the platform's own
+- selfservicekrateoes
+- selfservicekrateos
+- selfservicekrateo
+- tenants
+- vclusters
+- installers
+- compositiondefinitions
+
+# accounts
+- krateoauthbasics
+- krateoauthbasic
+
+# OpenStack and its components
+- openstacks
+- openstacknetworks
+- openstackvolumes
+- aodhs
+- barbicans
+- blazars
+- ceilometers
+- cinders
+- cloudkitties
+- cyborgs
+- designates
+- freezers
+- glances
+- gnocchis
+- heats
+- horizons
+- ironics
+- keystones
+- libvirts
+- magna
+- magnums
+- manila
+- manilas
+- mariadbs
+- masakaris
+- memcacheds
+- mistrals
+- neutrons
+- nova
+- novas
+- octavia
+- octavias
+- openstackmonitorings
+- openvswitches
+- placements
+- powerdns
+- rabbitmqs
+- redis
+- skylines
+- swifts
+- tackers
+- troves
+- watchers
+- zaqars

@@ -66,4 +66,4 @@ tests:
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "child-tenancy-compositions: account blueprints can't be offered to tenants"
+          errorPattern: "child-tenancy-compositions, entry [0-9]+: This service can only be ordered by the platform's administrators"

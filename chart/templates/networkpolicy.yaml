@@ -144,114 +144,9 @@ spec:
                   templates/network-policy.yaml). Until it exists the tenant is closed, also towards itself.
          The platform never starts a connection to a tenant: nothing here admits a platform pod, and the platform rules above do not select tenants.
          sync.toHost.networkPolicies stays OFF (refused at render). */}}
+{{ include "selfservice-krateo.tenantsRule" (dict "ctx" $ "tpj" $tpj "edge" $edge "outExcept" $outExcept) }}
 {{- $tp := $ti.tenantPolicy | default dict }}
-{{- $nsLabel := "vcluster.loft.sh/namespace" }}
-{{- $miLabel := "vcluster.loft.sh/managed-by" }}
 {{- $name := include "selfservice-krateo.clusterName" . }}
-{{- /* How the status recognises a tenant: the syncer copies the labels of a virtual namespace onto its host pods under a key of its own,
-       SafeConcatName("vcluster.loft.sh/ns-label", <vcluster name>, "x", first 10 hex of sha256(<label key>)): the parts are joined with "-", and a
-       result longer than 63 characters is cut to 52, then "-" and the first 10 hex of sha256 of the whole long string, with ".-" made "-"
-       (vcluster v0.37.9, pkg/util/translate/types.go + single_namespace.go convertLabelKeyWithPrefix + translate.go SafeConcatName).
-       Computed HERE, because a RESTAction cannot hash; written as an annotation on this rule, which the status reads anyway. It serves display
-       only: never write this key by hand and never select by it. No annotation: nothing shows as a tenant, everything shows as unknown. */}}
-{{- $nl := $tp.tenantNamespaceLabel | default dict }}
-{{- $nlKey := required "tenantIsolation.tenantPolicy.tenantNamespaceLabel.key is required" $nl.key }}
-{{- $hostKey := printf "vcluster.loft.sh/ns-label-%s-x-%s" $name (substr 0 10 (sha256sum $nlKey)) }}
-{{- if gt (len $hostKey) 63 }}{{ $hostKey = replace ".-" "-" (printf "%s-%s" (substr 0 52 $hostKey) (substr 0 10 (sha256sum $hostKey))) }}{{ end }}
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ $name }}-tenant-isolation-tenants
-  namespace: {{ .Release.Namespace }}
-  annotations:
-    krateo.io/mark-label-key: {{ $hostKey | quote }}
-    krateo.io/mark-label-value: {{ $nl.value | default "true" | quote }}
-  labels:
-    {{- include "selfservice-krateo.labels" . | nindent 4 }}
-spec:
-  podSelector:
-    matchExpressions:
-      {{- include "selfservice-krateo.yaml" $tpj.tenant | nindent 6 }}
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    {{- if $edge }}
-    # The tenant's own edge Gateway: its proxy pods run in this host namespace (the gateway controller makes them, so they do
-    # NOT carry vcluster.loft.sh/managed-by). Same selector as the <instance>-edge-ingress policy: a tenant pod that gives
-    # itself the gateway-name label still carries the syncer's marker and is not admitted.
-    - from:
-        - podSelector:
-            matchLabels:
-              gateway.networking.k8s.io/gateway-name: {{ include "selfservice-krateo.edgeGateway" . | quote }}
-            matchExpressions:
-              - key: {{ $miLabel }}
-                operator: DoesNotExist
-    {{- end }}
-    {{- with $ti.parentGateway }}
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ .namespace | quote }}
-          podSelector:
-            matchExpressions:
-              - key: gateway.networking.k8s.io/gateway-name
-                operator: In
-                values:
-                  {{- range .name }}
-                  - {{ . | quote }}
-                  {{- end }}
-    {{- end }}
-  egress:
-    # DNS: the tenant asks its OWN platform's CoreDNS (a pod of this host namespace, vcluster.loft.sh/namespace=kube-system,
-    # k8s-app=vcluster-kube-dns, same managed-by; the Service's port 53 is the pod's 1053: vcluster 0.37.9 pkg/coredns/template.go).
-    # Not the main cluster's kube-system and not the nodes' resolvers: there the answers would not be limited to this platform's own names.
-    - to:
-        - podSelector:
-            matchLabels:
-              k8s-app: vcluster-kube-dns
-              {{ $nsLabel }}: kube-system
-              {{ $miLabel }}: {{ $name | quote }}
-      ports:
-        - protocol: UDP
-          port: 1053
-        - protocol: TCP
-          port: 1053
-    {{- with $tp.telemetryCollector }}
-    - to:
-        - podSelector:
-            matchLabels:
-              {{- include "selfservice-krateo.yaml" .podLabels | nindent 14 }}
-              {{ $nsLabel }}: {{ .namespace | default "krateo-system" | quote }}
-              {{ $miLabel }}: {{ $name | quote }}
-      ports:
-        {{- range .ports }}
-        - protocol: TCP
-          port: {{ . }}
-        {{- end }}
-    {{- end }}
-    {{- range $tp.allowedCIDRs }}
-    - to:
-        - ipBlock:
-            cidr: {{ .cidr | quote }}
-      ports:
-        {{- range .ports }}
-        - protocol: TCP
-          port: {{ . }}
-        {{- end }}
-    {{- end }}
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              {{- include "selfservice-krateo.yaml" (concat $outExcept ($tp.privateCIDRs | default list) | uniq) | nindent 14 }}
-      {{- with $ti.internetEgressTCPPorts }}
-      ports:
-        {{- range . }}
-        - protocol: TCP
-          port: {{ . }}
-        {{- end }}
-      {{- end }}
 {{- /* Optional, OFF: where assistants are on, tenant pods may reach the model gateway and only it. */}}
 {{- if ($tp.modelGateway | default dict).enabled }}
 ---
@@ -547,5 +442,11 @@ spec:
     - ports:
         - protocol: TCP
           port: {{ include "selfservice-krateo.edgePort" . }}
+{{- end }}
+{{- else }}
+{{- /* Isolation is off for this platform. The rule of its tenants stays while their separation has not been ended (selfservice-krateo.tenantPolicy), without its internet part. */}}
+{{- $tpj := include "selfservice-krateo.tenantPolicy" . | fromJson }}
+{{- if $tpj.on }}
+{{ include "selfservice-krateo.tenantsRule" (dict "ctx" $ "tpj" $tpj "edge" (not (empty $.Values.childKrateo.ingress.domain)) "outExcept" list) }}
 {{- end }}
 {{- end }}

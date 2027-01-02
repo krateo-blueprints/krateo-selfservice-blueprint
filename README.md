@@ -166,8 +166,12 @@ ordinary people belong in `tenant`.** Everyone in `tenant` signs in, gets a name
 of their own with a role, a limit range and a quota, and has no right outside it. See `docs/configuration.md` and `hack/kind-child-tenancy.sh`.
 
 What the key also does to the customer's platform: its authn names each person's session Secret after the exact username (`exactUsernames`, which tenant onboarding
-needs to recognise a person), the `tenant` group reads the portal shell, the compositions page and the dashboard (the pages that filter per person) and nothing
+needs to recognise a person), the `tenant` group reads the portal shell, the compositions page, the dashboard and the blueprints page with its create form, and nothing
 administrative, and the control plane restarts once. Switching the key off later does not turn exact names off.
+
+The compositions page and the dashboard filter per person, and the create form offers only the namespaces where the person may create that blueprint. The blueprint
+records don't filter: once the customer's administrator opens the blueprints in `krateo-catalog` to the group (`readerGroups` of a component), every member reads all
+records there in full, with the chart's address and the names of the Secrets a record refers to. What those Secrets contain isn't part of a record.
 
 ### Switching it on: runbook
 
@@ -180,7 +184,7 @@ administrative, and the control plane restarts once. Switching the key off later
    should be an ordinary person into `tenant`, **before** the key is set.
 2. Members of `tenant` are managed only by the platform's administrators (in Keycloak); the customer's own administrators cannot add people to either group.
 3. Do not strip credentials (authn `expiredCredentials.strip`) while exact names are off; switch exact names on first. This chart never sets it.
-4. Set the key. Nobody has to sign in again and nothing is deleted: authn restarts once, adds the marks to the existing session Secrets, tenant onboarding then creates one
+4. Set the key and check that it stands in the ConfigMap `selfservice-platform`: on an installation that already exists, a Helm value may not arrive (`docs/configuration.md`, "Platform settings"). Nobody has to sign in again and nothing is deleted: authn restarts once, adds the marks to the existing session Secrets, tenant onboarding then creates one
    namespace for each person in `tenant` who has a session. The owner keeps the administrator right throughout (`member` stays the administrators' group). The control plane
    restarts once.
 5. What tenants may create: the platform key `child-tenancy-compositions` (comma-separated plurals of the `composition.krateo.io` group, never `*`, empty by default
@@ -188,6 +192,9 @@ administrative, and the control plane restarts once. Switching the key off later
 
 ### Switching it off: the reverse order
 
-1. Remove the key from `child-tenancy-tenants`. The network rules and the tenants' group go away together.
-2. Then set `tenantNetworkIsolation.enabled: false` in `tenant-onboarding` (the generated own-namespace rules stay until their namespaces go; nothing selects them any more).
-3. Last, if no other platform needs it, the `tenant-admission` version: the label rules act on every platform that installs it, with or without the key.
+1. Take the platform out of `child-tenancy-tenants` (an empty value is fine). The tenants' group and onboarding go; the network rules between the tenants stay, and
+   `status.tenantSeparation` says `kept`. Nobody signs in as a tenant after that, but a session that is already open runs until it expires (`child-session-lifetime`).
+   To end somebody's access to a team at once, take the person out of it first (`members` of the `Tenant`), then change the key.
+2. When the tenants' workloads are gone, copy `status.tenantSeparation.endEntry` into the platform key `child-tenancy-ended`. The status then says `off`.
+3. Then set `tenantNetworkIsolation.enabled: false` in `tenant-onboarding` (the generated own-namespace rules stay until their namespaces go; nothing selects them any more).
+4. Last, if no other platform needs it, the `tenant-admission` version: the label rules act on every platform that installs it, with or without the key.

@@ -1,0 +1,9 @@
+{{- include "tenant.namespaceOwner" . -}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "tenant.namespace" . }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+    krateo.io/team: {{ .Values.team | quote }}
+    pod-security.kubernetes.io/enforce: baseline

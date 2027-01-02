@@ -113,6 +113,27 @@ tests:
             - expression: 'generator.Apply("", variables.owned && !variables.noAccess ? variables.namespace : [])'
             - expression: 'generator.Apply(variables.ns, variables.owned && !variables.noAccess ? variables.inNamespace : [])'
 
+  - it: the Role of a tenant names no network rule and no API group by wildcard, so it can't change or delete one
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"rules": dyn\(.*"apiGroups":\["zendesk.ogen.krateo.io"\]'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: 'networking\.k8s\.io|networkpolicies|"apiGroups":\["\*"'
+
+  - it: the check above sees a network rule in role.rules (planted control)
+    set:
+      role:
+        rules:
+          - apiGroups: [networking.k8s.io]
+            resources: [networkpolicies]
+            verbs: [delete]
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: 'networking\.k8s\.io|networkpolicies|"apiGroups":\["\*"'
+
   - it: the default Role writes composition.krateo.io for selfservicekrateoes only, and only reads the rest
     asserts:
       - matchRegex:

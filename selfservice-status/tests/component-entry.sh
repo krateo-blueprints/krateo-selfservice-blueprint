@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# The component entry the platform installer registers SelfserviceKrateo with (apiRef, upgradePolicy and the thirteen statusDataTemplate
+# The component entry the platform installer registers SelfserviceKrateo with (apiRef, upgradePolicy and the fourteen statusDataTemplate
 # entries) is ONE file: selfservice-status/component-entry/selfservice-krateo.component-entry.yaml. It is attached to every release
 # as the asset selfservice-krateo.component-entry.yaml (release.yaml, job release-assets). This script is its test:
 #
-#   a. every one of the thirteen expressions equals its tests/*-expression.jq file, ignoring white space and the outer ${ }; there are exactly
-#      thirteen entries, each forPath maps to one file, and no file is left over;
+#   a. every one of the fourteen expressions equals its tests/*-expression.jq file, ignoring white space and the outer ${ }; there are exactly
+#      fourteen entries, each forPath maps to one file, and no file is left over;
 #   b. the five portal-route expressions (url, plan, expiresAt, assistant, assistantReason) are run with jq against the portal route the
 #      chart really renders (the matchSnapshot entries of the chart/tests suites that fake the cluster: assistant on, off for each of the
 #      three reasons, a trial with its expiry date), and against NO route, which gives empty strings, not an error; the five
@@ -31,7 +31,7 @@ stages=$(yq '.spec.api[].name' "$work/rendered.yaml" | sort | tr '\n' ' ')
 ra_name=$(yq '.metadata.name' "$work/rendered.yaml"); ra_ns=$(yq '.metadata.namespace' "$work/rendered.yaml")
 [ -n "$stages" ] || { echo "FAIL: the RESTAction rendered no stage"; exit 1; }
 
-want_paths="assistant assistantReason childAccess childPlatform console expiresAt gitLogin health plan runningImages runningImagesByComposition tenantIsolation url"
+want_paths="assistant assistantReason childAccess childPlatform console expiresAt gitLogin health plan runningImages runningImagesByComposition tenantIsolation tenantSeparation url"
 jq_for() { # forPath -> the file that holds its expression
   case "$1" in
     url) echo url-expression.jq;; plan) echo plan-expression.jq;; expiresAt) echo expires-at-expression.jq;;
@@ -39,7 +39,7 @@ jq_for() { # forPath -> the file that holds its expression
     gitLogin) echo git-login-expression.jq;;
     health) echo health-expression.jq;; runningImages) echo fleet-images-expression.jq;;
     runningImagesByComposition) echo fleet-bycomposition-expression.jq;; childPlatform) echo fleet-platform-expression.jq;;
-    childAccess) echo child-access-expression.jq;; console) echo console-expression.jq;; tenantIsolation) echo tenant-isolation-expression.jq;; *) echo "";;
+    childAccess) echo child-access-expression.jq;; console) echo console-expression.jq;; tenantIsolation) echo tenant-isolation-expression.jq;; tenantSeparation) echo tenant-separation-expression.jq;; *) echo "";;
   esac
 }
 # Same text, ignoring white space: runs of white space are one space, none next to a bracket; the outer ${ } is dropped.
@@ -72,11 +72,11 @@ ok()  { [ "${QUIET:-}" = 1 ] || echo "ok   $*"; }
 verify() { # <entry file> <tests dir> <docs dir> <release.yaml>; counts failures in $fails
   local e="$1" td="$2" dd="$3" rel="$4" p f got want n
 
-  # (a) thirteen entries, each equal to its .jq file
+  # (a) fourteen entries, each equal to its .jq file
   n=$(yq '.statusDataTemplate | length' "$e")
-  [ "$n" = 13 ] && ok "a: thirteen statusDataTemplate entries" || bad "a: $n statusDataTemplate entries, want 13"
+  [ "$n" = 14 ] && ok "a: fourteen statusDataTemplate entries" || bad "a: $n statusDataTemplate entries, want 14"
   got=$(yq '.statusDataTemplate[].forPath' "$e" | sort | tr '\n' ' ')
-  [ "$got" = "$(echo $want_paths | tr ' ' '\n' | sort | tr '\n' ' ')" ] && ok "a: the forPaths are the expected thirteen" || bad "a: forPaths are '$got', want '$want_paths'"
+  [ "$got" = "$(echo $want_paths | tr ' ' '\n' | sort | tr '\n' ' ')" ] && ok "a: the forPaths are the expected fourteen" || bad "a: forPaths are '$got', want '$want_paths'"
   for p in $want_paths; do
     f=$(jq_for "$p")
     if [ ! -f "$td/$f" ]; then bad "a: $f (for $p) does not exist"; continue; fi

@@ -50,7 +50,7 @@ run() { jq -c "$expr" <<<"$1"; }
 for name in "$short" "$long"; do
   k=$(hostkey "$name" krateo.io/tenant); lab=$(jq -cn --arg k "$k" '{($k):"true"}')
   pol=$(jq -c "$policy_filter" <<<"$(policy "$k")")
-  check "[$name] stage tenantPolicy: list, host key and value are read from the enforced rule" "$pol" "$(jq -cn --arg k "$k" '{on:true,labelKey:$k,labelValue:"true",list:["krateo-system","kube-system","kyverno"]}')"
+  check "[$name] stage tenantPolicy: list, host key and value are read from the enforced rule" "$pol" "$(jq -cn --arg k "$k" '{on:true,read:true,notes:{},labelKey:$k,labelValue:"true",list:["krateo-system","kube-system","kyverno"]}')"
   # pods: alice (a cleaned user name, NOT tenant-*) has two pods that both carry the copied label; krateo-system none;
   # unlisted-x has two pods, and ONE of them sets the very key itself; solo has one pod that sets it itself
   nsl=$( { pod alice "$lab"; pod alice "$lab"; pod krateo-system; pod unlisted-x "$lab"; pod unlisted-x; pod tenant-extra; } | fleet | jq -c "$fleet_filter | .nsLabels")
@@ -75,15 +75,38 @@ for name in "$short" "$long"; do
   check "[$name] the rule stage failed (null): nothing is said about missing rules" "$(run "$(mk2 '["alice"]' 'null')" | jq -c '[.ok,.missingRule]')" '[true,[]]'
   check "[$name] an unknown namespace and a missing rule are both named" "$(run "$(mk2 '["alice","unlisted-x"]' '{"covered":[]}')" | jq -c '[.ok,.unknown,.missingRule]')" '[false,["unlisted-x"],["alice"]]'
 done
-off='{"on":false,"list":[],"labelKey":"","labelValue":""}'
+off='{"on":false,"read":true,"list":["krateo-system","kube-system","kyverno","cert-manager","krateo-incident-checks","krateo-incident-records"],"labelKey":"","labelValue":""}'
 check "stage tenantPolicy: an empty list (no rule: tenancy off) -> tenancy off" "$(jq -c "$policy_filter" <<<'{"tenantPolicy":{"items":[]}}')" "$off"
 check "stage tenantPolicy: only the composition's other policies -> tenancy off" "$(jq -c "$policy_filter" <<<"$(other | listed)")" "$off"
-check "stage tenantPolicy: a read that failed leaves the stage empty -> as before" "$(jq -c "$policy_filter" <<<'{}')" "$off"
+check "stage tenantPolicy: a read that failed leaves the stage empty -> as before" "$(jq -c "$policy_filter" <<<'{}')" "${off/true/false}"
 two=$( { rule a-tenant-isolation-tenants k1 '["krateo-system","kube-system","only-a"]'; rule b-tenant-isolation-tenants k2 '["kube-system","krateo-system","only-b"]'; } | listed)
-check "stage tenantPolicy, two rules: only what both call the platform's, and no label they disagree on" "$(jq -c "$policy_filter" <<<"$two")" '{"on":true,"labelKey":"","labelValue":"true","list":["krateo-system","kube-system"]}'
+check "stage tenantPolicy, two rules: only what both call the platform's, and no label they disagree on" "$(jq -c "$policy_filter" <<<"$two")" '{"on":true,"read":true,"notes":{},"labelKey":"","labelValue":"true","list":["krateo-system","kube-system"]}'
 check "tenancy off (no host rule): nothing is published" "$(run '{"api":{"tenantPolicy":{"on":false,"list":[]},"childFleet":{"innerNamespaces":["unlisted-x"]}}}')" ''
 check "the tenantPolicy stage failed (null): nothing is published" "$(run '{"api":{"tenantPolicy":null,"childFleet":{"innerNamespaces":["unlisted-x"]}}}')" ''
 check "the fleet is unreadable: nothing is published" "$(run '{"api":{"tenantPolicy":{"on":true,"list":["krateo-system"]},"childFleet":null}}')" ''
+
+# status.tenantSeparation: off, on or kept, read from the same stage; the annotations are the ones selfservice-krateo writes on the rule (its unit tests hold their names)
+sep=$(cat "$here/tenant-separation-expression.jq")
+sepof() { # <annotations json>: the status for a rule with these annotations
+  local p; p=$(rule c1-tenant-isolation-tenants k '["krateo-system"]' | jq -c --argjson a "$1" '.metadata.annotations += $a' | listed | jq -c "$policy_filter")
+  jq -cn --argjson p "$p" '{api:{tenantPolicy:$p}}' | jq -c "$sep"; }
+E=owner.up/0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+kept='{"krateo.io/separation":"kept","krateo.io/separation-end-entry":"'$E'"}'
+check "separation: no rule -> off, without words" "$(jq -cn --argjson p "$off" '{api:{tenantPolicy:$p}}' | jq -c "$sep")" '{"state":"off","endEntry":"","wouldBeTenants":[],"message":""}'
+check "separation: off -> the namespaces that aren't the platform's own are named" "$(jq -cn --argjson p "$off" '{api:{tenantPolicy:$p,childFleet:{innerNamespaces:["krateo-system","kyverno","shop","books"]}}}' | jq -c "$sep" | jq -c .wouldBeTenants)" '["shop","books"]'
+check "separation: on -> none is named here (status.tenantIsolation does it)" "$(jq -cn '{api:{tenantPolicy:{on:true,read:true,notes:{},list:["krateo-system"]},childFleet:{innerNamespaces:["shop"]}}}' | jq -c "$sep" | jq -c .wouldBeTenants)" '[]'
+check "separation: a read that failed -> nothing is published" "$(jq -cn --argjson p "${off/true/false}" '{api:{tenantPolicy:$p}}' | jq -c "$sep")" ''
+check "separation: the rule without notes -> on, without words" "$(sepof '{}')" '{"state":"on","endEntry":"","wouldBeTenants":[],"message":""}'
+check "separation: kept -> says it is still on and gives the entry that ends it" "$(sepof "$kept" | jq -c --arg e "$E" '[.state,.endEntry==$e,(.message|contains("still on")),(.message|endswith("child-tenancy-ended: "+$e))]')" '["kept",true,true,true]'
+check "separation: kept with an entry that isn't used -> named, with the reason" "$(sepof "$(jq -c '. + {"krateo.io/separation-ignored-entries":"owner.up/old"}' <<<"$kept")" | jq -c '[(.message|contains("The entry owner.up/old of child-tenancy-ended is not used: it isn\u0027t the entry for this separation"))]')" '[true]'
+check "separation: on with an entry that isn't used -> the key wins and says so" "$(sepof '{"krateo.io/separation-ignored-entries":"owner.up/old"}' | jq -c '[.state,(.message|contains("names this platform"))]')" '["on",true]'
+named='{"krateo.io/separation":"kept","krateo.io/separation-key":"set","krateo.io/separation-internet":"off","krateo.io/separation-ignored-entries":"'$E'"}'
+check "separation: the key names the platform but the switch isn't complete -> says so, never that the key is gone; no entry ends it" "$(sepof "$named" | jq -c '[.state,.endEntry,(.message|contains("names this platform, but its tenant isolation isn\u0027t complete")),(.message|contains("any more")),(.message|contains("no internet access")),(.message|endswith("the platform key child-tenancy-tenants names this platform"))]')" '["kept","",true,false,true,true]'
+check "separation: the key names the platform but the parent sign-in is off -> that is said" "$(sepof "$(jq -c 'del(.["krateo.io/separation-internet"])' <<<"$named")" | jq -c '.message|contains("the parent sign-in is off") and (contains("internet")|not)')" 'true'
+check "separation: kept with complete isolation -> nothing about the internet" "$(sepof "$kept" | jq -c '.message|contains("internet")')" 'false'
+check "separation: entries that can't be read are counted, not shown" "$(sepof "$(jq -c '. + {"krateo.io/separation-unreadable-entries":"2"}' <<<"$kept")" | jq -c '[(.message|contains("not used: 2."))]')" '[true]'
+check "separation: a namespace that isn't used is named, one that can't be read is counted" "$(sepof '{"krateo.io/separation-ignored-namespaces":"owner.up/team-x","krateo.io/separation-unreadable-namespaces":"1"}' | jq -c '[.state,(.message|contains("Not used in child-tenancy-own-namespaces: owner.up/team-x.") and contains("are not used: 1."))]')" '["on",true]'
+check "separation: a setting without effect is named" "$(sepof "$(jq -c '. + {"krateo.io/separation-setting-off":"x.y.enabled"}' <<<"$kept")" | jq -c '[(.message|contains("The setting x.y.enabled has no effect"))]')" '[true]'
 
 # The objects the stage tenantRules reads are the ones Kyverno generated, selected by a label SELECTOR on the server. The fixture holds two REAL generated objects
 # (Kyverno 1.19.2: it writes app.kubernetes.io/managed-by=kyverno itself and generate.kyverno.io/policy-name=<policy>) and a planted one that carries only the label of the

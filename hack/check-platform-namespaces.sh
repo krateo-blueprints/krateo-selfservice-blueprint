@@ -37,6 +37,11 @@ if [ -z "$key" ]; then
   key="$(printf '%s' "$pol" | jq -r '[.items[] | select(.metadata.name | endswith("-tenant-isolation-tenants")) | .metadata.annotations["krateo.io/mark-label-key"] // empty][0] // empty')"
   v="$(printf '%s' "$pol" | jq -r '[.items[] | select(.metadata.name | endswith("-tenant-isolation-tenants")) | .metadata.annotations["krateo.io/mark-label-value"] // empty][0] // empty')"
   [ -n "$v" ] && val="$v"
+  # the rule holds the list that counts: with the service desk's namespace and the ones child-tenancy-own-namespaces names
+  PLATFORM_NAMESPACES="$PLATFORM_NAMESPACES $(printf '%s' "$pol" | jq -r '[.items[] | select(.metadata.name | endswith("-tenant-isolation-tenants")) | .spec.podSelector.matchExpressions[]? | select(.key == "vcluster.loft.sh/namespace" and .operator == "NotIn") | .values[]] | join(" ")')"
+  printf '%s' "$pol" | jq -r '.items[] | select(.metadata.name | endswith("-tenant-isolation-tenants")) | .metadata.annotations // {}
+    | (.["krateo.io/separation-ignored-namespaces"] // empty | "note: not used in child-tenancy-own-namespaces: " + .),
+      (.["krateo.io/separation-unreadable-namespaces"] // empty | "note: entries of child-tenancy-own-namespaces that cannot be read: " + .)' >&2
 fi
 # the namespaces with at least one pod, and the ones whose pods ALL carry key=val (a pod that sets the key itself does not make its namespace a tenant)
 names="$(printf '%s' "$out" | jq -r --arg k "$key" --arg v "$val" '

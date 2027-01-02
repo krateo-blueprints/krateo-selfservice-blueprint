@@ -35,6 +35,8 @@ declare -A EXPECT_FAIL=(
   # The trial rules (default plan, length) have no default: a wrong silent value either ends tenants that should keep running or never
   # ends any (trial-reaper/values.yaml). The template's own guard refuses (no schema `required`: the schema is the composition CRD); the render gate and core-provider use the values files below.
   [trial-reaper]="trial.defaultPlan is required"
+  # The team's name has no default: it names the team's namespace (tenant/values.yaml). A blueprint with a form, like chart/.
+  [tenant]="missing property 'team'"
   # A test fixture whose defaults violate its own schema ON PURPOSE (its README); the portal's Register/Validate pages need it.
   [fixture-invalid-defaults]="missing property 'message'"
 )
@@ -95,6 +97,14 @@ run_all() { # <repo-relative chart dirs...>; echoes outcomes, returns 1 if any c
     check_one "trial-reaper (render-values.yaml, the package's)" "$s" "" -f "$s/render-values.yaml" || fail=1
     cmp -s trial-reaper/ci/render-values.yaml trial-reaper/render-values.yaml || { echo "::error::trial-reaper/render-values.yaml differs from ci/render-values.yaml"; fail=1; }
     helm show chart "$s" | grep -q 'krateo.io/render-values: render-values.yaml' || { echo "::error::trial-reaper/Chart.yaml lacks the krateo.io/render-values annotation"; fail=1; }
+  fi
+  # tenant: the same pair of files, for the same two readers.
+  if [ -f tenant/Chart.yaml ]; then
+    s="$(stage tenant tenant-ci)"
+    check_one "tenant (ci/render-values.yaml)" "$s" "" -f tenant/ci/render-values.yaml || fail=1
+    check_one "tenant (render-values.yaml, the package's)" "$s" "" -f "$s/render-values.yaml" || fail=1
+    cmp -s tenant/ci/render-values.yaml tenant/render-values.yaml || { echo "::error::tenant/render-values.yaml differs from ci/render-values.yaml"; fail=1; }
+    helm show chart "$s" | grep -q 'krateo.io/render-values: render-values.yaml' || { echo "::error::tenant/Chart.yaml lacks the krateo.io/render-values annotation"; fail=1; }
   fi
   # The profile chart ships the CR only; the CRD is the sibling child-platform-profile-crd, installed before it (chart-inspector
   # refuses a chart whose kind is not served yet). Neither may regress into the other.

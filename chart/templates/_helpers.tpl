@@ -997,17 +997,20 @@ tenantClaimGroups: {{ list $tclaim | toJson }}
        child-tenancy-compositions, comma-separated, empty by default). Never a wildcard. Empty: nothing is rendered and the chart's own preset applies, which names a kind
        that does not exist in a child, so a tenant creates nothing. Every blueprint added here is checked first for rights beyond the namespace (docs/configuration.md). */}}
 {{- $comps := list -}}
+{{- $compN := 0 -}}
+{{- $never := $.Files.Get "files/never-offered.yaml" | fromYamlArray -}}
+{{- if not (has "selfservicekrateoes" $never) -}}
+{{-   fail "files/never-offered.yaml is missing or can't be read in this package of the chart" -}}
+{{- end -}}
 {{- range $e := splitList "," (include "selfservice-krateo.platformKey" (list $ $p "child-tenancy-compositions") | trim) -}}
 {{-   $e = trim $e -}}
 {{-   if $e -}}
 {{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $e) -}}
 {{-       fail "krateo-system/selfservice-platform child-tenancy-compositions: every entry must be the plural of a kind of the composition.krateo.io group (a-z, 0-9, -); a wildcard is refused" -}}
 {{-     end -}}
-{{-     if has $e (list "krateoauthbasics" "krateoauthbasic") -}}
-{{-       fail "krateo-system/selfservice-platform child-tenancy-compositions: account blueprints can't be offered to tenants. Remove krateoauthbasics from the list; administrators can still order it." -}}
-{{-     end -}}
-{{-     if has $e (list "selfservicekrateoes" "selfservicekrateos" "selfservicekrateo") -}}
-{{-       fail "krateo-system/selfservice-platform child-tenancy-compositions: the platform's own kind is not allowed in this list. The list is empty by default; an empty list allows no kinds." -}}
+{{-     $compN = add1 $compN -}}
+{{-     if has $e $never -}}
+{{-       fail (printf "krateo-system/selfservice-platform child-tenancy-compositions, entry %d: This service can only be ordered by the platform's administrators. Remove it from the list." (int $compN)) -}}
 {{-     end -}}
 {{-     $comps = append $comps $e -}}
 {{-   end -}}

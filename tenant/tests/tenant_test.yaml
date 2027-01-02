@@ -1,0 +1,215 @@
+suite: a team
+templates:
+  - namespace.yaml
+  - quota.yaml
+  - access.yaml
+  - report.yaml
+release:
+  name: red
+  namespace: krateo-system
+tests:
+  - it: renders a namespace, a quota and no rights when no service and no member is given
+    set:
+      team: red
+      members: []
+      services: []
+    asserts:
+      - equal: {path: metadata.name, value: team-red}
+        template: namespace.yaml
+      - hasDocuments: {count: 2}
+        template: quota.yaml
+      - hasDocuments: {count: 1}
+        template: access.yaml
+      - isKind: {of: ConfigMap}
+        template: access.yaml
+  - it: binds only a member who has signed in, by exact name; one closed namespace closes the name
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "core.krateo.io/v1alpha1/CompositionDefinition": {gvr: {group: core.krateo.io, version: v1alpha1, resource: compositiondefinitions}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-ann, annotations: {krateo.io/tenant-username: ann}}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-bo, labels: {identity.krateo.io/access: none}, annotations: {krateo.io/tenant-username: bo}}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-eve, annotations: {krateo.io/tenant-username: eve}}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-eve-old, labels: {identity.krateo.io/access: none}, annotations: {krateo.io/tenant-username: eve}}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: not-personal, annotations: {krateo.io/tenant-username: cy}}}
+    set:
+      team: red
+      members: [{name: ann}, {name: bo}, {name: cy}, {name: dee}, {name: eve}]
+      services: [webapps]
+    template: access.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - equal: {path: data.added, value: ann}
+        documentIndex: 0
+      - equal: {path: data.waitingForFirstSignIn, value: "cy\ndee"}
+        documentIndex: 0
+      - equal: {path: data.accessClosed, value: "bo\neve"}
+        documentIndex: 0
+      - equal:
+          path: rules
+          value: [{apiGroups: [composition.krateo.io], resources: [webapps], verbs: [get, list, watch, create, update, patch, delete]}]
+        documentIndex: 1
+      - equal:
+          path: subjects
+          value: [{kind: User, apiGroup: rbac.authorization.k8s.io, name: ann}]
+        documentIndex: 2
+  - it: keeps a withdrawn service readable and nothing more
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "core.krateo.io/v1alpha1/CompositionDefinition": {gvr: {group: core.krateo.io, version: v1alpha1, resource: compositiondefinitions}, namespaced: true}
+        "rbac.authorization.k8s.io/v1/Role": {gvr: {group: rbac.authorization.k8s.io, version: v1, resource: roles}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-ann, annotations: {krateo.io/tenant-username: ann}}}
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata: {name: team-member, namespace: team-red}
+          rules: [{apiGroups: [composition.krateo.io], resources: [databases, webapps], verbs: [get, create]}]
+    set:
+      team: red
+      services: [webapps]
+    template: access.yaml
+    asserts:
+      - equal: {path: data.noLongerGiven, value: databases}
+        documentIndex: 0
+      - equal: {path: "rules[1]", value: {apiGroups: [composition.krateo.io], resources: [databases], verbs: [get, list, watch]}}
+        documentIndex: 1
+  - it: refuses a wildcard
+    set:
+      team: red
+      services: ["*"]
+    template: access.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "a wildcard is refused|does not match pattern"}
+  - it: refuses a reserved team name
+    set:
+      team: x-red
+    template: report.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "reserved by the platform"}
+  - it: gives only a blueprint registered in the catalogue namespace
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "core.krateo.io/v1alpha1/CompositionDefinition": {gvr: {group: core.krateo.io, version: v1alpha1, resource: compositiondefinitions}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: authn, namespace: krateo-system}, status: {apiVersion: composition.krateo.io/v0-81-0, resource: authns}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: pending, namespace: krateo-catalog}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: other, namespace: krateo-catalog}, status: {apiVersion: other.example/v1, resource: others}}
+    set:
+      team: red
+      services: [authns, webapps, pendings, others]
+    template: access.yaml
+    asserts:
+      - equal: {path: data.notOffered, value: "authns\nothers\npendings"}
+        documentIndex: 0
+      - equal: {path: "rules", value: [{apiGroups: [composition.krateo.io], resources: [webapps], verbs: [get, list, watch, create, update, patch, delete]}]}
+        documentIndex: 1
+  - it: a wrong service name does not keep a closed person's access
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "core.krateo.io/v1alpha1/CompositionDefinition": {gvr: {group: core.krateo.io, version: v1alpha1, resource: compositiondefinitions}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-ann, annotations: {krateo.io/tenant-username: ann}}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-bo, labels: {identity.krateo.io/access: none}, annotations: {krateo.io/tenant-username: bo}}}
+    set:
+      team: red
+      members: [{name: ann}, {name: bo}]
+      services: [webapps, webappz]
+    template: access.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - equal: {path: data.notOffered, value: webappz}
+        documentIndex: 0
+      - equal: {path: data.accessClosed, value: bo}
+        documentIndex: 0
+      - equal: {path: "rules[0].resources", value: [webapps]}
+        documentIndex: 1
+      - equal:
+          path: subjects
+          value: [{kind: User, apiGroup: rbac.authorization.k8s.io, name: ann}]
+        documentIndex: 2
+  - it: goes on when the blueprint of a team that had it leaves the catalogue namespace
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "core.krateo.io/v1alpha1/CompositionDefinition": {gvr: {group: core.krateo.io, version: v1alpha1, resource: compositiondefinitions}, namespaced: true}
+        "rbac.authorization.k8s.io/v1/Role": {gvr: {group: rbac.authorization.k8s.io, version: v1, resource: roles}, namespaced: true}
+      objects:
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata: {name: team-member, namespace: team-red}
+          rules: [{apiGroups: [composition.krateo.io], resources: [databases, webapps], verbs: [get, create]}]
+        - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: authn, namespace: krateo-system}, status: {apiVersion: composition.krateo.io/v0-81-0, resource: authns}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: pending, namespace: krateo-catalog}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: other, namespace: krateo-catalog}, status: {apiVersion: other.example/v1, resource: others}}
+    set:
+      team: red
+      services: [databases, webapps]
+    template: access.yaml
+    asserts:
+      - equal: {path: data.notOffered, value: databases}
+        documentIndex: 0
+      - equal: {path: "rules[0].resources", value: [webapps]}
+        documentIndex: 1
+      - equal: {path: "rules[1]", value: {apiGroups: [composition.krateo.io], resources: [databases], verbs: [get, list, watch]}}
+        documentIndex: 1
+  - it: reports what has no effect yet, with people as a count and never by name
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "core.krateo.io/v1alpha1/CompositionDefinition": {gvr: {group: core.krateo.io, version: v1alpha1, resource: compositiondefinitions}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: krateo-catalog}}
+        - {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, metadata: {name: web-app, namespace: krateo-catalog}, status: {apiVersion: composition.krateo.io/v0-1-2, resource: webapps}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-ann, annotations: {krateo.io/tenant-username: ann}}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-bo, labels: {identity.krateo.io/access: none}, annotations: {krateo.io/tenant-username: bo}}}
+    set:
+      team: red
+      members: [{name: ann}, {name: bo}, {name: cy}, {name: dee}]
+      services: [webapps, webappz]
+    template: report.yaml
+    asserts:
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: 'metadata.labels["krateo.io/composition-report"]', value: team}
+      - equal:
+          path: data
+          value:
+            state: incomplete
+            message: "Part of the form has no effect yet. The ConfigMap team-members in the team's namespace has the names."
+            notHeld: "waiting for first sign-in: 2 people\naccess closed: 1 person\nwebappz: not offered, no blueprint of that name is registered in krateo-catalog"
+  - it: reports a complete team as complete
+    set:
+      team: red
+    template: report.yaml
+    asserts:
+      - equal: {path: data, value: {state: complete, message: "", notHeld: ""}}
+  - it: gives nothing when there is no catalogue namespace
+    set:
+      team: red
+      services: [webapps]
+    template: access.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: data.notOffered, value: webapps}
+  - it: no load balancer and no node port unless the form says so, and a limit on storage
+    set:
+      team: red
+    template: quota.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: 'spec.hard["services.loadbalancers"]', value: "0"}
+      - equal: {path: 'spec.hard["services.nodeports"]', value: "0"}
+      - equal: {path: 'spec.hard["requests.storage"]', value: 20Gi}

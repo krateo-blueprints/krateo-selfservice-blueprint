@@ -126,6 +126,10 @@ tests:
     set: {tenantRole: {compositionResources: [selfservicekrateoes, novas]}}
     asserts:
       - failedTemplate: {errorPattern: 'compositionResources lists a kind a tenant Role may not write'}
+  - it: nova, the plural the generator makes, in tenantRole.compositionResources is refused
+    set: {tenantRole: {compositionResources: [selfservicekrateoes, nova]}}
+    asserts:
+      - failedTemplate: {errorPattern: 'compositionResources lists a kind a tenant Role may not write'}
   - it: account blueprints in tenantRole.compositionResources are refused
     set: {tenantRole: {compositionResources: [selfservicekrateoes, krateoauthbasics]}}
     asserts:
