@@ -72,8 +72,11 @@ access restrictions, so write single keys only.
 
 - **With identity-lifecycle installed:** deactivate the person on their page. It sets the label on the person's namespaces and keeps it there. Don't set the
   label by hand: for a person in state Active it is taken off again at the next pass.
-- **Without it:** an administrator sets the label on the person's tenant namespace:
-  `kubectl label namespace tenant-acme identity.krateo.io/access=none`. The policies that start from the namespace react at once; the rest follows at the next sweep, as described above.
+- **Without it:** an administrator does two things, in this order, and blocks the person's sign-in:
+  1. Set the label on the person's tenant namespace: `kubectl label namespace tenant-acme identity.krateo.io/access=none`.
+  2. Delete the onboarding binding once: `kubectl -n tenant-acme delete rolebinding.rbac.authorization.k8s.io tenant-composition-rolebinding`. It isn't made again while the label is there.
+
+  The policies that start from the namespace react at once, and the right to the person's dashboard layout goes at the next sweep, as described above.
 
 The trial ledger is not for this. It belongs to the trial clean-up and says only that a trial is over: the person can't sign in again, and nothing new is generated. The
 right to the person's own dashboard layout goes at the next sweep; everything else that exists, role bindings included, goes when the clean-up deletes the namespace.
