@@ -634,6 +634,30 @@ for it. A deployment that sets a longer interval on its controllers sees a propo
 
 Tests: `chart/tests/child_rollout_*_test.yaml` (helm-unittest with a faked cluster).
 
+### Where the blueprints are registered
+
+By default the CompositionDefinitions are in `krateo-system` inside the customer's platform, beside the platform's own parts. Teams inside
+the platform (`child-tenancy-tenants`) can only be given blueprints from `krateo-catalog`, so a platform that is to have teams needs an entry
+in the `ChildPlatformProfile`:
+
+```yaml
+childKrateo:
+  blueprintRollout:
+    platforms:
+      - namespace: tenant-alpha      # the platform's namespace
+        name: dev                    # its cluster name
+        definitionNamespace: krateo-catalog
+```
+
+- **Write the entry before the platform is ordered.** Once a platform has a blueprint from the rollout, another namespace is refused: the
+  present CompositionDefinition would stay and a second one would appear beside it.
+  The refusal stops every other change of that platform too, until the entry is as it was; its text says what to put back.
+- Switching teams on doesn't change the place. A platform without an entry keeps its blueprints in `krateo-system`; its teams work, and a
+  team that asks for one of them reads "not offered" in its status.
+- With an entry for `krateo-catalog` and teams switched on, the group of the teams reads the definitions there (`readerGroups`). Every
+  member sees every blueprint in that namespace; creating one still takes the team's own right.
+- An entry for `krateo-system` is the same as no entry. Two entries for one platform are refused.
+
 ## Verified
 
 - `blueprint-rollout/tests/` (helm-unittest, run in CI): the policy renders as above, carries each

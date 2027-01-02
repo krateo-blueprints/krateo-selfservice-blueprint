@@ -1576,6 +1576,14 @@ Needs a child installer that stamps helm.sh/resource-policy: keep on appended re
 {{-     fail (printf "childKrateo.blueprintRollout.enabled needs childKrateo.installer.version >= %s (it keeps the CompositionDefinition of an appended registerOnly blueprint, installer #1342). Without it, a later render that drops an entry would prune the CompositionDefinition and core-provider would uninstall its instances." $minInstaller) -}}
 {{-   end -}}
 {{-   $ciNs := .Values.childKrateo.namespace -}}
+{{- /* The place of the CompositionDefinitions. Beside the platform's own parts (the default) the entry says nothing and no reader is ever named: a Role
+       there would show every part of the platform. In a namespace of their own, the group of the teams reads them, when the platform has teams. */}}
+{{-   $place := include "selfservice-krateo.rolloutDefinitionNamespace" . -}}
+{{-   $readers := list -}}
+{{-   if ne $place $ciNs -}}
+{{-     $sso := include "selfservice-krateo.parentSSO" . | include "selfservice-krateo.parsed" | fromYaml -}}
+{{-     if $sso.tenancy -}}{{- $readers = $sso.tenantClaimGroups -}}{{- end -}}
+{{-   end -}}
 {{-   $cfgNs := $ro.configNamespace | default "krateo-system" -}}
 {{-   $cfgName := $ro.configName | default "blueprint-rollout" -}}
 {{-   $recNs := $ro.recordNamespace | default "krateo-blueprint-records" -}}
@@ -1625,6 +1633,12 @@ Needs a child installer that stamps helm.sh/resource-policy: keep on appended re
     registerOnly: true
     repo: {{ regexReplaceAll "/[^/]+$" $url "" | quote }}
     chart: {{ $chart | quote }}
+{{-       if ne $place $ciNs }}
+    namespace: {{ $place | quote }}
+{{-         if $readers }}
+    readerGroups: {{ $readers | toJson }}
+{{-         end }}
+{{-       end }}
     apiRef:
       name: composition-images
       namespace: {{ $ciNs | quote }}

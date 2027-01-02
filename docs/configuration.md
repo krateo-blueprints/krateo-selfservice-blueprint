@@ -520,6 +520,7 @@ live render fails if the rollout ConfigMap is missing. See [blueprint rollout](b
 | `enabled` | `false` | read the rollout and append the entries |
 | `configNamespace`, `configName` | `krateo-system`, `blueprint-rollout` | the rollout ConfigMap |
 | `recordNamespace`, `recordPrefix` | `krateo-blueprint-records`, `blueprint-record-` | where the records are |
+| `platforms` | absent | list of `{namespace, name, definitionNamespace}`: for one platform, the namespace inside it where the blueprints are registered, `krateo-system` (the default) or `krateo-catalog`. See [where the blueprints are registered](blueprint-rollout.md#where-the-blueprints-are-registered) |
 
 ## Step-up gating in the children (`childKrateo.gatedActions.*`)
 

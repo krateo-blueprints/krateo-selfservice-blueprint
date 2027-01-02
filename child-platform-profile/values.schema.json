@@ -449,6 +449,37 @@
               "type": "string",
               "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9-])?$",
               "description": "Record ConfigMap name prefix; the record of blueprint <name> is <prefix><name>."
+            },
+            "platforms": {
+              "type": "array",
+              "description": "Platforms whose rolled out blueprints are registered in a namespace other than the default. An entry is for the platform of that namespace and cluster name. Absent or empty: krateo-system, beside the platform's own parts.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "namespace",
+                  "name",
+                  "definitionNamespace"
+                ],
+                "properties": {
+                  "namespace": {
+                    "type": "string",
+                    "description": "The platform's namespace."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The platform's cluster name (instanceName, else the release name; lower case, 40 characters)."
+                  },
+                  "definitionNamespace": {
+                    "type": "string",
+                    "enum": [
+                      "krateo-system",
+                      "krateo-catalog"
+                    ],
+                    "description": "The namespace inside the platform that holds the CompositionDefinitions of the blueprints. krateo-catalog: teams inside the platform can be given them. Set it before the platform gets its first blueprint; a later change is refused."
+                  }
+                }
+              }
             }
           }
         },
