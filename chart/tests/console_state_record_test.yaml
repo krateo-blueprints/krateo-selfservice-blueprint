@@ -63,11 +63,11 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
     - apiVersion: keycloak.ogen.krateo.io/v1
       kind: KeycloakClient
-      metadata: {"name": "child-acme.dev-os", "namespace": "tenant-acme", "generation": 2.0, "labels": {"krateo.io/console-client": "horizon"}}
+      metadata: {"name": "child-acme.dev-os", "namespace": "tenant-acme", "generation": 2.0, "labels": {"krateo.io/console-client": "keystone"}}
       spec: {"clientId": "child-acme.dev-os", "attributes": {"minimum.acr.value": "gold"}}
       status: {"observedGeneration": 2.0, "conditions": [{"type": "Ready", "status": "True"}]}
 tests:
-  - it: one labelled client, level gold, Ready for its generation - an object of its own with the four strings
+  - it: one labelled client, level gold, Ready for its generation - an object of its own with its blueprint, its console and the four strings
     template: templates/console-state-record.yaml
     asserts:
       - equal: {path: metadata.name, value: tenant-acme-dev-console-state}
@@ -77,7 +77,7 @@ tests:
       - equal: {path: 'metadata.labels["selfservice.krateo.io/cluster"]', value: dev}
       - equal:
           path: data
-          value: {clientId: child-acme.dev-os, found: "yes", written: gold, confirmed: gold}
+          value: {blueprint: openstack, console: keystone, clientId: child-acme.dev-os, found: "yes", written: gold, confirmed: gold}
   - it: the customer's namespace owns the record, which lies outside it
     documentSelector: {path: metadata.name, value: tenant-acme-dev-console-state}
     asserts:

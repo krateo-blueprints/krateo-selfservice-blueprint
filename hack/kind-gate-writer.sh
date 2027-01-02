@@ -290,9 +290,15 @@ spec '{"spec":{"enabled":true}}'; row "switched on, the approved gate is back" p
 if [ -n "${PLANTED:-}" ]; then
   step "planted faults: each of these rows has to fail"
   planted "a rule that is in force passes a person without the level" allowed del
-  K delete validatingadmissionpolicybinding krateo-gate-releases-level >/dev/null
+  # The installing controller puts back what is missing, so it has to stand still. A pass that had begun before can bring the binding back once more.
+  [ "$(guard)" = 2 ] && ok "control: the policy for the releases and its binding are there" || bad "control: the policy for the releases and its binding are there"
+  K -n gate-writer annotate "$(at)" gate-writer krateo.io/paused=true --overwrite >/dev/null || die "the composition was not paused"
+  unbound() { local o; o="$(K get validatingadmissionpolicybinding krateo-gate-releases-level --ignore-not-found -o name)" && [ -z "$o" ]; }
+  away() { K delete validatingadmissionpolicybinding krateo-gate-releases-level --ignore-not-found && sleep 15 && unbound; }
+  row "the binding is taken away and stays away" poll 120 away
   passes() { admin -n gate-writer patch configmap gate-writer-releases --type=merge -p '{"data":{"a.b":"c"}}' --dry-run=server; }
   row "without its binding the policy asks nobody" poll 60 passes
   planted "without its binding, a person without the level is asked for it before writing a release" asked patch configmap gate-writer-releases --type=merge -p '{"data":{"a.b":"c"}}'
+  row "and the binding was away until here" unbound
 fi
 verdict

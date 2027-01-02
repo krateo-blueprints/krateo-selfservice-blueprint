@@ -1,0 +1,72 @@
+# Written by the gate writer alone (the gate-writer chart's policy krateo-critical-action-report). Every field is one of a fixed set of words, a name, a digest or a time:
+# no text a person typed, no person, no group, no level. The program writes with strict field validation, so an unknown field is refused and not dropped.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: criticalactionreports.blueprints.krateo.io
+  labels:
+    app.kubernetes.io/name: gate-writer
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  group: blueprints.krateo.io
+  scope: Namespaced
+  names:
+    kind: CriticalActionReport
+    listKind: CriticalActionReportList
+    plural: criticalactionreports
+    singular: criticalactionreport
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Complete, type: boolean, jsonPath: .status.complete}
+        - {name: Ended, type: date, jsonPath: .status.endedAt}
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: Which critical actions of approved blueprints are in force. There is one object, critical-actions.
+          x-kubernetes-validations:
+            - rule: self.metadata.name == 'critical-actions'
+              message: the one object of this kind is called critical-actions
+          properties:
+            apiVersion: {type: string}
+            kind: {type: string}
+            metadata: {type: object}
+            status:
+              type: object
+              description: The last round of the gate writer. It counts only with complete true and a fresh endedAt; no status, an old one or an unknown word means not confirmed.
+              required: [startedAt, endedAt, complete, allReleased, records]
+              properties:
+                startedAt: {type: string, maxLength: 20, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$', description: 'Start of the round, UTC.'}
+                endedAt: {type: string, maxLength: 20, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$', description: 'End of the round, UTC.'}
+                complete: {type: boolean, description: 'False when something could not be read or written; every action is then Unknown.'}
+                allReleased: {type: boolean, description: 'An administrator released every critical action.'}
+                records:
+                  type: array
+                  maxItems: 500
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [name]
+                  items:
+                    type: object
+                    required: [name, declaration, actions]
+                    properties:
+                      name: {type: string, maxLength: 253, pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$', description: The blueprint record.}
+                      approvedDigest: {type: string, maxLength: 71, pattern: '^sha256:[0-9a-f]{64}$', description: The approval this round judged. Absent without one.}
+                      declaration: {type: string, enum: [Usable, Unusable, NotApproved, RecordGone]}
+                      actions:
+                        type: array
+                        maxItems: 100
+                        x-kubernetes-list-type: map
+                        x-kubernetes-list-map-keys: [name]
+                        items:
+                          type: object
+                          required: [name, state]
+                          properties:
+                            name: {type: string, maxLength: 63, pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$', description: The critical action.}
+                            state:
+                              type: string
+                              description: Only InForce means that the platform refuses the action without the confirmation.
+                              enum: [InForce, Pending, Released, SlotsFull, ForeignObject, EarlierRule, Unknown]

@@ -8,7 +8,7 @@ the OpenStack client as rendered, no level:
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/name: selfservice-krateo
         helm.sh/chart: selfservice-krateo-9.8.7
-        krateo.io/console-client: horizon
+        krateo.io/console-client: keystone
       name: child-acme.dev-os
       namespace: tenant-acme
     spec:

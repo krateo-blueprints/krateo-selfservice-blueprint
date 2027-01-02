@@ -50,10 +50,46 @@ resources:
   requests: {cpu: 20m, memory: 32Mi}
   limits: {memory: 128Mi}
 
+# The namespace of the console reports (one small ConfigMap per customer, written by the chart that creates the console's sign-in client). create: true makes
+# this chart create it, kept on uninstall. The order: create it here, point the reports at it (platform key console-reports-namespace of the selfservice
+# chart), and only then point the check at it (check.consoleNamespace).
+consoleReports:
+  create: false
+  namespace: krateo-console-reports
+  # Who may write a report, and about what. Empty (the default): no rule, and the check says `notVerified` instead of `ok`. With entries an admission policy refuses
+  # every other write of a ConfigMap in the namespace. An entry: the blueprint (its record's name), its consoles, and the composition controller that writes
+  # its reports, as the namespace of its account (not that of its CompositionDefinition: docs/gate-writer.md has the command that shows it) and the plural of
+  # its kind; every version of that controller passes. A pool of controllers (cdc-pool-...) cannot be
+  # an entry: its account does not say which blueprint it works for.
+  #   - {blueprint: openstack, consoles: [keystone], namespace: krateo-system, plural: selfservicekrateoes}
+  # For consoleLevels (below) an entry also says where the list of the customers that have the console comes from, one of the two:
+  #     customers: {namespace: krateo-system, configMap: selfservice-platform, key: openstack-sso-tenants}   a comma-separated list of <owner>.<instance>
+  #     reports: [<report name>]                                                                             a fixed list, for a console that is there once
+  # Without either the console stays `notVerified`.
+  writers: []
+
+# The levels of the consoles: the program writes one ConfigMap, blueprint-console-levels, with a key per blueprint record: whether this platform shows the console's
+# sign-in level to be in force. The portal reads it. OFF by default. The chart creates the ConfigMap empty and keeps it on uninstall; an admission policy lets only
+# the program write its data. Useful only with consoleReports.writers: without an entry a console reads `no`.
+# `apply`: `always`, an approved version of a blueprint that names a level for its console switches it on for EVERY customer of that console, and the approval of a later
+# version that names none takes it away again. `never`: the mark is recorded only, and a level an approval had switched on goes. Empty (the default) decides nothing:
+# nothing is applied for the first time, what is applied stays, and the program's status says `notSet`. The selfservice chart reads the switch from the ConfigMap (`applies`), and only
+# in krateo-system. The platform's own setting for a console always wins. Switching a level on or off ends the open sessions of that console once.
+# Read docs/gate-writer.md, The levels of the consoles, before switching it on, and the way back there before switching it off.
+consoleLevels:
+  enabled: false
+  namespace: krateo-system
+  apply: ""
+
+# The report for approvers: after every round the program writes the status of krateo-system/critical-actions (kind CriticalActionReport): per approved blueprint, which
+# critical actions are in force. OFF by default. The chart gate-writer-crd, with the kind and the approvers' right to read it, has to be installed first.
+report:
+  enabled: false
+
 # The gate check: a read-only CronJob that compares what the program did with what the records ask and what the platform shows, and prints
 # JSON lines (files/evaluate.jq); the Alerts below read the lines. OFF by default; independent of `enabled` (without the program it reports the
-# status as absent). It reads only: the program's status and releases ConfigMaps, the slots one by one, the records, and the console-state ConfigMaps
-# the selfservice chart writes per customer (label krateo.io/purpose=console-state, four strings each). It has no right on any other kind.
+# status as absent). It reads only: the program's status and releases ConfigMaps, the slots one by one, the records, and the console reports
+# the selfservice chart writes per customer (ConfigMaps, label krateo.io/purpose=console-state, six strings each). It has no right on any other kind.
 check:
   enabled: false
   everyMinutes: 5
@@ -65,7 +101,8 @@ check:
   # seconds after which the program's own status time is too old: the check reports `stale`, never ok (a stopped, crash-looping or hung program leaves its
   # last status behind). At least the larger of 3 times `interval` and `interval` + `roundDeadline` + `clientTimeout`.
   staleAfterSeconds: 300
-  # the namespace of the per-customer console-state ConfigMaps (the broker namespace of the platform)
+  # the namespace the check reads the console reports in: where they are now. krateo-system until the platform key console-reports-namespace is set and every
+  # customer has been rendered since; then consoleReports.namespace. The check's right to list ConfigMaps moves with it.
   consoleNamespace: krateo-system
   # kubectl, jq and a shell, pinned by digest (the image clean-up-check runs)
   image:

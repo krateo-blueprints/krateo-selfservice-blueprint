@@ -147,8 +147,10 @@ platform status page. They no longer feed anything on the parent.
 
 The four strings of the OpenStack console's client (`clientId`, `found`, `written`, `confirmed`; the chart's `selfservice-krateo.consoleState`) are written twice,
 from the same render: as the annotation `selfservice.krateo.io/console` on the Vcluster object (the status reads it there) and, on a platform, as a ConfigMap
-per customer in the broker namespace named `<customer namespace>-<cluster>-console-state`, label `krateo.io/purpose=console-state`, whose data holds those
-four keys and nothing else. Anything that reads the state outside the status reads the ConfigMap: it needs a read on ConfigMaps of one namespace and no right
-on the Vcluster kind. `chart/tests/vcluster_no_secret_value_test.yaml` fails when a value read from a Secret reaches the Vcluster object. An absent object
+per customer named `<customer namespace>-<cluster>-console-state`, label `krateo.io/purpose=console-state`, in the namespace of the platform key
+`console-reports-namespace` (`krateo-system` without it). Its data holds those four keys and two more, `blueprint` (`openstack`) and `console` (`keystone`), which say
+whose console it is, and nothing else. Anything that reads the state outside the status reads the ConfigMap: it needs a read on ConfigMaps of one namespace and no right
+on the Vcluster kind. `chart/tests/vcluster_no_secret_value_test.yaml` fails when a value read from a Secret reaches the Vcluster object. A customer that the platform key
+`openstack-sso-tenants` lists with the sign-in switched off has the object too, with `found: "unused"`; its status has no console state. An absent object
 means not measured, never ok. Both carry the state as of the customer's last render (the last reconcile of the customer's composition) and no time of
 their own. Changing the annotation or the object does not restart the customer's control plane and adds no inner Helm revision.

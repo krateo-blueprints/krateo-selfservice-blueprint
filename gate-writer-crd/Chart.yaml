@@ -1,0 +1,20 @@
+apiVersion: v2
+# The kind of the gate writer's report for approvers, CriticalActionReport (blueprints.krateo.io/v1alpha1), and the right to read it. Installed BEFORE the
+# gate-writer chart, which creates the one object of the kind with report.enabled: an installer that checks a chart against the kinds the cluster serves refuses the
+# object otherwise. Removing this chart removes the kind and the right; nothing of it is kept (docs/gate-writer.md, The report for approvers).
+# Released by this repo's release workflow, at the same version as gate-writer.
+name: gate-writer-crd
+description: "The kind CriticalActionReport, in which the gate writer says which critical actions are in force, and the approvers' right to read its one object."
+type: application
+version: CHART_VERSION
+kubeVersion: ">=1.30.0-0"
+home: https://krateo.io
+keywords:
+  - krateo
+  - admission
+  - crd
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
+annotations:
+  krateo.io/category: operations
+  krateo.io/maturity: alpha

@@ -1,0 +1,18 @@
+{{- /*
+The namespace of the console reports (docs/gate-writer.md, The consoles). A namespace of its own, so that the check needs no right on the ConfigMaps of the
+platform's own namespace, and no customer has a right there. Its own switch, apart from the check: it has to exist BEFORE the platform key
+console-reports-namespace points the reports at it. Kept on uninstall (helm.sh/resource-policy: keep): the reports belong to the customers' releases.
+*/}}
+{{- if .Values.consoleReports.create }}
+{{- if or (eq .Values.consoleReports.namespace .Release.Namespace) (eq .Values.consoleReports.namespace .Values.recordNamespace) }}
+{{- fail "gate-writer: consoleReports.namespace must be a namespace of its own, not the release namespace and not recordNamespace" }}
+{{- end }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.consoleReports.namespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+{{- end }}

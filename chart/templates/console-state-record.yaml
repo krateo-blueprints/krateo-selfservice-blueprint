@@ -1,26 +1,42 @@
 {{- include "selfservice-krateo.applyPlatform" . -}}
 {{- /*
-The OpenStack console's client state, as an object of its own for the one read that needs it (the gate check, docs/gate-writer.md): one ConfigMap per
-customer in the broker namespace, fixed name <customer namespace>-<cluster>-console-state, label krateo.io/purpose=console-state, and nothing in it but
-the four strings of selfservice-krateo.consoleState (clientId, found, written, confirmed). The same four strings ride as an annotation on the Vcluster
-object for the composition status; the reader of THIS object needs no right on the Vcluster kind. Rendered on a platform only (a standalone install has no neighbours), and only for a tenant with OpenStack sign-in through
-the platform's Keycloak: any other tenant has no object, and an absent object means not measured, never ok. It goes with the release.
+The console report: the OpenStack console's client state, as an object of its own for the one read that needs it (the gate check, docs/gate-writer.md). One
+ConfigMap per customer in the namespace of the platform key console-reports-namespace (the broker namespace without it), fixed name
+<customer namespace>-<cluster>-console-state, label krateo.io/purpose=console-state, and nothing in it but six strings: whose console it is (blueprint, console)
+and the four of selfservice-krateo.consoleState (clientId, found, written, confirmed). The two names are fixed here, by the chart that creates the client: no
+value, no platform key and no blueprint sets them. The four strings also ride as an annotation on the Vcluster object for the composition status; the reader of
+THIS object needs no right on the Vcluster kind. Rendered on a platform only (a standalone install has no neighbours), and only for a tenant with OpenStack
+sign-in through the platform's Keycloak, or one the platform key openstack-sso-tenants lists that has it switched off: that one says found: "unused", so that a listed
+tenant without an object is always a report that is missing. Any other tenant has no object, and an absent object means not measured, never ok. It goes with the
+release.
 */ -}}
 {{- $console := include "selfservice-krateo.consoleState" . -}}
-{{- if and $console (include "selfservice-krateo.onPlatform" .) -}}
+{{- $platform := include "selfservice-krateo.onPlatform" . -}}
+{{- if and $platform (not $console) -}}
+{{-   $p := (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform").data | default dict -}}
+{{-   range $e := splitList "," (index $p "openstack-sso-tenants" | default "" | toString) -}}
+{{-     if eq (trim $e) (include "selfservice-krateo.tenantName" $) -}}
+{{-       $console = dict "clientId" "" "found" "unused" "written" "" "confirmed" "" | toJson -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- if and $console $platform -}}
 {{- $s := $console | fromJson -}}
+{{- $reports := include "selfservice-krateo.consoleReportsNamespace" . -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ printf "%s-%s-console-state" .Release.Namespace (include "selfservice-krateo.clusterName" .) }}
-  namespace: {{ include "selfservice-krateo.brokerNamespace" . }}
-  {{- include "selfservice-krateo.ownedByNamespace" (list . "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) (printf "%s-%s-console-state" .Release.Namespace (include "selfservice-krateo.clusterName" .)) (dict)) | nindent 2 }}
+  namespace: {{ $reports }}
+  {{- include "selfservice-krateo.ownedByNamespace" (list . "v1" "ConfigMap" $reports (printf "%s-%s-console-state" .Release.Namespace (include "selfservice-krateo.clusterName" .)) (dict)) | nindent 2 }}
   labels:
     krateo.io/purpose: console-state
     selfservice.krateo.io/customer-namespace: {{ .Release.Namespace | quote }}
     selfservice.krateo.io/cluster: {{ include "selfservice-krateo.clusterName" . | quote }}
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 data:
+  blueprint: "openstack"
+  console: "keystone"
   clientId: {{ $s.clientId | toString | quote }}
   found: {{ $s.found | toString | quote }}
   written: {{ $s.written | toString | quote }}

@@ -14,6 +14,7 @@ chart/templates/_helpers.tpl :: $name :: the name of a setting, written by the c
 chart/templates/_profile.tpl :: $path :: a path from the chart's own list of profile fields
 chart/templates/vcluster.yaml :: (join " and " $caMissing) :: the words name and key, appended by the chart
 chart/templates/vcluster.yaml :: (join ", " $proKeys) :: key names from the chart's own list
+gate-writer/templates/validate.yaml :: (int $n) :: a position in a list, counted by the chart
 git-provider-token/templates/_helpers.tpl :: $p :: a permission name from the list the chart writes there
 github-property-definitions/templates/definitions.yaml :: $pos :: a position in the chart's own file, counted by the chart
 github-property-definitions/templates/definitions.yaml :: $npos :: a position in the chart's own file, counted by the chart

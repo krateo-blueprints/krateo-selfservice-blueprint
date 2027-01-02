@@ -15,6 +15,11 @@ ADM = "admissionregistration.k8s.io"
 KINDS = ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
 RELEASES = "krateo-gate-releases-level"  # the one admission policy of the chart that is no slot: who may write a release. The program has no right on it.
 
+WRITERS = "krateo-console-reports-writers"  # who may write a console report, only with consoleReports.writers. The program (with consoleLevels) and the check read it, by name.
+LEVELS_POLICY = "krateo-console-levels-writer"  # who may write blueprint-console-levels, only with consoleLevels.enabled. Nobody the chart renders has a right on it.
+
+REPORT_POLICY = "krateo-critical-action-report"  # who may write the report for approvers, only with report.enabled.
+
 
 def slots(n):
     return ["krateo-bp-gate-slot-%02d" % i for i in range(1, n + 1)]
@@ -38,22 +43,29 @@ def grant(group, resources, names, verbs):
     return {(group, r, n, v) for r in resources for n in (names or [None]) for v in verbs}
 
 
-def expected_roles(n, ns, rec, con):
+def expected_roles(n, ns, rec, con, writers=False, levels=False, report=False):
     s = slots(n)
-    return {
-        ("ClusterRole", "", "gate-writer-" + ns): grant(ADM, KINDS, s, ["get", "update"]),
+    want = {
+        ("ClusterRole", "", "gate-writer-" + ns): grant(ADM, KINDS, s, ["get", "update"]) | (grant(ADM, KINDS, [WRITERS], ["get"]) if writers and levels else set()),
         ("Role", rec, "gate-writer-records"): grant("", ["configmaps"], None, ["get", "list"]) | grant("", ["events"], None, ["create"]),
         ("Role", ns, "gate-writer"): grant("", ["configmaps"], ["gate-writer-releases"], ["get"])
         | grant("", ["configmaps"], ["gate-writer-status"], ["get", "update"]) | grant("", ["events"], None, ["create"]),
-        ("ClusterRole", "", "gate-check-" + ns): grant(ADM, KINDS[:1], s, ["get"]),
+        ("ClusterRole", "", "gate-check-" + ns): grant(ADM, KINDS[:1], s, ["get"]) | (grant(ADM, KINDS, [WRITERS], ["get"]) if writers else set()),
         ("Role", rec, "gate-check-records"): grant("", ["configmaps"], None, ["get", "list"]),
         ("Role", ns, "gate-check"): grant("", ["configmaps"], ["gate-writer-status", "gate-writer-releases"], ["get"]),
         ("Role", con, "gate-check-console"): grant("", ["configmaps"], None, ["get", "list"]),
     }
+    if levels:  # rendered with one customers' list, krateo-system/selfservice-platform, and the reports in krateo-console-reports
+        want[("Role", "krateo-system", "gate-writer-levels")] = grant("", ["configmaps"], ["blueprint-console-levels"], ["get", "update"]) | grant("", ["configmaps"], ["selfservice-platform"], ["get"])
+        want[("Role", "krateo-console-reports", "gate-writer-reports")] = grant("", ["configmaps"], None, ["list"])
+        want[("Role", "krateo-system", "gate-check-levels")] = grant("", ["configmaps"], ["blueprint-console-levels"], ["get"])
+    if report:
+        want[("Role", "krateo-system", "gate-writer-report")] = grant("blueprints.krateo.io", ["criticalactionreports"], ["critical-actions"], ["get"]) | grant("blueprints.krateo.io", ["criticalactionreports/status"], ["critical-actions"], ["update"])
+    return want
 
 
 def rendered_errors(docs, a):
-    want = expected_roles(a.slots, a.namespace, a.records, a.console)
+    want = expected_roles(a.slots, a.namespace, a.records, a.console, a.writers, a.levels, a.report)
     errs, seen = [], {}
     for d in docs:
         k, m = d["kind"], d["metadata"]
@@ -75,7 +87,7 @@ def rendered_errors(docs, a):
         for right in sorted(want.get(key, set()) - seen.get(key, set()), key=str):
             errs.append("missing in %s: %s" % (key, right))
     adm = sorted((d["kind"], d["metadata"]["name"]) for d in docs if d.get("apiVersion", "").startswith(ADM))
-    if adm != sorted((k, s) for k in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding") for s in slots(a.slots) + [RELEASES]):
+    if adm != sorted((k, s) for k in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding") for s in slots(a.slots) + [RELEASES] + ([WRITERS] if a.writers else []) + ([LEVELS_POLICY] if a.levels else []) + ([REPORT_POLICY] if a.report else [])):
         errs.append("the admission objects are not exactly the slots and %s: %s" % (RELEASES, adm))
     return errs
 
@@ -99,6 +111,9 @@ def main():
     p.add_argument("--records", default="krateo-blueprint-records")
     p.add_argument("--console", default="krateo-system")
     p.add_argument("--releases", action="store_true", help="controller: the chart has the policy for the releases (after 0.2.176)")
+    p.add_argument("--writers", action="store_true", help="rendered: consoleReports.writers has entries")
+    p.add_argument("--levels", action="store_true", help="rendered: consoleLevels.enabled, with writers and the customers' list krateo-system/selfservice-platform")
+    p.add_argument("--report", action="store_true", help="rendered: report.enabled")
     a = p.parse_intermixed_args()  # the file may stand after the options, in every Python version
     text = open(a.file).read() if a.file else sys.stdin.read()
     if a.what == "rendered":
@@ -116,6 +131,14 @@ def main():
             "the program may change the policy for the releases": lambda d: role(d, cr)["rules"][0]["resourceNames"].append(RELEASES),
             "an admission object that is no slot": lambda d: d.append({"apiVersion": ADM + "/v1", "kind": "ValidatingAdmissionPolicy", "metadata": {"name": "another-policy"}}),
         }
+        if a.levels:
+            plants["the program may write every ConfigMap where the levels are"] = lambda d: role(d, "gate-writer-levels")["rules"][0].pop("resourceNames")
+            plants["the program may change the customers' list"] = lambda d: role(d, "gate-writer-levels")["rules"][1]["verbs"].append("update")
+            plants["the program may write a report"] = lambda d: role(d, "gate-writer-reports")["rules"][0]["verbs"].append("update")
+            plants["the check may write the levels"] = lambda d: role(d, "gate-check-levels")["rules"][0]["verbs"].append("update")
+        if a.report:
+            plants["the program may write every report"] = lambda d: role(d, "gate-writer-report")["rules"][1].pop("resourceNames")
+            plants["the program may create a report"] = lambda d: role(d, "gate-writer-report")["rules"][0]["verbs"].append("create")
     else:
         data, errors = json.loads(text), controller_errors
         plants = {

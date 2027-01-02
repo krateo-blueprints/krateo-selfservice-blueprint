@@ -8,12 +8,14 @@
 # provider would write. There is no composition controller: each "render" below is one run of `helm template --dry-run=server`, applied.
 #
 # Planted: the client missing, not ready, ready but not rendered again, changed and not confirmed at the new generation, changed on the live
-# object with no render after it, the object with a value missing, the object missing, and no OpenStack sign-in.
+# object with no render after it, the object with a value missing, a report without the two names, a report of another blueprint, the object
+# missing, and no OpenStack sign-in (a listed customer and one that is not). Then the reports move to a namespace of their own, and the check's right with them, and the rule for who may write a report is
+# switched on: only then does the check say ok. Until then a report at the right level is notVerified. hack/kind-console-writers.sh tests the rule itself.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 cluster="constate-$$"; work="$(mktemp -d)"; kc="$work/kubeconfig"
-ns=tenant-acme; client=child-acme.dev-os; cm=tenant-acme-dev-console-state; gw=gate-writer
+reports=krateo-console-reports; ns=tenant-acme; client=child-acme.dev-os; cm=tenant-acme-dev-console-state; gw=gate-writer
 K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }
 cleanup() {
@@ -103,15 +105,16 @@ provider_ready() { # provider_ready <observedGeneration> <True|False>
 
 # the check: its chart installed with the program off and the CronJob suspended; each call of `check` is one Job made from the CronJob
 H install gw "$work/gate-writer" -n "$gw" --create-namespace --set check.enabled=true --set check.suspend=true --set check.image.repository=mirror.gcr.io/alpine/k8s >/dev/null
-K -n krateo-blueprint-records create configmap blueprint-record-web --from-literal=approved.digest=sha256:x --from-literal=approved.gate= \
+K -n krateo-blueprint-records create configmap blueprint-record-openstack --from-literal=approved.digest=sha256:x --from-literal=approved.gate= \
   --from-literal='approved.console={"clientId":"keystone","requiresAcr":"urn:krateo:loa:2"}' >/dev/null
 n=0
-check() { # sets `state` (the console line's state, empty when there is no line) and `counts` (consoleNotOk,consoleNotConfirmed)
+check() { # sets `state` (the console line's state, empty when there is no line) and `counts` (consoleNotOk,consoleNotConfirmed) of the record openstack; `all` has every console line as record=state
   n=$((n+1)); K -n "$gw" create job --from=cronjob/gate-check "run-$n" >/dev/null
   for _ in $(seq 1 90); do [ -n "$(K -n "$gw" get job "run-$n" -o jsonpath='{.status.succeeded}{.status.failed}')" ] && break; sleep 2; done
   K -n "$gw" logs "job/run-$n" >"$work/check.log"
   grep -q '"krateo.gate.run"' "$work/check.log" || die "run $n printed no run line: $(head -c 600 "$work/check.log")"
-  state="$(jq -r 'select(.event? == "krateo.gate.console") | .state' <"$work/check.log")"
+  state="$(jq -r 'select(.event? == "krateo.gate.console" and .record == "openstack") | .state' <"$work/check.log")"
+  all="$(jq -r 'select(.event? == "krateo.gate.console") | "\(.record // "-")=\(.state)"' <"$work/check.log" | sort | tr '\n' ' ')"
   counts="$(jq -r 'select(.event? == "krateo.gate.run") | "\(.consoleNotOk),\(.consoleNotConfirmed)"' <"$work/check.log")"
 }
 expect() { check; eq "$1: the object" "$(strings)" "$2"; eq "$1: the check" "$state" "$3"; eq "$1: not ok, not confirmed" "$counts" "$4"; }
@@ -121,7 +124,8 @@ render_state
 expect "no client yet" "none||" clientMissing 1,0
 # 2 the client the chart renders, created; the provider has said nothing
 apply_one KeycloakClient "$client"
-eq "the rendered client carries the label the state is found by" "$(K -n "$ns" get keycloakclients "$client" -o jsonpath='{.metadata.labels.krateo\.io/console-client}')" horizon
+eq "the rendered client carries the label the state is found by" "$(K -n "$ns" get keycloakclients "$client" -o jsonpath='{.metadata.labels.krateo\.io/console-client}')" keystone
+eq "the report names its blueprint and its console" "$(K -n krateo-system get configmap "$cm" -o jsonpath='{.data.blueprint}/{.data.console}')" openstack/keystone
 render_state
 expect "marked, no status" "yes|gold|not confirmed" notConfirmed 0,1
 provider_ready "$(generation)" False; render_state
@@ -130,27 +134,77 @@ expect "marked, Ready False" "yes|gold|not confirmed" notConfirmed 0,1
 provider_ready "$(generation)" True
 expect "ready, not rendered again" "yes|gold|not confirmed" notConfirmed 0,1
 render_state
-expect "ready and rendered" "yes|gold|gold" ok 0,0
+expect "ready and rendered" "yes|gold|gold" notVerified 0,0
+# a client that still carries the label's former value is found too
+K -n "$ns" label keycloakclients "$client" krateo.io/console-client=horizon --overwrite >/dev/null; render_state
+expect "the label's former value" "yes|gold|gold" notVerified 0,0
+apply_one KeycloakClient "$client"
+# another blueprint's approved mark for a console of the same name: this customer's report is not its report
+K -n krateo-blueprint-records create configmap blueprint-record-web --from-literal=approved.digest=sha256:x --from-literal=approved.gate= \
+  --from-literal='approved.console={"clientId":"keystone","requiresAcr":"urn:krateo:loa:2"}' >/dev/null
+check; eq "a report counts for its own blueprint only" "$all" "openstack=notVerified web=unknownConsole "
+K -n krateo-blueprint-records delete configmap blueprint-record-web >/dev/null
+# and a report of another blueprint alone says nothing about openstack
+K -n krateo-system patch configmap "$cm" --type=merge -p '{"data":{"blueprint":"web"}}' >/dev/null
+check; eq "another blueprint's report does not count for openstack" "$all" "openstack=unknownConsole "
+# a report without the two names, as an earlier version wrote it
+K -n krateo-system patch configmap "$cm" --type=json -p '[{"op":"remove","path":"/data/blueprint"},{"op":"remove","path":"/data/console"}]' >/dev/null
+check; eq "a report without the names is out of date and never ok" "$all" "-=reportOutdated openstack=unknownConsole "; eq "a report without the names: not ok, not confirmed" "$counts" 0,1
+render_state; check; eq "the next render puts it right" "$all" "openstack=notVerified "
 # 4 the live client changes (a new generation the provider has not observed)
 old="$(generation)"
 K -n "$ns" patch keycloakclients "$client" --type=merge -p '{"spec":{"attributes":{"minimum.acr.value":"silver"}}}' >/dev/null
 [ "$(generation)" -gt "$old" ] || die "the change made no new generation"
 # the object says what the last render saw
-expect "changed on the live object, not rendered again (as of the last render)" "yes|gold|gold" ok 0,0
+expect "changed on the live object, not rendered again (as of the last render)" "yes|gold|gold" notVerified 0,0
 render_state
 expect "rendered with a status of the older generation" "yes|silver|not confirmed" levelDiffers 1,0
 # 5 the object with a value missing, then missing as a whole
 K -n krateo-system patch configmap "$cm" --type=json -p '[{"op":"remove","path":"/data/found"}]' >/dev/null
 check; eq "a value missing from the object is unreadable, never ok" "$state" unreadable; eq "a value missing: not ok, not confirmed" "$counts" 0,1
 K -n krateo-system delete configmap "$cm" >/dev/null
-check; eq "no object is notVisible, never ok" "$state" notVisible
-# 6 no OpenStack sign-in: no object is rendered
+check; eq "no report is unknownConsole, never ok" "$state" unknownConsole
+# 5b the reports in a namespace of their own: the chart creates it, the platform key points the reports at it, then the check follows
+K -n krateo-system patch configmap selfservice-platform --type=merge -p "{\"data\":{\"console-reports-namespace\":\"$reports\"}}" >/dev/null
+if (render) 2>"$work/missing.txt"; then die "the render went on without the namespace of the reports"; fi
+grep -q "console-reports-namespace names a namespace that does not exist; create it with gate-writer consoleReports.create first" "$work/missing.txt" && echo "PASS: the key before the namespace: the render says what to do first" || die "stopped for another reason: $(tail -c 600 "$work/missing.txt")"
+H upgrade gw "$work/gate-writer" -n "$gw" --reuse-values --set consoleReports.create=true >/dev/null
+eq "the namespace of the reports exists and is kept" "$(K get namespace "$reports" -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}')" keep
+# the live client is at the approved level and confirmed again
+K -n "$ns" patch keycloakclients "$client" --type=merge -p '{"spec":{"attributes":{"minimum.acr.value":"gold"}}}' >/dev/null; provider_ready "$(generation)" True
+render_state
+eq "the report is in the new namespace" "$(K -n "$reports" get configmap "$cm" -o jsonpath='{.data.blueprint}/{.data.console}/{.data.found}/{.data.confirmed}')" openstack/keystone/yes/gold
+eq "and not in the old one" "$(K -n krateo-system get configmap "$cm" --ignore-not-found -o name)" ""
+check; eq "the check still looks at the old namespace: never ok" "$state" unknownConsole
+H upgrade gw "$work/gate-writer" -n "$gw" --reuse-values --set check.consoleNamespace="$reports" >/dev/null
+check; eq "the check reads the reports in the new namespace, and nothing vouches for them yet" "$state" notVerified
+# the rule for who may write a report; a report from before the rule stays notVerified, one written a minute after it is ok
+writer=system:serviceaccount:krateo-system:selfservicekrateoes-v0-2-175
+K create clusterrole test-writer --verb=get,list,create,update,patch,delete --resource=configmaps >/dev/null
+K create clusterrolebinding test-writer --clusterrole=test-writer --serviceaccount=krateo-system:selfservicekrateoes-v0-2-175 >/dev/null
+H upgrade gw "$work/gate-writer" -n "$gw" --reuse-values \
+  --set-json 'consoleReports.writers=[{"blueprint":"openstack","consoles":["keystone"],"namespace":"krateo-system","plural":"selfservicekrateoes"}]' >/dev/null
+check; eq "a report from before the rule is not verified" "$state" notVerified
+sleep 65
+K -n "$reports" delete configmap "$cm" >/dev/null; pick ConfigMap "$cm" >"$work/one.yaml"
+K apply -f "$work/one.yaml" >"$work/refused.txt" 2>&1 && die "an account that is not listed wrote a report" || true
+grep -q 'only the controllers listed in the gate-writer chart' "$work/refused.txt" && echo "PASS: an account that is not listed is refused with the sentence of the rule" || die "refused for another reason: $(cat "$work/refused.txt")"
+K --as "$writer" apply -f "$work/one.yaml" >/dev/null
+check; eq "written by the listed controller under the rule: ok" "$state" ok
+K delete validatingadmissionpolicybinding krateo-console-reports-writers >/dev/null
+check; eq "the rule's binding is gone: not verified, never ok" "$state" notVerified
+# 6 no OpenStack sign-in. A customer the platform key openstack-sso-tenants lists says so: its console is unused, which is not a report that is missing
+render false; apply_one ConfigMap "$cm"
+eq "listed, sign-in off: the report says unused" "$(K -n "$reports" get configmap "$cm" -o jsonpath='{.data.blueprint}/{.data.console}/{.data.clientId}|{.data.found}|{.data.written}|{.data.confirmed}')" "openstack/keystone/|unused||"
+check; eq "listed, sign-in off: the check says unused, never ok" "$state" unused; eq "listed, sign-in off: no fault" "$counts" 0,0
+# a customer that is not listed: no object is rendered
+K -n krateo-system patch configmap selfservice-platform --type=merge -p '{"data":{"openstack-sso-tenants":"other.one"}}' >/dev/null
 render false
-[ -z "$(pick ConfigMap "$cm")" ] && echo "PASS: no console-state object without OpenStack sign-in" || die "an object is rendered without OpenStack sign-in"
+[ -z "$(pick ConfigMap "$cm")" ] && echo "PASS: no console-state object for a customer that is not listed and has no OpenStack sign-in" || die "an object is rendered for a customer that is not listed and has no OpenStack sign-in"
 # 7 the rights the check ran with
 sa="system:serviceaccount:$gw:gate-check"
-eq "the check may read the console-state objects" "$(K auth can-i list configmaps -n krateo-system --as "$sa" || true)" yes
-for v in "create configmaps -n krateo-system" "update configmaps -n krateo-system" "get secrets -n krateo-system" "get keycloakclients.keycloak.ogen.krateo.io -n $ns" "list configmaps -n $ns"; do
+eq "the check may read the console reports" "$(K auth can-i list configmaps -n "$reports" --as "$sa" || true)" yes
+for v in "list configmaps -n krateo-system" "get configmaps -n krateo-system" "create configmaps -n $reports" "update configmaps -n $reports" "create configmaps -n krateo-system" "update configmaps -n krateo-system" "get secrets -n krateo-system" "get keycloakclients.keycloak.ogen.krateo.io -n $ns" "list configmaps -n $ns"; do
   # shellcheck disable=SC2086
   eq "the check may not $v" "$(K auth can-i $v --as "$sa" || true)" no
 done

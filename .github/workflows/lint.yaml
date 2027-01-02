@@ -502,6 +502,8 @@ jobs:
           # chart/ reads the ChildPlatformProfile with lookup and refuses to render without it: the runner fakes the profile in
           # every test (hack/unittest-chart.sh). A plain `helm unittest chart` fails every suite, by design.
           bash hack/unittest-chart.sh
+          # Each row about a console level from an approved version fails with its planted fault, and only it (hack/test-console-approved-faults.sh).
+          bash hack/test-console-approved-faults.sh
           # An existing platform renders the same spec whatever the storage class key says (hack/check-storage-class-stable.py).
           python3 -I hack/check-storage-class-stable.py
           # On a platform the CR's pull namespace, Secret name and key and its broker namespace change nothing: the other and the clean suite must render the same documents.
@@ -551,6 +553,7 @@ jobs:
           helm unittest backup-copy
           bash backup-copy/hack/check-cidr-refusal.sh
           helm unittest gate-writer
+          helm unittest gate-writer-crd
 
       # Authoritative. selfservice-status's child-readiness filters (rendered, then run with jq against
       # fixture pod and Vcluster lists) and the statusDataTemplate expression the installer declares.
@@ -980,6 +983,23 @@ jobs:
             helm template gate-writer gate-writer -n gw --set enabled=true --set check.enabled=true --set slots=$n > "$RUNNER_TEMP/gw-rights.yaml"
             python3 gate-writer/hack/check-rights.py rendered --slots $n --namespace gw "$RUNNER_TEMP/gw-rights.yaml"
           done
+          # the console reports in a namespace of their own: the check's right to list ConfigMaps is there and no longer in krateo-system
+          helm template gate-writer gate-writer -n gw --set enabled=true --set check.enabled=true --set slots=3 --set consoleReports.create=true \
+            --set check.consoleNamespace=krateo-console-reports > "$RUNNER_TEMP/gw-rights.yaml"
+          python3 gate-writer/hack/check-rights.py rendered --slots 3 --namespace gw --console krateo-console-reports "$RUNNER_TEMP/gw-rights.yaml"
+          helm template gate-writer gate-writer -n gw --set enabled=true --set check.enabled=true --set slots=3 --set check.consoleNamespace=krateo-console-reports \
+            --set-json 'consoleReports.writers=[{"blueprint":"openstack","consoles":["keystone"],"namespace":"krateo-system","plural":"selfservicekrateoes"}]' > "$RUNNER_TEMP/gw-rights.yaml"
+          python3 gate-writer/hack/check-rights.py rendered --slots 3 --namespace gw --console krateo-console-reports --writers "$RUNNER_TEMP/gw-rights.yaml"
+          # the levels of the consoles: what the program and the check may do on top, by name
+          helm template gate-writer gate-writer -n gw --set enabled=true --set check.enabled=true --set slots=3 --set check.consoleNamespace=krateo-console-reports --set consoleLevels.enabled=true \
+            --set-json 'consoleReports.writers=[{"blueprint":"openstack","consoles":["keystone"],"namespace":"krateo-system","plural":"selfservicekrateoes","customers":{"namespace":"krateo-system","configMap":"selfservice-platform","key":"openstack-sso-tenants"}}]' > "$RUNNER_TEMP/gw-rights.yaml"
+          python3 gate-writer/hack/check-rights.py rendered --slots 3 --namespace gw --console krateo-console-reports --writers --levels "$RUNNER_TEMP/gw-rights.yaml"
+          # the report for approvers: get one object, update its status
+          helm template gate-writer gate-writer -n gw --set enabled=true --set check.enabled=true --set slots=3 --set report.enabled=true > "$RUNNER_TEMP/gw-rights.yaml"
+          python3 gate-writer/hack/check-rights.py rendered --slots 3 --namespace gw --report "$RUNNER_TEMP/gw-rights.yaml"
+          # the approvers' right to read it is the gate-writer-crd chart's, and has to name the same groups as blueprint-rollout
+          helm lint --strict gate-writer-crd
+          bash hack/check-approver-groups.sh --self-test
           pkg="$(mktemp -d)"
           helm package gate-writer -d "$pkg" > /dev/null
           if tar tzf "$pkg"/gate-writer-*.tgz | grep -E '(^|/)(tests|hack|ci)(/|$)'; then echo "::error::the packaged gate-writer contains tests/, hack/ or ci/"; exit 1; fi

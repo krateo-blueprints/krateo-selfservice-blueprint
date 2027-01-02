@@ -1,0 +1,41 @@
+suite: the kind of the report for approvers, and the right to read it
+templates:
+  - templates/crd.yaml
+  - templates/approver-rbac.yaml
+tests:
+  - it: is a namespaced kind with a status of its own, and goes with the chart
+    template: templates/crd.yaml
+    asserts:
+      - isKind: {of: CustomResourceDefinition}
+      - equal: {path: metadata.name, value: criticalactionreports.blueprints.krateo.io}
+      - equal: {path: spec.scope, value: Namespaced}
+      - exists: {path: 'spec.versions[0].subresources.status'}
+      - notExists: {path: metadata.annotations}
+  - it: knows these words and no other
+    template: templates/crd.yaml
+    asserts:
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.status.properties.records.items.properties.declaration.enum', value: [Usable, Unusable, NotApproved, RecordGone]}
+      - equal:
+          path: 'spec.versions[0].schema.openAPIV3Schema.properties.status.properties.records.items.properties.actions.items.properties.state.enum'
+          value: [InForce, Pending, Released, SlotsFull, ForeignObject, EarlierRule, Unknown]
+  - it: nobody may read it by default
+    template: templates/approver-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: each group may get the one object, and nothing else
+    set: {approverGroups: [admins, "platform:approvers"]}
+    template: templates/approver-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - equal: {path: rules, value: [{apiGroups: [blueprints.krateo.io], resources: [criticalactionreports], resourceNames: [critical-actions], verbs: [get]}]}
+        documentIndex: 0
+      - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]}
+        documentIndex: 1
+      - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "platform:approvers"}]}
+        documentIndex: 2
+      - equal: {path: metadata.namespace, value: krateo-system}
+  - it: a group name that could be read as something else is refused
+    set: {approverGroups: ["a b"]}
+    template: templates/approver-rbac.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'approverGroups'}

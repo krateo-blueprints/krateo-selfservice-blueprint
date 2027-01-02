@@ -1,0 +1,1123 @@
+suite: OpenStack console, a level that an approved blueprint version sets (every row has a planted fault in hack/test-console-approved-faults.sh)
+chart:
+  version: 9.8.7
+templates:
+  - templates/parent-sso.yaml
+capabilities:
+  apiVersions: [keycloak.ogen.krateo.io/v1/KeycloakClient, keycloak.ogen.krateo.io/v1/KeycloakClientFlowBinding]
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.openstackSso.enabled: true
+profile:
+  childKrateo.platformStatus.enabled: false
+  childKrateo.openstack.version: "0.3.83"
+  childKrateo.ssoFederation.chart.version: 0.5.3
+kubernetesProvider:
+  scheme:
+    "keycloak.ogen.krateo.io/v1/KeycloakClient": {gvr: {group: keycloak.ogen.krateo.io, version: v1, resource: keycloakclients}, namespaced: true}
+    "keycloak.ogen.krateo.io/v1/KeycloakClientFlowBinding": {gvr: {group: keycloak.ogen.krateo.io, version: v1, resource: keycloakclientflowbindings}, namespaced: true}
+    "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+    "identity.krateo.io/v1alpha1/GroupMembership": {gvr: {group: identity.krateo.io, version: v1alpha1, resource: groupmemberships}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    # The owner's membership exists already (an existing owner): it is kept as it is (selfservice-krateo.ownerMembership).
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata: {name: groupmemberships.identity.krateo.io}
+      spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {type: object, properties: {spec: {type: object, properties: {username: {type: string}, group: {type: string}, expectedUserId: {type: string}}}}}}}]}
+    - apiVersion: identity.krateo.io/v1alpha1
+      kind: GroupMembership
+      metadata: {name: "child-acme.dev-member", namespace: tenant-acme, labels: {identity.krateo.io/user: acme}}
+      spec: {username: acme, group: "child:acme.dev:member"}
+    # the rule that keeps everybody but the gate writer from the levels, and its binding; the suites without them are below
+    - apiVersion: admissionregistration.k8s.io/v1
+      kind: ValidatingAdmissionPolicy
+      metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+      spec: {failurePolicy: Fail}
+    - apiVersion: admissionregistration.k8s.io/v1
+      kind: ValidatingAdmissionPolicyBinding
+      metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+      spec: {policyName: krateo-console-levels-writer, validationActions: [Deny]}
+tests:
+  - it: 'first-render: the level of the approved version, with its binding'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: &platform
+            ingress-domain: cmp.example.test
+            os-interface: internal
+            underlay-mtu: "1460"
+            cluster-issuer: issuer
+            openstack-sso-tenants: " acme.dev , other.one"
+            parent-sso-enabled: "true"
+            parent-sso-step-up-flow-alias: krateo-portal-stepup-levels
+            parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+            parent-sso-realm: krateo
+            parent-sso-client-configuration: keycloak-admin
+            parent-sso-group-configuration: keycloak-admin-groups
+            parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+            parent-sso-hook-realm: krateo-hook
+            parent-sso-hook-client-id: identity-lifecycle
+            parent-sso-hook-secret: identity-lifecycle-idp
+            parent-sso-hook-secret-key: clientSecret
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - equal: {path: 'metadata.annotations["krateo.io/console-level-from"]', value: approval}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'existing-customer: the minimum comes first, the binding with the next pass'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0}
+          spec: {attributes: {"pkce.code.challenge.method": "S256"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 5}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - equal: {path: 'metadata.annotations["krateo.io/console-level-from"]', value: approval}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'platform-wins: the platform key names another level'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform, openstack-console-requires-acr: "silver"}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "silver"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'not-applied: recorded only, as without this feature'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"no","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'withdrawn-first-pass: the binding goes, the minimum stays'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"none","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 5}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - equal: {path: 'metadata.annotations["krateo.io/console-level-from"]', value: approval}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'withdrawn-second-pass: the minimum goes'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"none","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 5}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: ""}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - equal: {path: 'metadata.annotations["krateo.io/console-level-from"]', value: approval}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'withdrawn-platform-asks: a later version asks for none and the platform key does, it stays on'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform, openstack-console-requires-acr: "gold"}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"none","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'withdrawn-never-applied: nothing is sent'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"none","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0}
+          spec: {attributes: {"pkce.code.challenge.method": "S256"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'withdrawn-not-from-approval: the level came from the platform key, which is gone, the render stops'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"none","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - failedTemplate: {errorPattern: 'openstack-console-requires-acr is absent'}
+  - it: 'key-lost-same-level: the platform key named the level and is gone, a version with the same level is approved, the render stops'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - failedTemplate: {errorPattern: 'openstack-console-requires-acr is absent'}
+  - it: 'key-lost-other-level: the same with another approved level, the render stops'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"silver","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - failedTemplate: {errorPattern: 'openstack-console-requires-acr is absent'}
+  - it: 'key-lost-binding-only: only the flow binding is left of it, the render stops'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0}
+          spec: {attributes: {"pkce.code.challenge.method": "S256"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - failedTemplate: {errorPattern: 'openstack-console-requires-acr is absent'}
+  - it: 'foreign-record: another blueprint names a console of this name'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {web: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'other-console: the mark is for another console'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"admin","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'levels-gone: what an approval set stays, also with an empty platform key'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform, openstack-console-requires-acr: ""}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - equal: {path: 'metadata.annotations["krateo.io/console-level-from"]', value: approval}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'levels-gone-platform-off: what the platform key set goes, as without this feature'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform, openstack-console-requires-acr: ""}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 5}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'broken-text: what an approval set stays'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"mark":'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - equal: {path: 'metadata.annotations["krateo.io/console-level-from"]', value: approval}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'mark-vanished: what an approval set stays'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - equal: {path: 'metadata.annotations["krateo.io/console-level-from"]', value: approval}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'older-writer: a key that does not say whether it applies changes nothing'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"silver","version":"1.4.0","digest":"sha256:d","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - equal: {path: 'metadata.annotations["krateo.io/console-level-from"]', value: approval}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'not-decided: nobody decided whether approvals apply, what an approval set stays'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"silver","version":"1.4.0","digest":"sha256:d","applies":"notSet","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - equal: {path: 'metadata.annotations["krateo.io/console-level-from"]', value: approval}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'none-without-version: an incomplete withdrawal changes nothing'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"none","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - equal: {path: 'metadata.annotations["krateo.io/console-level-from"]', value: approval}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'not-a-level: a mark that is no level is not written anywhere'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold x","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'step-up-off: the render goes on without the level'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform, parent-sso-step-up: "false"}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+    asserts:
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'openstack-too-old: the render goes on without the level'
+    template: templates/parent-sso.yaml
+    profile: {childKrateo.openstack.version: "0.3.82"}
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'federation-too-old: the render goes on without the level'
+    template: templates/parent-sso.yaml
+    profile: {childKrateo.ssoFederation.chart.version: 0.5.2}
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'in-force-too-old: it is not switched off silently, the render stops'
+    template: templates/parent-sso.yaml
+    profile: {childKrateo.openstack.version: "0.3.82"}
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - failedTemplate: {errorPattern: 'asks for a level that an approved blueprint version set.*could not keep it.*What to do now: set the value .* back.*take the level away first: .*only then set parent-sso-step-up'}
+  - it: 'in-force-step-up-off: the step-up is switched off while a level is in force, the render stops and says what to do'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform, parent-sso-step-up: "false"}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - failedTemplate: {errorPattern: 'asks for a level that an approved blueprint version set.*could not keep it.*What to do now: set the value .* back.*take the level away first: .*only then set parent-sso-step-up'}
+  - it: 'way-back-in-order: the platform key first, then nothing is applied, the level stays'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform, openstack-console-requires-acr: "gold"}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"no","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'way-back-without-key: the render stops and the level stays'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"no","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - failedTemplate: {errorPattern: 'openstack-console-requires-acr is absent'}
+---
+suite: OpenStack console, a level that an approved blueprint version sets, as the console's own check gets it
+chart:
+  version: 9.8.7
+templates:
+  - templates/vcluster.yaml
+  - templates/parent-sso.yaml
+  - templates/ingress.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.openstackSso.enabled: true
+profile:
+  childKrateo.platformStatus.enabled: false
+  childKrateo.openstack.version: "0.3.83"
+  childKrateo.ssoFederation.chart.version: 0.5.3
+kubernetesProvider:
+  scheme:
+    "keycloak.ogen.krateo.io/v1/KeycloakClient": {gvr: {group: keycloak.ogen.krateo.io, version: v1, resource: keycloakclients}, namespaced: true}
+    "keycloak.ogen.krateo.io/v1/KeycloakClientFlowBinding": {gvr: {group: keycloak.ogen.krateo.io, version: v1, resource: keycloakclientflowbindings}, namespaced: true}
+    "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+    "identity.krateo.io/v1alpha1/GroupMembership": {gvr: {group: identity.krateo.io, version: v1alpha1, resource: groupmemberships}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    # The owner's membership exists already (an existing owner): it is kept as it is (selfservice-krateo.ownerMembership).
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata: {name: groupmemberships.identity.krateo.io}
+      spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {type: object, properties: {spec: {type: object, properties: {username: {type: string}, group: {type: string}, expectedUserId: {type: string}}}}}}}]}
+    - apiVersion: identity.krateo.io/v1alpha1
+      kind: GroupMembership
+      metadata: {name: "child-acme.dev-member", namespace: tenant-acme, labels: {identity.krateo.io/user: acme}}
+      spec: {username: acme, group: "child:acme.dev:member"}
+    # the rule that keeps everybody but the gate writer from the levels, and its binding; the suites without them are below
+    - apiVersion: admissionregistration.k8s.io/v1
+      kind: ValidatingAdmissionPolicy
+      metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+      spec: {failurePolicy: Fail}
+    - apiVersion: admissionregistration.k8s.io/v1
+      kind: ValidatingAdmissionPolicyBinding
+      metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+      spec: {policyName: krateo-console-levels-writer, validationActions: [Deny]}
+tests:
+  - it: 'console-check: the level, and the release follows'
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: &platform
+            ingress-domain: cmp.example.test
+            os-interface: internal
+            underlay-mtu: "1460"
+            cluster-issuer: issuer
+            openstack-sso-tenants: " acme.dev , other.one"
+            parent-sso-enabled: "true"
+            parent-sso-step-up-flow-alias: krateo-portal-stepup-levels
+            parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+            parent-sso-realm: krateo
+            parent-sso-client-configuration: keycloak-admin
+            parent-sso-group-configuration: keycloak-admin-groups
+            parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+            parent-sso-hook-realm: krateo-hook
+            parent-sso-hook-client-id: identity-lifecycle
+            parent-sso-hook-secret: identity-lifecycle-idp
+            parent-sso-hook-secret-key: clientSecret
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'consoleRequiresAcr: "gold"'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'reconcileConsole: true'}
+  - it: 'console-check-not-applied: neither'
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"no","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'consoleRequiresAcr'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'reconcileConsole'}
+---
+suite: OpenStack console, an approved level while the rule that protects the levels is not whole (every row has a planted fault in hack/test-console-approved-faults.sh)
+chart:
+  version: 9.8.7
+templates:
+  - templates/parent-sso.yaml
+capabilities:
+  apiVersions: [keycloak.ogen.krateo.io/v1/KeycloakClient, keycloak.ogen.krateo.io/v1/KeycloakClientFlowBinding]
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.openstackSso.enabled: true
+profile:
+  childKrateo.platformStatus.enabled: false
+  childKrateo.openstack.version: "0.3.83"
+  childKrateo.ssoFederation.chart.version: 0.5.3
+kubernetesProvider:
+  scheme:
+    "keycloak.ogen.krateo.io/v1/KeycloakClient": {gvr: {group: keycloak.ogen.krateo.io, version: v1, resource: keycloakclients}, namespaced: true}
+    "keycloak.ogen.krateo.io/v1/KeycloakClientFlowBinding": {gvr: {group: keycloak.ogen.krateo.io, version: v1, resource: keycloakclientflowbindings}, namespaced: true}
+    "apiextensions.k8s.io/v1/CustomResourceDefinition": {gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}, namespaced: false}
+    "identity.krateo.io/v1alpha1/GroupMembership": {gvr: {group: identity.krateo.io, version: v1alpha1, resource: groupmemberships}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    # The owner's membership exists already (an existing owner): it is kept as it is (selfservice-krateo.ownerMembership).
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata: {name: groupmemberships.identity.krateo.io}
+      spec: {versions: [{name: v1alpha1, served: true, schema: {openAPIV3Schema: {type: object, properties: {spec: {type: object, properties: {username: {type: string}, group: {type: string}, expectedUserId: {type: string}}}}}}}]}
+    - apiVersion: identity.krateo.io/v1alpha1
+      kind: GroupMembership
+      metadata: {name: "child-acme.dev-member", namespace: tenant-acme, labels: {identity.krateo.io/user: acme}}
+      spec: {username: acme, group: "child:acme.dev:member"}
+tests:
+  - it: 'no-rule: a ConfigMap nobody protects changes nothing'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: &platform
+            ingress-domain: cmp.example.test
+            os-interface: internal
+            underlay-mtu: "1460"
+            cluster-issuer: issuer
+            openstack-sso-tenants: " acme.dev , other.one"
+            parent-sso-enabled: "true"
+            parent-sso-step-up-flow-alias: krateo-portal-stepup-levels
+            parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+            parent-sso-realm: krateo
+            parent-sso-client-configuration: keycloak-admin
+            parent-sso-group-configuration: keycloak-admin-groups
+            parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+            parent-sso-hook-realm: krateo-hook
+            parent-sso-hook-client-id: identity-lifecycle
+            parent-sso-hook-secret: identity-lifecycle-idp
+            parent-sso-hook-secret-key: clientSecret
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'rule-gone: what an approval set stays, although the ConfigMap now says none'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform, openstack-console-requires-acr: ""}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"none","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClient
+          metadata: {name: child-acme.dev-os, namespace: tenant-acme, generation: 2.0, annotations: {krateo.io/console-level-from: approval}}
+          spec: {attributes: {"minimum.acr.value": "gold"}}
+          status: {observedGeneration: 2.0, conditions: [{type: Ready, status: "True"}]}
+        - apiVersion: keycloak.ogen.krateo.io/v1
+          kind: KeycloakClientFlowBinding
+          metadata: {name: child-acme.dev-os-stepup, namespace: tenant-acme, generation: 1.0}
+          status: {observedGeneration: 1.0, conditions: [{type: Ready, status: "True"}]}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: 'spec.attributes["minimum.acr.value"]', value: "gold"}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - equal: {path: 'metadata.annotations["krateo.io/console-level-from"]', value: approval}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'rule-unbound: the policy without its binding'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicy
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {failurePolicy: Fail}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'rule-missing: the binding without its policy'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicyBinding
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {policyName: krateo-console-levels-writer, validationActions: [Deny]}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'rule-not-denying: the binding only warns'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicy
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {failurePolicy: Fail}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicyBinding
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {policyName: krateo-console-levels-writer, validationActions: [Warn]}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'rule-other-policy: the binding is for another policy'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicy
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {failurePolicy: Fail}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicyBinding
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {policyName: other, validationActions: [Deny]}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'rule-narrowed: the binding looks at a part of the requests'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicy
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {failurePolicy: Fail}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicyBinding
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {policyName: krateo-console-levels-writer, validationActions: [Deny], matchResources: {namespaceSelector: {matchLabels: {a: b}}}}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'rule-leaving: the policy is being deleted'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicy
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z", deletionTimestamp: "2027-01-15T07:30:00Z"}
+          spec: {failurePolicy: Fail}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicyBinding
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {policyName: krateo-console-levels-writer, validationActions: [Deny]}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'rule-ignoring: the policy lets a write through when it cannot be judged'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicy
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {failurePolicy: Ignore}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicyBinding
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {policyName: krateo-console-levels-writer, validationActions: [Deny]}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'older-than-policy: the answer was written before the policy'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicy
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T08:00:01Z"}
+          spec: {failurePolicy: Fail}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicyBinding
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {policyName: krateo-console-levels-writer, validationActions: [Deny]}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+  - it: 'older-than-binding: the answer was written before the binding'
+    template: templates/parent-sso.yaml
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: selfservice-platform, namespace: krateo-system}
+          data: {<<: *platform}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: blueprint-console-levels, namespace: krateo-system}
+          data: {openstack: '{"clientId":"keystone","mark":"gold","version":"1.4.0","digest":"sha256:d","applies":"yes","enforced":"pending","why":"open","checkedAt":"2027-01-15T08:00:00Z"}'}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicy
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T07:00:00Z"}
+          spec: {failurePolicy: Fail}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicyBinding
+          metadata: {name: krateo-console-levels-writer, creationTimestamp: "2027-01-15T08:00:01Z"}
+          spec: {policyName: krateo-console-levels-writer, validationActions: [Deny]}
+    asserts:
+      - hasDocuments: {count: 5}
+      - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}
+      - notExists: {path: 'metadata.annotations["krateo.io/console-level-from"]'}
+        documentSelector: {path: metadata.name, value: child-acme.dev-os}

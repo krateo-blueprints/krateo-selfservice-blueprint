@@ -76,10 +76,7 @@ func Check(r *Record, ro *Rollout, action Action) Reason {
 	if ro == nil || ro.LastTest[r.Name] != "Passed" || ro.TestedDigest[r.Name] != r.Approved.Digest {
 		return ReasonNotTested
 	}
-	submitter := r.Approved.SubmittedBy
-	if submitter == "" && r.Approved.Digest == r.ChartDigest {
-		submitter = r.ChartBy
-	}
+	submitter := r.Submitter()
 	if submitter == "" {
 		return ReasonSecondPersonMissing
 	}

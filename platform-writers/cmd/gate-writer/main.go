@@ -66,10 +66,24 @@ func main() {
 		serve.Log("error", "POD_NAMESPACE is required")
 		os.Exit(2)
 	}
+	consoles, err := gatewriter.ParseConsoles(os.Getenv("CONSOLE_LEVELS_NAMESPACE"), os.Getenv("CONSOLE_REPORTS_NAMESPACE"), os.Getenv("CONSOLE_WRITERS"), os.Getenv("REPORTS_POLICY"), os.Getenv("CONSOLE_LEVELS_APPLY"))
+	if err != nil {
+		serve.Log("error", "bad configuration", "err", err.Error())
+		os.Exit(2)
+	}
 	w := &gatewriter.Writer{
-		Core: core, Levels: levels, Slots: slots, Namespace: ns, RoundDeadline: deadline, StatusTimeout: timeout,
+		Consoles: consoles,
+		Core:     core, Levels: levels, Slots: slots, Namespace: ns, RoundDeadline: deadline, StatusTimeout: timeout,
 		Records: &record.Reader{Core: core, Namespace: env("RECORD_NAMESPACE", "krateo-blueprint-records"), Prefix: env("RECORD_PREFIX", "blueprint-record-")},
 		Events:  &events.Recorder{Core: core, Component: "gate-writer"},
+	}
+	if os.Getenv("REPORT") == "true" {
+		dyn, err := kube.InClusterDynamic(timeout, 5, 10)
+		if err != nil {
+			serve.Log("error", "no cluster client", "err", err.Error())
+			os.Exit(1)
+		}
+		w.Report = &gatewriter.Report{Client: dyn, Now: time.Now}
 	}
 	ctx, stop := serve.Context()
 	defer stop()

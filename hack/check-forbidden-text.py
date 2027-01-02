@@ -24,7 +24,7 @@ CASES = [
     ("chart", "console_state_planted_secret_test.yaml", "a client that holds a secret in its spec, the value is nowhere in the render",
      None, "kind: Vcluster", [(SECRET_RE, CONSOLE)]),
     ("chart", "console_state_record_secret_test.yaml",
-     "a client that holds a secret in its spec, the value is nowhere in the object, which has exactly the four keys",
+     "a client that holds a secret in its spec, the value is nowhere in the object, which has exactly the six keys",
      None, "krateo.io/purpose: console-state", [(SECRET_RE, CONSOLE)]),
     ("child-platform-status", "page_test.yaml", "grants nothing on Secrets or on the child's compositions",
      ["templates/rbac.page-readers.yaml"], "kind: RoleBinding", [

@@ -59,7 +59,7 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
     - apiVersion: keycloak.ogen.krateo.io/v1
       kind: KeycloakClient
-      metadata: {"name": "other-tenant-os", "namespace": "elsewhere", "labels": {"krateo.io/console-client": "horizon"}}
+      metadata: {"name": "other-tenant-os", "namespace": "elsewhere", "labels": {"krateo.io/console-client": "keystone"}}
       spec: {"clientId": "other-tenant-os"}
 tests:
   - it: no client of the console exists yet

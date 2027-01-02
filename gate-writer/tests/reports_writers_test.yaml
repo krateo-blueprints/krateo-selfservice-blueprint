@@ -1,0 +1,67 @@
+suite: who may write a console report
+templates:
+  - templates/reports-writers.yaml
+  - templates/check-rbac.yaml
+  - templates/check-cronjob.yaml
+release:
+  name: gw
+  namespace: gw
+tests:
+  - it: no entry, no rule - also with the program, the check and the namespace on
+    set: {enabled: true, check: {enabled: true}, consoleReports: {create: true}}
+    template: templates/reports-writers.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: with an entry there is one policy and one binding that denies
+    set: &on
+      check: {enabled: true, consoleNamespace: krateo-console-reports}
+      consoleReports: {writers: [{blueprint: openstack, consoles: [keystone], namespace: krateo-system, plural: selfservicekrateoes}]}
+    template: templates/reports-writers.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: kind, value: ValidatingAdmissionPolicy}
+        documentIndex: 0
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 0
+      - equal: {path: spec.matchConstraints.namespaceSelector.matchLabels, value: {kubernetes.io/metadata.name: krateo-console-reports}}
+        documentIndex: 0
+      - equal: {path: spec.matchConstraints.resourceRules, value: [{apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [configmaps], scope: "*"}]}
+        documentIndex: 0
+      - notExists: {path: spec.matchConditions}
+        documentIndex: 0
+      - equal: {path: 'spec.variables[0].expression', value: '[{"account":["^system:serviceaccount:krateo-system:selfservicekrateoes-v[0-9]+(-[0-9]+)*$"],"blueprint":["openstack"],"consoles":["keystone"]}]'}
+        documentIndex: 0
+      - lengthEqual: {path: spec.validations, count: 5}
+        documentIndex: 0
+      - equal: {path: spec, value: {policyName: krateo-console-reports-writers, validationActions: [Deny]}}
+        documentIndex: 1
+  - it: the check may read this one policy and its binding, by name, and gets the rule to compare with
+    set: *on
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [admissionregistration.k8s.io], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: [krateo-console-reports-writers], verbs: [get]}
+        template: templates/check-rbac.yaml
+        documentIndex: 1
+      - matchRegex: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name=="REPORTS_POLICY")].value', pattern: 'selfservicekrateoes-v'}
+        template: templates/check-cronjob.yaml
+  - it: a check that reads another namespace than the guarded one gets no rule
+    set: {check: {enabled: true}, consoleReports: {writers: [{blueprint: openstack, consoles: [keystone], namespace: krateo-system, plural: selfservicekrateoes}]}}
+    template: templates/check-cronjob.yaml
+    asserts:
+      - notExists: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name=="REPORTS_POLICY")]'}
+  - it: a pool of controllers cannot be an entry
+    set: {consoleReports: {writers: [{blueprint: openstack, consoles: [keystone], namespace: krateo-system, plural: cdc-pool-default}]}}
+    template: templates/reports-writers.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'plural'}
+  - it: an entry without its consoles is refused
+    set: {consoleReports: {writers: [{blueprint: openstack, namespace: krateo-system, plural: selfservicekrateoes}]}}
+    template: templates/reports-writers.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'consoles'}
+  - it: the rule is not put on a namespace that holds other ConfigMaps
+    set: {consoleReports: {namespace: krateo-system, writers: [{blueprint: openstack, consoles: [keystone], namespace: krateo-system, plural: selfservicekrateoes}]}}
+    template: templates/reports-writers.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'needs a consoleReports.namespace that holds the reports and nothing else'}

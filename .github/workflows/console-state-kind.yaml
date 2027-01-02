@@ -9,6 +9,9 @@ on:
       - "chart/templates/parent-sso.yaml"
       - "gate-writer/**"
       - "hack/kind-console-state.sh"
+      - "hack/kind-console-writers.sh"
+      - "hack/kind-console-levels.sh"
+      - "platform-writers/**"
       - ".github/workflows/console-state-kind.yaml"
   workflow_dispatch:
 
@@ -43,3 +46,47 @@ jobs:
 
       - name: The state the selfservice chart writes is what the gate check reports
         run: bash hack/kind-console-state.sh
+
+  console-writers:
+    name: who may write a console report, with the real controller
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: The rule, its planted faults, an installation and an update
+        run: bash hack/kind-console-writers.sh
+
+  console-levels:
+    name: the levels of the consoles, with the program of this checkout
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: What the program writes, who else may, and when an answer is too old
+        run: bash hack/kind-console-levels.sh

@@ -24,8 +24,9 @@ SelfserviceKrateo removes the client, the group and the membership with the chil
                    step-up flow as the portal's while a level is set (and while a live minimum is still to be taken off: see
                    selfservice-krateo.osClientPair for the order of switching on and off). minimum.acr.value is the platform key
                    openstack-console-requires-acr: the level while it is set, "" once the key is present and empty (an attribute left out stays in Keycloak, only
-                   "" removes it), and not sent at all while the key is absent.
-                   The client carries the label krateo.io/console-client=horizon and no scope or mapper beyond the groups mapper.
+                   "" removes it), and not sent at all while the key is absent. An approved blueprint version may set the
+                   level instead, when the platform key names none (selfservice-krateo.consoleLevel); it is then treated as a key that is present.
+                   The client carries the label krateo.io/console-client=keystone and no scope or mapper beyond the groups mapper.
   - GroupMembership adds the owner to the group, through identity-lifecycle's own Keycloak
                    client (not keycloak-config-kog's). Labelled identity.krateo.io/user=<owner>, so
                    deactivating the user in identity-lifecycle removes the membership.
@@ -214,8 +215,13 @@ metadata:
   name: {{ $os.objectName }}
   namespace: {{ .Release.Namespace }}
   labels: {{- $labels | nindent 4 }}
-    {{- /* How a consumer finds this tenant's console client: the value is the console's name in the blueprint contract (sso.clientId). */}}
-    krateo.io/console-client: "horizon"
+    {{- /* How a consumer finds this tenant's console client: the value is the console's name in the blueprint contract (identity.keycloak.client.clientId). */}}
+    krateo.io/console-client: "keystone"
+  {{- if eq $os.consoleFromApproval "true" }}
+  annotations:
+    {{- /* Read back by selfservice-krateo.consoleLevel: the level (or its being taken away) came from an approved blueprint version, not from the platform key. */}}
+    krateo.io/console-level-from: approval
+  {{- end }}
 spec:
   configurationRef:
     name: {{ $sso.clientConfiguration | quote }}

@@ -100,7 +100,7 @@ tests:
     template: templates/parent-sso.yaml
     documentSelector: {path: metadata.name, value: child-acme.dev-os}
     asserts:
-      - equal: {path: 'metadata.labels["krateo.io/console-client"]', value: horizon}
+      - equal: {path: 'metadata.labels["krateo.io/console-client"]', value: keystone}
   - it: the OpenStack client keeps the default scopes and adds no mapper but the groups mapper (no pairwise subject mapper)
     template: templates/parent-sso.yaml
     documentSelector: {path: metadata.name, value: child-acme.dev-os}
@@ -112,7 +112,7 @@ tests:
   - it: exactly one object carries the console label, and its clientId is the one the chart computes
     template: templates/parent-sso.yaml
     asserts:
-      - equal: {path: 'metadata.labels["krateo.io/console-client"]', value: horizon}
+      - equal: {path: 'metadata.labels["krateo.io/console-client"]', value: keystone}
         documentSelector: {path: metadata.name, value: child-acme.dev-os}
       - notExists: {path: 'metadata.labels["krateo.io/console-client"]'}
         documentSelector: {path: metadata.name, value: child-acme.dev}

@@ -44,6 +44,18 @@ spec:
             - {name: RECORD_NAMESPACE, value: {{ .Values.recordNamespace | quote }}}
             - {name: RECORD_PREFIX, value: {{ .Values.recordPrefix | quote }}}
             - {name: GATE_EXEMPT_GROUPS, value: {{ .Values.exemptGroups | toJson | quote }}}
+            {{- if .Values.report.enabled }}
+            - {name: REPORT, value: "true"}
+            {{- end }}
+            {{- if .Values.consoleLevels.enabled }}
+            - {name: CONSOLE_LEVELS_NAMESPACE, value: {{ .Values.consoleLevels.namespace | quote }}}
+            - {name: CONSOLE_LEVELS_APPLY, value: {{ .Values.consoleLevels.apply | quote }}}
+            - {name: CONSOLE_REPORTS_NAMESPACE, value: {{ .Values.consoleReports.namespace | quote }}}
+            {{- with .Values.consoleReports.writers }}
+            - {name: CONSOLE_WRITERS, value: {{ toJson . | quote }}}
+            - {name: REPORTS_POLICY, value: {{ include "gate-writer.reportsPolicy" $ | quote }}}
+            {{- end }}
+            {{- end }}
           ports:
             - {name: health, containerPort: 8081}
           livenessProbe: {httpGet: {path: /healthz, port: health}}

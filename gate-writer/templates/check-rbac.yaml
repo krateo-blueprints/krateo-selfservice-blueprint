@@ -1,10 +1,12 @@
 {{- /*
 What the gate check may do: read, and nothing else. No create, update, patch or delete anywhere.
   - the slots: get, by name (resourceNames), on policies only. No list, no bindings.
+  - with consoleReports.writers: get, by name, of the one policy for the console reports and its binding.
+  - with consoleLevels.enabled: get, by name, of the ConfigMap blueprint-console-levels.
   - the program's own namespace: get its status and releases ConfigMaps, by name.
   - the records namespace: get and list ConfigMaps (the records; read only).
-  - the console namespace: get and list ConfigMaps (the per-customer console-state objects, four strings each; a list right cannot be limited by a label,
-    so it covers the ConfigMaps of that namespace, and the check keeps only the four strings of the labelled ones). No right on any other kind.
+  - the console namespace: get and list ConfigMaps (the console reports, one per customer, six strings each; a list right cannot be limited by a label,
+    so it covers the ConfigMaps of that namespace, and the check keeps only the six strings of the labelled ones). No right on any other kind.
 */ -}}
 {{- if .Values.check.enabled }}
 apiVersion: v1
@@ -29,6 +31,12 @@ rules:
       - {{ include "gate-writer.slot" (add1 $i) }}
       {{- end }}
     verbs: [get]
+  {{- if .Values.consoleReports.writers }}
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    resourceNames: [krateo-console-reports-writers]
+    verbs: [get]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -109,4 +117,30 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate-check-console}
 subjects:
   - {kind: ServiceAccount, name: gate-check, namespace: {{ .Release.Namespace }}}
+{{- if .Values.consoleLevels.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gate-check-levels
+  namespace: {{ .Values.consoleLevels.namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [blueprint-console-levels]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gate-check-levels
+  namespace: {{ .Values.consoleLevels.namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate-check-levels}
+subjects:
+  - {kind: ServiceAccount, name: gate-check, namespace: {{ .Release.Namespace }}}
+{{- end }}
 {{- end }}

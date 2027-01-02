@@ -7,7 +7,9 @@
 #   SLOTS            how many slots there are (names krateo-bp-gate-slot-01 ...)
 #   ABSTAIN_AFTER    seconds of abstaining that are a fault (default 600)
 #   STALE_AFTER      seconds since the status' own time after which it is stale, never ok (default 300)
-#   CONSOLE_NS       where the per-customer console-state ConfigMaps are (default krateo-system)
+#   CONSOLE_NS       where the console reports are, one ConfigMap per customer (default krateo-system)
+#   REPORTS_POLICY   the spec of the policy for who may write a report, as the chart renders it (JSON); empty: there is none, and no report is verified
+#   CONSOLE_LEVELS_NS  where the ConfigMap blueprint-console-levels is (the program writes it); empty: it is switched off and not read
 #   LEVELS_JSON      the platform's levels map as JSON
 #   RUN_ID           an id of this run, in every line (default: the host name and the time)
 #   KUBECTL_TIMEOUT  seconds each kubectl call may take (default 60), applied from outside
@@ -54,17 +56,41 @@ if k -n "${REC_NS}" get configmaps -o json >"${WORK_DIR}/rec.json" 2>"${WORK_DIR
 fi
 
 # the console state of each customer: the small ConfigMap the selfservice chart writes per customer (label krateo.io/purpose=console-state). ONLY the four
-# strings, the name of the customer's namespace and the cluster name are kept; any other key of the object is dropped. No right on other kinds.
+# strings, the blueprint and the console it reports on, the name of the customer's namespace and the cluster name are kept; any other key of the object is dropped. No right on other kinds.
 con='{"read":"unreadable","items":[]}'
 if k -n "${CONSOLE_NS}" get configmaps -l krateo.io/purpose=console-state -o json >"${WORK_DIR}/con.json" 2>"${WORK_DIR}/con.err"; then
   con="$(jq -c '{read:"ok", items: [.items[] | {namespace: (.metadata.labels["selfservice.krateo.io/customer-namespace"] // "?"), name: (.metadata.labels["selfservice.krateo.io/cluster"] // "?"),
+      created: (.metadata.creationTimestamp // ""), blueprint: (.data.blueprint // ""), consoleName: (.data.console // ""),
       console: ((.data // {}) | {clientId, found, written, confirmed} | tojson)}]}' "${WORK_DIR}/con.json")" || con='{"read":"unreadable","items":[]}'
 fi
 
+# the rule for who may write a report: the live policy and its binding, by name (evaluate.jq compares them with the chart's)
+guard='{"read":"ok","expected":null}'
+if [ -n "${REPORTS_POLICY:-}" ]; then
+  gr=ok
+  for g in validatingadmissionpolicy validatingadmissionpolicybinding; do
+    if k get "${g}" krateo-console-reports-writers -o json >"${WORK_DIR}/${g}.json" 2>"${WORK_DIR}/${g}.err"; then :
+    elif notfound "${WORK_DIR}/${g}.err"; then echo null >"${WORK_DIR}/${g}.json"
+    else gr=unreadable; echo null >"${WORK_DIR}/${g}.json"; fi
+  done
+  guard="$(jq -nc --arg r "${gr}" --argjson e "${REPORTS_POLICY}" --slurpfile p "${WORK_DIR}/validatingadmissionpolicy.json" --slurpfile b "${WORK_DIR}/validatingadmissionpolicybinding.json" \
+    'def part: if . == null then null else {created: .metadata.creationTimestamp, deleted: .metadata.deletionTimestamp, spec} end; {read:$r, expected:$e, policy:($p[0] | part), binding:($b[0] | part)}')" \
+    || guard='{"read":"unreadable","expected":null}'
+fi
+
+# what the program says about the consoles, for the portal: per record only the verdict and its time are kept
+lev='{"read":"off","items":[]}'
+if [ -n "${CONSOLE_LEVELS_NS:-}" ]; then
+  lev='{"read":"unreadable","items":[]}'
+  if k -n "${CONSOLE_LEVELS_NS}" get configmap blueprint-console-levels -o json >"${WORK_DIR}/lev.json" 2>"${WORK_DIR}/lev.err"; then
+    lev="$(jq -c '{read:"ok", items: [(.data // {}) | to_entries[] | (try (.value | fromjson) catch null) as $v | {record: .key} + (if ($v | type) == "object" then $v | {enforced, checkedAt} else {} end)]}' "${WORK_DIR}/lev.json")" || lev='{"read":"unreadable","items":[]}'
+  elif notfound "${WORK_DIR}/lev.err"; then lev='{"read":"absent","items":[]}'; fi
+fi
+
 now="${NOW_EPOCH:-$(date +%s)}"; run="${RUN_ID:-${HOSTNAME:-run}-$now}"
-jq -nc --argjson now "${now}" --arg run "${run}" --argjson ab "${ABSTAIN_AFTER}" --argjson st "${STALE_AFTER}" --argjson w "${w}" --argjson rel "${rel}" --argjson rec "${rec}" --argjson con "${con}" --argjson levels "${LEVELS_JSON}" \
+jq -nc --argjson now "${now}" --arg run "${run}" --argjson ab "${ABSTAIN_AFTER}" --argjson st "${STALE_AFTER}" --argjson w "${w}" --argjson rel "${rel}" --argjson rec "${rec}" --argjson con "${con}" --argjson guard "${guard}" --argjson lev "${lev}" --argjson levels "${LEVELS_JSON}" \
   --slurpfile slots "${WORK_DIR}/slots.jsonl" \
-  '{now:$now, run:$run, params:{abstainAfterSeconds:$ab, staleAfterSeconds:$st}, writer:$w, releases:$rel, slots:$slots, records:$rec, levels:$levels, consoles:$con}' >"${WORK_DIR}/input.json" || { run_line unknown input; exit 1; }
+  '{now:$now, run:$run, params:{abstainAfterSeconds:$ab, staleAfterSeconds:$st}, writer:$w, releases:$rel, slots:$slots, records:$rec, levels:$levels, consoles:$con, guard:$guard, consoleLevels:$lev}' >"${WORK_DIR}/input.json" || { run_line unknown input; exit 1; }
 # the lines of the run, ending with the run line (evaluate.jq writes it: result, and the facts the Alerts count, one line per run)
 jq -c -f "${EVALUATE_JQ}" "${WORK_DIR}/input.json" >"${WORK_DIR}/lines.jsonl" || { run_line unknown evaluate; exit 1; }
 cat "${WORK_DIR}/lines.jsonl"; WRITTEN=yes

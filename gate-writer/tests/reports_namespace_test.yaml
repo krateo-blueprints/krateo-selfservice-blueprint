@@ -1,0 +1,26 @@
+suite: the namespace of the console reports
+templates:
+  - templates/reports-namespace.yaml
+release:
+  name: gw
+  namespace: gw
+tests:
+  - it: is not rendered by default, also with the program and the check on
+    set: {enabled: true, check: {enabled: true}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is created by its own switch and kept on uninstall
+    set: {consoleReports: {create: true}}
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: kind, value: Namespace}
+      - equal: {path: metadata.name, value: krateo-console-reports}
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+  - it: is a namespace of its own, not the release's
+    set: {consoleReports: {create: true, namespace: gw}}
+    asserts:
+      - failedTemplate: {errorPattern: 'consoleReports.namespace must be a namespace of its own'}
+  - it: is a namespace of its own, not the records'
+    set: {consoleReports: {create: true, namespace: krateo-blueprint-records}}
+    asserts:
+      - failedTemplate: {errorPattern: 'consoleReports.namespace must be a namespace of its own'}

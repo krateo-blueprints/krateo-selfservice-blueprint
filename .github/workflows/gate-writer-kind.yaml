@@ -1,14 +1,17 @@
 name: gate-writer-kind
 
 # The gate-writer chart installed by the real composition controller: its rights, an update and the way back, and every way to lift a gate
-# (hack/kind-gate-writer.sh).
+# (hack/kind-gate-writer.sh). The report for approvers on a real API server: its kind, who may read and write it, and the way back (hack/kind-report.sh).
 on:
   pull_request:
     paths:
       - "gate-writer/**"
       - "platform-writers/**"
       - "docs/gate-writer.md"
+      - "gate-writer-crd/**"
       - "hack/kind-gate-writer.sh"
+      - "hack/kind-report.sh"
+      - "hack/check-approver-groups.sh"
       - ".github/workflows/gate-writer-kind.yaml"
   workflow_dispatch:
 
@@ -43,3 +46,25 @@ jobs:
 
       - name: Rights, update and way back, lifting
         run: PLANTED=1 bash hack/kind-gate-writer.sh
+
+  report:
+    name: The report for approvers
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: The report, its rights and the way back
+        run: bash hack/kind-report.sh
