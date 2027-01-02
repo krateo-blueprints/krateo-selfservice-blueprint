@@ -192,8 +192,9 @@ records there in full, with the chart's address and the names of the Secrets a r
 
 ### Switching it off: the reverse order
 
-1. Take the platform out of `child-tenancy-tenants` (an empty value is fine). The tenants' group and onboarding go; the network rules between the tenants stay, and
-   `status.tenantSeparation` says `kept`. Nobody signs in as a tenant after that, but a session that is already open runs until it expires (`child-session-lifetime`).
+1. Take the platform out of `child-tenancy-tenants` (an empty value is fine). The tenants' group goes, and with it every new sign-in as a tenant. The network rules between
+   the tenants stay, and `status.tenantSeparation` says `kept`. Tenant onboarding stays on inside the platform, and the
+   tenants' namespaces and workloads stay. Nobody signs in as a tenant after that, but a session that is already open runs until it expires (`child-session-lifetime`).
    To end somebody's access to a team at once, take the person out of it first (`members` of the `Tenant`), then change the key.
 2. When the tenants' workloads are gone, copy `status.tenantSeparation.endEntry` into the platform key `child-tenancy-ended`. The status then says `off`.
 3. Then set `tenantNetworkIsolation.enabled: false` in `tenant-onboarding` (the generated own-namespace rules stay until their namespaces go; nothing selects them any more).

@@ -917,6 +917,7 @@ componentValues:
 {{-   end -}}
 {{- end -}}
 {{- include "selfservice-krateo.noDowngrade" (list . $installerValues) -}}
+{{- include "selfservice-krateo.rolloutStaysInPlace" (list . $installerValues) -}}
 {{/* Assistants need the agent gateway (helper assistantsNeedGateway). The installer values just built are read back (helper
      assistantsNeedGateway), so this holds for what is actually rendered and not for the variables that feed it. */}}
 {{- include "selfservice-krateo.assistantsNeedGateway" $installerValues -}}

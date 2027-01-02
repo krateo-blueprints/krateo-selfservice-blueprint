@@ -613,7 +613,7 @@ ConfigMap fails the render with a message naming it: an empty list would make th
 CompositionDefinition of every blueprint it had exposed, and core-provider would uninstall their instances.
 A render with no cluster (`helm template`, the CI render) has every lookup empty: it renders no extra
 entries and does not fail. The render also fails if the switch is on and `childKrateo.installer.version` is
-below `0.3.751`.
+below `0.3.785`.
 
 **Withdraw is not supported, and the child must keep the CompositionDefinitions.** The guard refuses lowering
 a stage or removing tenants, so an entry never legitimately leaves the list. If one did leave (a record
@@ -621,8 +621,9 @@ edited so it no longer validates, the ConfigMap restored from an old copy), the 
 its CompositionDefinition. The child installer stamps `helm.sh/resource-policy: keep` on the
 CompositionDefinition of an appended `registerOnly` entry (installer #1342, first in installer `0.3.751`),
 and Helm reads `keep` from the live object, so it must be stamped by a render before any entry could go.
-Hence the floor of `0.3.751` for the child installer. The chart's default pin (`childKrateo.installer.version`,
-`0.3.784`) is above it, and a unit test renders the shipped default with the switch on so a stale default fails CI. A kept CompositionDefinition whose entry is
+The floor for the child installer is `0.3.785`, the first whose schema also takes every key of such an entry
+(`statusDataTemplate[].schema`); an older one refuses its whole component list. The chart's default pin
+(`childKrateo.installer.version`) is above it, and a unit test renders the shipped default with the switch on so a stale default fails CI. A kept CompositionDefinition whose entry is
 gone keeps its instances but nothing rebuilds it.
 
 **When a change reaches a child.** Changing the rollout ConfigMap does not change the SelfserviceKrateo, so
@@ -633,6 +634,33 @@ reach a child within about one resync interval plus the child installer's own re
 for it. A deployment that sets a longer interval on its controllers sees a proportionally longer lag.
 
 Tests: `chart/tests/child_rollout_*_test.yaml` (helm-unittest with a faked cluster).
+
+### Where the blueprints are registered
+
+By default the CompositionDefinitions are in `krateo-system` inside the customer's platform, beside the platform's own parts. Teams inside
+the platform (`child-tenancy-tenants`) can only be given blueprints from `krateo-catalog`, so a platform that is to have teams needs an entry
+in the `ChildPlatformProfile`:
+
+```yaml
+childKrateo:
+  blueprintRollout:
+    platforms:
+      - namespace: tenant-alpha      # the platform's namespace
+        name: dev                    # its cluster name
+        definitionNamespace: krateo-catalog
+```
+
+- **Write the entry before the platform is ordered.** Once a platform has a blueprint from the rollout, another namespace is refused: the
+  present CompositionDefinition would stay and a second one would appear beside it.
+  The refusal stops every other change of that platform too, until the entry is as it was; its text says what to put back.
+- Don't take a blueprint out of a platform's list again. The platform's installer refuses a list that has become shorter, and with it every
+  later change, until the blueprint is back. The render can't see such a blueprint and doesn't refuse: if the place was changed in between and
+  the blueprint comes back, there are two definitions of it.
+- Switching teams on doesn't change the place. A platform without an entry keeps its blueprints in `krateo-system`; its teams work, and a
+  team that asks for one of them reads "not offered" in its status.
+- With an entry for `krateo-catalog` and teams switched on, the group of the teams reads the definitions there (`readerGroups`). Every
+  member sees every blueprint in that namespace; creating one still takes the team's own right.
+- An entry for `krateo-system` is the same as no entry. Two entries for one platform are refused.
 
 ## Verified
 

@@ -80,6 +80,7 @@ checked here, each by name, so a half-written profile fails with the missing pat
 {{-   include "selfservice-krateo.deepSet" (list $v.childKrateo $spec.childKrateo) -}}
 {{-   include "selfservice-krateo.ownInstaller" . -}}
 {{-   include "selfservice-krateo.deskOrganization" . -}}
+{{-   include "selfservice-krateo.rolloutPlace" . -}}
 {{-   $_ := set $v "_profileApplied" true -}}
 {{- end -}}
 {{- end -}}
@@ -155,6 +156,104 @@ Every refusal is a fixed text: the platform's owner reads it, so it names no oth
 {{-     fail "childKrateo.serviceDesk.platform.organizations: the entry for this platform needs an organizationId that is a whole number above 0" -}}
 {{-   end -}}
 {{-   $_ := set $v "_deskOrganizationId" (printf "%d" (int64 $id)) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+selfservice-krateo.platformEntry: this platform's entry in a list of the profile that holds one entry per platform, as JSON; {} without one. An
+entry is for this platform when its namespace is the release namespace AND its name is the cluster name. Takes (list root theList itsPath).
+The refusals are fixed texts: they name the list and no other platform.
+*/}}
+{{- define "selfservice-krateo.platformEntry" -}}
+{{- $root := index . 0 -}}
+{{- $entries := index . 1 | default list -}}
+{{- $path := index . 2 -}}
+{{- if not (kindIs "slice" $entries) -}}
+{{-   fail (printf "%s must be a list" $path) -}}
+{{- end -}}
+{{- $cluster := include "selfservice-krateo.clusterName" $root -}}
+{{- $own := list -}}
+{{- range $e := $entries -}}
+{{-   if and (kindIs "map" $e) (eq (toString $e.namespace) $root.Release.Namespace) (eq (toString $e.name) $cluster) -}}
+{{-     $own = append $own $e -}}
+{{-   end -}}
+{{- end -}}
+{{- if gt (len $own) 1 -}}
+{{-   fail (printf "%s has more than one entry for this platform" $path) -}}
+{{- end -}}
+{{- if $own -}}{{- first $own | toJson -}}{{- else -}}{}{{- end -}}
+{{- end -}}
+
+{{/*
+selfservice-krateo.rolloutPlace: childKrateo.blueprintRollout.platforms (the profile only, never the CR) says in which namespace INSIDE one
+platform the blueprints of the rollout are registered. An entry is for this platform as in ownInstaller. The list itself is taken out of the
+values. Without an entry the key _rolloutDefinitionNamespace is absent and the blueprints stay beside the platform's own parts, as always.
+*/}}
+{{- define "selfservice-krateo.rolloutPlace" -}}
+{{- $v := .Values -}}
+{{- $ro := $v.childKrateo.blueprintRollout | default dict -}}
+{{- $own := include "selfservice-krateo.platformEntry" (list $ $ro.platforms "childKrateo.blueprintRollout.platforms") | fromJson -}}
+{{- $_ := unset $ro "platforms" -}}
+{{- if $own -}}
+{{-   $place := $own.definitionNamespace | default "" | toString -}}
+{{-   if not (has $place (list "krateo-system" "krateo-catalog")) -}}
+{{-     fail "childKrateo.blueprintRollout.platforms: the entry for this platform needs a definitionNamespace, krateo-system or krateo-catalog" -}}
+{{-   end -}}
+{{-   $_ := set $v "_rolloutDefinitionNamespace" $place -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+selfservice-krateo.rolloutDefinitionNamespace: the namespace inside this platform that holds the CompositionDefinitions of the rollout's
+blueprints. The one place that says it: whoever needs it calls this and does not work it out from another setting.
+*/}}
+{{- define "selfservice-krateo.rolloutDefinitionNamespace" -}}
+{{- include "selfservice-krateo.applyProfile" . -}}
+{{- .Values._rolloutDefinitionNamespace | default .Values.childKrateo.namespace -}}
+{{- end -}}
+
+{{/*
+selfservice-krateo.rolloutStaysInPlace: a blueprint the platform already has from the rollout does not change its namespace. The inner
+installer keeps the CompositionDefinition of such an entry when the entry goes (helm.sh/resource-policy: keep), so another namespace would
+leave the old one behind and put a second one beside it. Compares what this render would write with what the platform's live Vcluster says,
+by blueprint name; what cannot be read is refused, never guessed (an unanswered list by noDowngrade, which makes the same read first).
+Takes (list root installerValues).
+*/}}
+{{- define "selfservice-krateo.rolloutStaysInPlace" -}}
+{{- $root := index . 0 -}}
+{{- $values := index . 1 -}}
+{{- $ck := $root.Values.childKrateo -}}
+{{- if or $root.Release.IsUpgrade ($root.Capabilities.APIVersions.Has "composition.krateo.io/v0-37-9/Vcluster") -}}
+{{-   $cluster := include "selfservice-krateo.clusterName" $root -}}
+{{-   $live := dict -}}
+{{-   $there := false -}}
+{{-   range $vc := ((lookup "composition.krateo.io/v0-37-9" "Vcluster" $root.Release.Namespace "").items | default list) -}}
+{{-     if eq $vc.metadata.name $cluster -}}
+{{-       $there = true -}}
+{{-       range $h := (dig "spec" "experimental" "deploy" "vcluster" "helm" (list) $vc) -}}
+{{-         if eq (dig "release" "name" "" $h) $ck.releaseName -}}{{- $live = $h -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   if and $there (($ck.blueprintRollout | default dict).enabled) (not $live.values) -}}
+{{-     fail "what this platform was given last cannot be read, so it cannot be told whether its blueprints would change their namespace; it stops here" -}}
+{{-   end -}}
+{{-   $was := dict -}}
+{{-   range $c := (dig "components" (list) ($live.values | default "" | include "selfservice-krateo.parsed" | fromYaml)) -}}
+{{-     if and $c.registerOnly (eq (toString $c.tier) "catalog") -}}{{- $_ := set $was (toString $c.name) ($c.namespace | default $ck.namespace | toString) -}}{{- end -}}
+{{-   end -}}
+{{-   if $was -}}
+{{-     range $c := (dig "components" (list) ($values | include "selfservice-krateo.parsed" | fromYaml)) -}}
+{{-       $n := toString $c.name -}}
+{{-       if and $c.registerOnly (hasKey $was $n) (ne (get $was $n) ($c.namespace | default $ck.namespace | toString)) -}}
+{{- /* Fixed texts, one for each place, so that the sentence can say what to put back and prints no value. */}}
+{{-         if eq (get $was $n) "krateo-catalog" -}}
+{{-           fail "the platform's blueprints are registered in krateo-catalog and this would register them a second time elsewhere; it stops here. Put this platform's entry in childKrateo.blueprintRollout.platforms back, with definitionNamespace krateo-catalog." -}}
+{{-         end -}}
+{{-         fail "the platform's blueprints are registered beside its own parts and this would register them a second time in another namespace; it stops here. Take this platform's entry out of childKrateo.blueprintRollout.platforms." -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
 {{- end -}}
 {{- end -}}
 

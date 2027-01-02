@@ -495,8 +495,10 @@ childKrateo:
   # enabled, the child's component list gets one registerOnly catalog entry per blueprint whose stage
   # makes it visible to this tenant and whose onboarding record is consistent. Off by default, so the
   # list is the fixed one. Platform-owned: a CR that sets it is refused. Turning it on needs a child
-  # installer >= 0.3.751 (the render fails otherwise) and the rollout ConfigMap on the parent (a live
+  # installer >= 0.3.785 (the render fails otherwise) and the rollout ConfigMap on the parent (a live
   # render fails without it). The names below match the blueprint-rollout chart's values.
+  # `platforms` (absent here) is a list of {namespace, name, definitionNamespace}: a platform with teams inside gets its blueprints in
+  # krateo-catalog instead of krateo-system. Set it before the platform is ordered (docs/blueprint-rollout.md).
   blueprintRollout:
     enabled: false
     configNamespace: krateo-system
