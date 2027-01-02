@@ -17,7 +17,7 @@ def docs(path):
 
 def tidy(o):
     m = o["metadata"]
-    labels = {k: v for k, v in (m.pop("labels", None) or {}).items() if not k.startswith("generate.kyverno.io/") and k != "app.kubernetes.io/managed-by"}
+    labels = {k: v for k, v in (m.pop("labels", None) or {}).items() if k.split("/", 1)[0] != "generate.kyverno.io" and k != "app.kubernetes.io/managed-by"}
     if labels:
         m["labels"] = labels
     if not m.get("annotations", True):
