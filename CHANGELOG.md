@@ -4,6 +4,30 @@
 
 ## Unreleased
 
+## 0.2.180
+
+- **Before you go back to a version before 0.2.180.** End the separation between tenants with the platform key `child-tenancy-ended` and wait until
+  `status.tenantSeparation.state` is `off` on every platform that had tenants: an earlier version doesn't keep the rules. Before an older installer version,
+  take the keys it doesn't know out of the `Installer` object altogether (an empty value isn't enough).
+
+### Added
+
+- **A new blueprint chart, `tenant`: a team inside a platform of one's own.** It creates the namespace `team-<name>` with a quota and a limit range, and gives the listed people the right to create the listed blueprints there, through a Kubernetes Role: a blueprint that is not listed is refused by the API server. Only blueprints registered in the namespace `krateo-catalog` can be listed. A member is added once they have signed in. Nothing changes until the blueprint is registered. See `docs/tenant-blueprint.md`.
+
+### Changed
+
+- **The network rules between the tenants of a customer platform end by a step of their own.** Taking a platform out of the platform key `child-tenancy-tenants`
+  ends its tenants' group and onboarding, and the rules stay until the new platform key `child-tenancy-ended` names them. The new field `status.tenantSeparation`
+  says `off`, `on` or `kept` and holds the entry to write. Sessions that are already open run until they expire. The platform installer has to declare the key and carry this release's component entry. A platform
+  without tenants renders as before.
+- **Namespaces of a customer's own can stay with the platform when it gets tenants.** The new platform key `child-tenancy-own-namespaces` names them exactly;
+  every other namespace counts as a tenant, as before. `tenant-onboarding` now refuses the same kinds in a tenant's Role as the `tenant` chart never offers.
+  The platform key `child-tenancy-compositions` refuses them too.
+
+### Fixed
+
+- With `child-tenancy-tenants` set, the `tenant` group of a listed platform also reads the portal's blueprints page, so a member can open the create form. The form offers only the namespaces where the person may create that blueprint. The blueprint records themselves are not filtered: where the administrator opens the blueprints in `krateo-catalog` to the group, every member reads all records there in full (chart address and names of Secrets, never their content). Platforms that are not listed render as before.
+
 ## 0.2.179
 
 - **Before you upgrade.** From a version before 0.2.177: name every customer who has the platform's Git login in the platform key
