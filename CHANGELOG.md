@@ -4,6 +4,70 @@
 
 ## Unreleased
 
+## 0.2.181
+
+- **Before you go back to a version before 0.2.181.** This concerns you only if an approved blueprint version sets the sign-in level of the OpenStack console
+  (`consoleLevels.apply: always`). Follow "The way back" in `docs/gate-writer.md` first: the platform key `openstack-console-requires-acr`, then
+  `consoleLevels.apply: never`, and only then the earlier version. Otherwise those customers get no update until the key is set.
+- **Install order.** `child-platform-profile-crd` before `child-platform-profile`. If you switch on `report.enabled` of `gate-writer`, install the new chart
+  `gate-writer-crd` first.
+
+### Added
+
+- **ChildPlatformProfile: `childAccess.readers` names who may read the child access Secret.** A list of `{namespace, name}`, exact
+  ServiceAccount names on the parent, empty by default. Each gets `get` on that one Secret of every tenant and nothing else, so a
+  reader needs no policy or wider right of its own. `childAccess.collectorServiceAccount` is **deprecated**: it still counts while
+  `readers` is empty, and the next version drops it. Apply child-platform-profile-crd before the profile. See `docs/child-access.md`.
+- **An approved blueprint version can switch its console's sign-in level on for every customer.** Off by default: `consoleLevels.apply: always` of the `gate-writer` chart. The OpenStack console of every customer with this sign-in
+  then asks for the level the approved version names, and a later version without one takes it away. The platform key `openstack-console-requires-acr` always wins when it names a level. Each change ends the open OpenStack
+  sessions once. It needs `childKrateo.openstack.version` 0.3.83 or later and `childKrateo.ssoFederation.chart.version` 0.5.3 or later; the way back, with `apply: never`, is in `docs/gate-writer.md`. For customers with this sign-in the
+  selfservice controller reads the lists of ValidatingAdmissionPolicies and their bindings.
+- The keys of `blueprint-console-levels` say whether an approved level is applied (`applies`: `yes`, `no`, or `notSet` while nobody decided), and which level is in force instead when the platform's setting differs (`enforced: no`, `why: platformLevel`, `level`). A level is
+  set or taken away only by an approval whose record names a submitter who is not the approver; otherwise the answer is `notVerified`, `approval`.
+- **The platform can say whether a blueprint's console asks for its sign-in level.** With `consoleLevels.enabled` (off by default) the gate writer writes the ConfigMap `blueprint-console-levels`:
+  per blueprint record `enforced` (`yes`, `pending`, `no` or `notVerified`), one word why, and `checkedAt`. An answer counts for 15 minutes, so a stopped program reads as `notVerified`. An
+  admission policy lets only the program write the data. `consoleReports.writers` entries name the list of customers (`customers`) or the reports (`reports`) the answer is measured against.
+- A customer listed in the platform key `openstack-sso-tenants` that has OpenStack sign-in switched off now has a console report too, with `found: "unused"`; the gate check shows it as `unused`.
+- **A platform can say which controller writes the console reports of which blueprint.** `consoleReports.writers` in the gate-writer chart (empty by default) renders an admission policy
+  for the namespace of the reports; every version of a listed controller passes, and deletes are not matched. The gate check reads the policy and its binding by name and says `ok` only
+  while they are in force and the report was written under them; otherwise a console at the approved level is `notVerified`, counted in the run line (`consoleNotVerified`), without an Alert.
+- **Approvers can read which critical actions are in force.** With `report.enabled` (off by default) the gate writer writes the object `krateo-system/critical-actions` (kind `CriticalActionReport`) after every round: per
+  approved blueprint the digest it judged and, per action, one word (`InForce`, `Pending`, `Released`, `SlotsFull`, `ForeignObject`, `EarlierRule` or `Unknown`). An admission policy lets only the program write it.
+- **New chart `gate-writer-crd`**: the kind, and the right of `approverGroups` to read that one object. Install it before `gate-writer`, with the same groups as `approverGroups` of `blueprint-rollout`;
+  `hack/check-approver-groups.sh` compares the two lists on a cluster. Removing the chart removes both.
+- **`git-provider-token` grants External Secrets a token for the store's own account.** A Role and RoleBinding `<tokenSecretName>-reader-token` let External Secrets' controller
+  sign in as the store's reader account, and as no other. The controller's ServiceAccount is the new value `externalSecretsController` (`name`, `namespace`; default
+  `external-secrets` in `krateo-system`): set it where External Secrets runs elsewhere. Nothing is rendered with `tenantStore.enabled: false`. See `git-provider-token/README.md`.
+- **The log shipper, `git-connection` and `restore-check` grant External Secrets a token for the store's own account.** Each makes a Role and RoleBinding beside the store's account
+  (its name plus `-token`) that let External Secrets' controller sign in as that account, and as no other. The controller's ServiceAccount is `external-secrets` in `krateo-system` by
+  default. Where External Secrets runs elsewhere, set it once per chart: `externalSecretsController` in the `ChildPlatformProfile` (log shipper) and in the values of `restore-check`,
+  and the keys `externalSecretsControllerName` and `externalSecretsControllerNamespace` of the ConfigMap `git-connection-platform` (`git-connection`).
+
+### Changed
+
+- **The gate check takes the consoles from the console reports and has no list of names of its own.** Each report now says whose console it is (`blueprint`, `console`), and it
+  counts for that blueprint's record and that console only. An approved console that no report of its blueprint names is `unknownConsole`, counted in the run line (`consoleUnknown`),
+  without an Alert; this replaces `notVisible`. A report without the two names, as earlier versions wrote it, is `reportOutdated` until the customer's next render and counts for
+  `gate-console-not-confirmed`. The OpenStack console is called `keystone`, the client id in the blueprint contract, also in the client's label `krateo.io/console-client`; its former
+  name `horizon` is still accepted in this version, in an approved mark and in the label.
+- **The console reports can have a namespace of their own.** `consoleReports.create` in the gate-writer chart creates it, the platform key `console-reports-namespace` points the
+  selfservice chart at it, and `check.consoleNamespace` moves the check, whose right to list ConfigMaps then ends in `krateo-system`. Without these settings nothing moves.
+  On a platform that is already installed a platform key is written on the Installer object, not in the Helm values (`docs/configuration.md`, "Setting a key through the installer").
+- **tenant-onboarding: the quota's room for a control plane's rollout is counted from the `Vcluster` compositions, not from Helm
+  release Secrets.** The figures stay the same: a Deployment with its `<child>-etcd` StatefulSet counts when a `Vcluster` in the
+  namespace carries the label `krateo.io/release-name: <child>`, which the selfservice chart sets on every child. The policy needs
+  fewer rights for it: `list` on `vclusters` and `get` on that one CustomResourceDefinition. A pair that no composition names is
+  reported on the quota as `not counted (no Vcluster composition)`. See `docs/tenant-onboarding.md`, "Quota for an etcd child's rollout".
+
+### Fixed
+
+- **trial-reaper: only a tenant whose user is proven to be a person and no administrator is torn down.** The reaper recognises
+  an administrator or a machine also when the `<user>-clientconfig` Secret was recreated since the namespace was generated, and,
+  with the new value `peopleNamespace`, by the user's Person object as well. A session without a list of groups proves nothing.
+  When nothing proves who the user is, the namespace stays and every pass reports it (`NOT torn down, an administrator
+  decides`). A namespace made by hand, without a user, ends only by its own annotation `trial.krateo.io/duration-hours`. See the
+  trial-reaper README. The end of every pass says how many expired namespaces were kept.
+
 ## 0.2.180
 
 - **Before you go back to a version before 0.2.180.** End the separation between tenants with the platform key `child-tenancy-ended` and wait until
