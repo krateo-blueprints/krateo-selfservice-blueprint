@@ -1,3 +1,11 @@
+---
+type: Decision
+title: What starts tenant-onboarding and user-layouts (the session Secret or authn's Person object)
+description: The value trigger of the tenant-onboarding and user-layouts charts, what has to be set before it is changed to person, what a change means for objects that exist already, and how to go back.
+tags: [onboarding, layout, kyverno, authn, person, platform]
+timestamp: 2027-01-02T00:00:00Z
+---
+
 # What starts tenant-onboarding and user-layouts
 
 Both charts react to a sign-in. The value `trigger` says to which object:

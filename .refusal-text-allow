@@ -28,3 +28,5 @@ backup-copy/templates/validate.yaml :: $side :: source or destination, the chart
 break-glass/templates/scope-guard.yaml :: (join "; " $risks) :: fixed phrases from break-glass.roleRisks
 backup-copy/templates/validate.yaml :: (int $i) :: a position in a list, counted by the chart
 backup-copy/templates/validate.yaml :: (join " and " $set) :: the words cidrs and to, appended by the chart
+tenant-onboarding/templates/_sign-in-trigger.tpl :: $k :: a setting's or field's name from the lists the chart writes there
+user-layouts/templates/_sign-in-trigger.tpl :: $k :: a setting's or field's name from the lists the chart writes there
