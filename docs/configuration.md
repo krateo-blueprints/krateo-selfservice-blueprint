@@ -512,7 +512,7 @@ The keys are read from the ConfigMap `krateo-system/selfservice-platform`, as th
 
 Platform-wide (part of the `ChildPlatformProfile`), off by default. On, each child's catalog gets the
 blueprints the admin exposed through the blueprint-rollout chart, resolved per tenant by the
-`krateo.io/tenant-user` label of the tenant's namespace. Needs a child installer of `0.3.751` or later, and a
+`krateo.io/tenant-user` label of the tenant's namespace. Needs a child installer of `0.3.785` or later, and a
 live render fails if the rollout ConfigMap is missing. See [blueprint rollout](blueprint-rollout.md#the-consumer-exposed-blueprints-in-a-tenants-child-catalog).
 
 | Value | Default | Meaning |

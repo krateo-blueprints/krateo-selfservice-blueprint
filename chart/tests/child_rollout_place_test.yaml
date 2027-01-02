@@ -1005,6 +1005,182 @@ tests:
   - failedTemplate:
       errorPattern: what this platform was given last cannot be read
 ---
+suite: rollout, a blueprint that was taken out of the rollout and comes back
+templates:
+- templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+  upgrade: true
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.ssoFederation.enabled: false
+profile:
+  childKrateo.installer.version: 0.3.940
+  childKrateo.blueprintRollout.enabled: true
+kubernetesProvider:
+  scheme:
+    apps/v1/StatefulSet:
+      gvr:
+        group: apps
+        version: v1
+        resource: statefulsets
+      namespaced: true
+    v1/ConfigMap:
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+    v1/Namespace:
+      gvr:
+        version: v1
+        resource: namespaces
+      namespaced: false
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+    identity.krateo.io/v1alpha1/GroupMembership:
+      gvr:
+        group: identity.krateo.io
+        version: v1alpha1
+        resource: groupmemberships
+      namespaced: true
+    composition.krateo.io/v0-37-9/Vcluster:
+      gvr:
+        group: composition.krateo.io
+        version: v0-37-9
+        resource: vclusters
+      namespaced: true
+  objects:
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-alpha
+      annotations:
+        krateo.io/tenant-username: owner-one
+        krateo.io/tenant-account-issuer: https://keycloak.cmp.example.test/realms/krateo
+        krateo.io/tenant-account-id: 0b0d7a52-3f1e-4c1c-9c55-6f7a8b9c0d1e
+  - apiVersion: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    metadata:
+      name: groupmemberships.identity.krateo.io
+    spec:
+      versions:
+      - name: v1alpha1
+        served: true
+        schema:
+          openAPIV3Schema:
+            type: object
+            properties:
+              spec:
+                type: object
+                properties:
+                  username:
+                    type: string
+                  group:
+                    type: string
+                  identityProvider:
+                    type: string
+                  expectedUserId:
+                    type: string
+                  accountId:
+                    type: string
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: unrelated
+      namespace: elsewhere
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: selfservice-platform
+      namespace: krateo-system
+    data:
+      child-tenancy-tenants: alpha.dev
+      tenant-isolation: '{"enabled":true,"podCIDRs":["10.240.0.0/13"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
+      child-tenancy-compositions: webapps, databases
+      child-session-lifetime: 1h
+      ingress-domain: cmp.example.test
+      os-interface: internal
+      underlay-mtu: '1460'
+      cluster-issuer: issuer
+      llm-gateway-url: https://llm.example.test/v1
+      parent-sso-enabled: 'true'
+      parent-sso-step-up-flow-alias: krateo-portal-stepup
+      postgres-image: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:dec0122a759c4b9d3d11d96e8ad6cb11f17e8d81ae2f303d82d4badd23c4277e
+      parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+      parent-sso-realm: krateo
+      parent-sso-client-configuration: keycloak-admin
+      parent-sso-group-configuration: keycloak-admin-groups
+      parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+      parent-sso-hook-realm: krateo-hook
+      parent-sso-hook-client-id: identity-lifecycle
+      parent-sso-hook-secret: identity-lifecycle-idp
+      parent-sso-hook-secret-key: clientSecret
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: blueprint-rollout
+      namespace: krateo-system
+    data:
+      web.stage: all
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: blueprint-record-web
+      namespace: krateo-blueprint-records
+    data:
+      chart.url: oci://ghcr.io/example/charts/web
+      chart.version: 1.1.0
+      chart.digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+      registered.by: admin
+      registered.at: '2026-12-01T10:00:00Z'
+      validated.version: 1.1.0
+      validated.digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+      validated.by: admin
+      validated.at: '2026-12-01T11:00:00Z'
+      approved.by: second-admin
+      approved.at: '2026-12-02T10:00:00Z'
+      approved.version: 1.0.0
+      approved.digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+  - apiVersion: composition.krateo.io/v0-37-9
+    kind: Vcluster
+    metadata:
+      name: dev
+      namespace: tenant-alpha
+    spec:
+      experimental:
+        deploy:
+          vcluster:
+            helm:
+            - release:
+                name: installer
+                namespace: krateo-system
+              chart:
+                name: installer
+                version: 0.3.940
+              values: "components:\n  - name: api\n    registerOnly: true\n    tier: catalog\n  - name: openstack\n    registerOnly: true\n    tier: catalog\n"
+tests:
+- it: 'isn''t seen and isn''t refused: it goes to the new place (docs/blueprint-rollout.md)'
+  documentSelector:
+    path: kind
+    value: Vcluster
+  profile:
+    childKrateo.blueprintRollout.platforms:
+    - namespace: tenant-alpha
+      name: dev
+      definitionNamespace: krateo-catalog
+  asserts:
+  - matchRegex:
+      path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+      pattern: '\n  - name: web\n(    [^\n]*\n)*    chart: "web"\n    namespace: "krateo-catalog"\n'
+---
 suite: rollout, a platform that has no blueprint of the rollout yet
 templates:
 - templates/vcluster.yaml

@@ -93,7 +93,7 @@ the platform creates three objects in `krateo-catalog`. The example is for `web-
 - **The list can't be limited to one blueprint by name:** the portal reads the list of definitions, and a Role with `resourceNames` shows the members an
   empty page. So every member sees every definition in `krateo-catalog`, and the name of a registry user and of a Secret in it, never the Secret's content.
 - At a new version of the blueprint the name of the form's ConfigMap changes: add it to the Role, with the second step again.
-- Don't add the blueprint to `components` of the platform's `Installer` object: the next change of the platform's settings would be refused.
+- Register it as an object of its own in `krateo-catalog`, not in `components` of the platform's `Installer` object.
 
 Give a team blueprints whose resources all stay inside the order's namespace: those are the ones its quota counts. The blueprint's
 `krateo.io/creates` annotation and a render of its chart show what it creates.

@@ -428,7 +428,7 @@
           "properties": {
             "enabled": {
               "type": "boolean",
-              "description": "Default false. On, the child installer's components get one entry per exposed blueprint; needs a child installer >= 0.3.751 and the rollout ConfigMap."
+              "description": "Default false. On, the child installer's components get one entry per exposed blueprint; needs a child installer >= 0.3.785 and the rollout ConfigMap."
             },
             "configNamespace": {
               "type": "string",

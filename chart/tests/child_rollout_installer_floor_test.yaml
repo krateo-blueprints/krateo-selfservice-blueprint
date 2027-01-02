@@ -1,4 +1,4 @@
-# Enabling needs the child installer that keeps appended CompositionDefinitions.
+# Enabling needs a child installer that takes the entry and keeps its CompositionDefinition: refused just below the floor, not exactly at it.
 suite: installer too old
 templates:
   - templates/vcluster.yaml
@@ -57,4 +57,18 @@ tests:
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "needs childKrateo.installer.version >= 0.3.751"
+          errorPattern: "needs childKrateo.installer.version >= 0.3.785"
+  - it: just below the floor, the entry would be refused inside
+    template: templates/vcluster.yaml
+    profile:
+      childKrateo.installer.version: "0.3.784"
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs childKrateo.installer.version >= 0.3.785"
+  - it: exactly at the floor, this limit lets it through (the chart's own, higher one answers)
+    template: templates/vcluster.yaml
+    profile:
+      childKrateo.installer.version: "0.3.785"
+    asserts:
+      - failedTemplate:
+          errorPattern: "childKrateo.installer.version must be >= 0.3.854"

@@ -1565,15 +1565,16 @@ status.reports and status.reportsOmitted (docs/composition-images.md); the insta
 Fail closed: on a live render (the cluster lists namespaces) a missing rollout ConfigMap fails the render.
 An empty list would make the child installer prune every CompositionDefinition it had exposed. With no
 cluster (helm template, the CI render) every lookup is empty: the result is empty and nothing fails.
-Needs a child installer that stamps helm.sh/resource-policy: keep on appended registerOnly CDs (>= 0.3.751).
+Needs a child installer that keeps the CompositionDefinition of an appended registerOnly entry (since 0.3.751) and whose schema
+takes every key of the entry (statusDataTemplate[].schema since 0.3.785): an older one refuses its whole component list.
 */}}
 {{- define "selfservice-krateo.rolloutComponents" -}}
 {{- $ro := (.Values.childKrateo).blueprintRollout | default dict -}}
 {{- if $ro.enabled -}}
-{{-   $minInstaller := "0.3.751" -}}
+{{-   $minInstaller := "0.3.785" -}}
 {{-   $instVersion := (.Values.childKrateo.installer).version | default "" -}}
 {{-   if semverCompare (printf "<%s" $minInstaller) $instVersion -}}
-{{-     fail (printf "childKrateo.blueprintRollout.enabled needs childKrateo.installer.version >= %s (it keeps the CompositionDefinition of an appended registerOnly blueprint, installer #1342). Without it, a later render that drops an entry would prune the CompositionDefinition and core-provider would uninstall its instances." $minInstaller) -}}
+{{-     fail (printf "childKrateo.blueprintRollout.enabled needs childKrateo.installer.version >= %s (it takes the entry of an exposed blueprint and keeps its CompositionDefinition). An older one refuses the entry, or a later render that drops an entry would prune the CompositionDefinition and core-provider would uninstall its instances. Raise the installer, or switch the rollout off." $minInstaller) -}}
 {{-   end -}}
 {{-   $ciNs := .Values.childKrateo.namespace -}}
 {{- /* The place of the CompositionDefinitions. Beside the platform's own parts (the default) the entry says nothing and no reader is ever named: a Role
