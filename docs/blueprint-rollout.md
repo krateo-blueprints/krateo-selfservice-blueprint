@@ -653,8 +653,9 @@ childKrateo:
 - **Write the entry before the platform is ordered.** Once a platform has a blueprint from the rollout, another namespace is refused: the
   present CompositionDefinition would stay and a second one would appear beside it.
   The refusal stops every other change of that platform too, until the entry is as it was; its text says what to put back.
-- This also counts for a blueprint that was rolled out before and taken out again: its CompositionDefinition is still in the platform, but the
-  render can't see it and doesn't refuse. If the place was changed in between and the blueprint comes back, there are two definitions of it.
+- Don't take a blueprint out of a platform's list again. The platform's installer refuses a list that has become shorter, and with it every
+  later change, until the blueprint is back. The render can't see such a blueprint and doesn't refuse: if the place was changed in between and
+  the blueprint comes back, there are two definitions of it.
 - Switching teams on doesn't change the place. A platform without an entry keeps its blueprints in `krateo-system`; its teams work, and a
   team that asks for one of them reads "not offered" in its status.
 - With an entry for `krateo-catalog` and teams switched on, the group of the teams reads the definitions there (`readerGroups`). Every
