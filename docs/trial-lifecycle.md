@@ -88,11 +88,17 @@ and none of them is listed in `tenant-plans`, so with a `tenant-onboarding` defa
 fall to the trial plan and expire 168 h after their namespace appeared. On demo, 2026-11-15, the
 reaper tore down `tenant-installer-core-provider` and recorded it in the ledger; onboarding
 regenerated it and the next pass removed it again. The reaper now reads the namespace's
-clientconfig (the Secret whose uid is the namespace's Kyverno `trigger-uid`), metadata only, and
+clientconfig, metadata only, and
 skips it when authn's `authn.krateo.io/strategy` annotation is in `NON_PERSON_STRATEGIES`
-(default `serviceaccount,self`). A ledger entry for a machine is reported and ignored. When that
-Secret cannot be read for any reason but NotFound, the namespace is skipped for that pass rather
-than judged blind.
+(default `serviceaccount,self`). With `peopleNamespace` set it reads the user's Person object too, and
+either one is enough. A record is the namespace's when its uid is the namespace's Kyverno `trigger-uid`
+or when it names exactly the user of the annotation `krateo.io/tenant-username`. A ledger entry for a
+machine is reported and ignored. When a record cannot be read for any reason but NotFound, the
+namespace is skipped for that pass rather than judged blind.
+
+**Only a proven person is torn down.** A namespace whose user no record proves to be a person and not
+an administrator stays, whatever the deadline or the ledger says, and every pass reports it (`NOT torn
+down, an administrator decides`): see the trial-reaper README, "Platform admins are never trials".
 
 ```
 helm install trial-reaper oci://ghcr.io/krateo-blueprints/charts/trial-reaper \

@@ -17,7 +17,7 @@ vcluster to the reader.
 - **In the child:** a ServiceAccount `showback-reader` in the child's `krateo-system`, a ClusterRole and a ClusterRoleBinding
   of the same name, and a long-lived service-account token Secret.
 - **On the parent, in the composition's own namespace:** an Opaque Secret `<instance>-child-access`, key `kubeconfig`
-  (server, CA, token of that identity), readable only by one ServiceAccount.
+  (server, CA, token of that identity), readable only by the ServiceAccounts the platform names (`readers`).
 - **On the composition:** `status.childAccess`.
 
 ```yaml
@@ -33,8 +33,8 @@ Off by default. The switch and the rotation period are a platform setting, never
 cluster-scoped `ChildPlatformProfile` named `default` (`selfservice.krateo.io/v1alpha1`), `.spec.childAccess.enabled` (bool) and
 `.spec.childAccess.rotationDays` (int, default 90). With no profile, or no `childAccess` in it, or `enabled` not true, nothing is rendered
 and the chart is byte-identical to a render without the feature (`chart/tests/child_access_off_test.yaml` holds snapshots recorded before the
-feature). Optional keys of the same object, defaulted when absent: `rotationEpoch` (0), `collectorServiceAccount` (`{name, namespace}`,
-default `cmp-usage-collector` in `krateo-system`), `pluralOverrides`, `readResources` (empty). The chart's values and its schema carry none of it, so a tenant
+feature). Optional keys of the same object, defaulted when absent: `rotationEpoch` (0), `readers` (empty; see "Who may read
+the parent Secret"), `pluralOverrides`, `readResources` (empty). The chart's values and its schema carry none of it, so a tenant
 cannot switch the identity off, point the Secret's reader at another ServiceAccount or widen the role.
 
 ## The ClusterRole
@@ -106,8 +106,25 @@ generation's credential has been installed in the parent Secret, not before. No 
 
 ## Who may read the parent Secret
 
-A Role in the composition's namespace with `get` on that one Secret by `resourceNames`, bound to the ServiceAccount named by
-`collectorServiceAccount` (default `cmp-usage-collector` in `krateo-system`). The chart grants the tenant
+A Role in the composition's namespace with `get` on that one Secret by `resourceNames`, bound to the ServiceAccounts in the profile's
+`readers`, each named exactly:
+
+```yaml
+childAccess:
+  enabled: true
+  readers:
+    - {namespace: <namespace>, name: <ServiceAccount>}
+```
+
+Whatever reads the customers' platforms needs no other right on Secrets: it finds the Secret's name in `status.childAccess` and reads it
+by that name. A change to `readers` changes the RoleBinding only, at the composition's next render; no platform restarts.
+
+**Deprecated:** `collectorServiceAccount` (`{name, namespace}`, default `cmp-usage-collector` in `krateo-system`), the one reader before there
+was a list. It still counts while `readers` is empty, so a profile from before keeps working. The next version drops it, and an empty
+`readers` then means nobody: name the reader in `readers` before that. Once `readers` has an entry the old key counts no more, so an
+account that is to keep the right must be in the list.
+
+The chart grants the tenant
 roles nothing; the tenant roles (`tenant-access`) hold no Secret verb in a host namespace. The same holds for the synced copy
 of the child's token Secret, which sits in the same namespace.
 

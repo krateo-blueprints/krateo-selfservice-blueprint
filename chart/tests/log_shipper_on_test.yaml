@@ -42,10 +42,10 @@ kubernetesProvider:
       kind: Namespace
       metadata: {name: krateo-tenant-logs}
 tests:
-  - it: renders nine objects, five in the child's host namespace and four in krateo-tenant-logs
+  - it: renders eleven objects, five in the child's host namespace and six in krateo-tenant-logs
     template: templates/log-shipper.yaml
     asserts:
-      - hasDocuments: {count: 9}
+      - hasDocuments: {count: 11}
       - isKind: {of: Role}
         documentIndex: 0
       - equal: {path: metadata.namespace, value: tenant-acme}
@@ -82,6 +82,47 @@ tests:
         documentIndex: 8
       - equal: {path: metadata.namespace, value: tenant-acme}
         documentIndex: 8
+
+  - it: lets External Secrets' controller ask for a token of the reader account, and of no other
+    template: templates/log-shipper.yaml
+    asserts:
+      - equal: {path: kind, value: Role}
+        documentIndex: 9
+      - equal: {path: metadata.name, value: acme-dev-6fb62d6da5-chlog-reader-token}
+        documentIndex: 9
+      - equal: {path: metadata.namespace, value: krateo-tenant-logs}
+        documentIndex: 9
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [serviceaccounts/token]
+              resourceNames: [acme-dev-6fb62d6da5-chlog-reader]
+              verbs: [create]
+        documentIndex: 9
+      - equal: {path: metadata.namespace, value: krateo-tenant-logs}
+        documentIndex: 10
+      - equal: {path: roleRef, value: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: acme-dev-6fb62d6da5-chlog-reader-token}}
+        documentIndex: 10
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: external-secrets, namespace: krateo-system}]}
+        documentIndex: 10
+
+  - it: takes the controller's account from the profile
+    template: templates/log-shipper.yaml
+    documentIndex: 10
+    profile:
+      externalSecretsController.name: eso
+      externalSecretsController.namespace: external-secrets
+    asserts:
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: eso, namespace: external-secrets}]}
+
+  - it: keeps the default with a profile written before the key existed
+    template: templates/log-shipper.yaml
+    documentIndex: 10
+    profile:
+      externalSecretsController: __unset__
+    asserts:
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: external-secrets, namespace: krateo-system}]}
 
   - it: lets pods be read in the child's host namespace by a Role of its own, nothing else
     template: templates/log-shipper.yaml

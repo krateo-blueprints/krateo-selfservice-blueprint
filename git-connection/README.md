@@ -17,6 +17,7 @@ only their namespace can read it. `selfservice-krateo` delivers it into the cust
    | `keySecretName` | the Secret with the private key |
    | `serverHost` | optional, default `github.com`: the host the token is for, one bare host name such as `git.example.org`. A scheme, port, path, list or wildcard is refused |
    | `url` | optional: the API address of a GitHub Enterprise Server |
+   | `externalSecretsControllerName`, `externalSecretsControllerNamespace` | optional, default `external-secrets` and `krateo-system`, where the platform installer puts External Secrets: the ServiceAccount its controller runs as. Each connection's store has an account of its own, and a Role `git-connection-<customer namespace>-token` lets that controller ask for a token of this account and no other |
 
 3. **External Secrets Operator, and `github-provider-kog` with the kinds `CustomProperty` and `OrgInfo`**, on the main platform. The chart
    reads both kinds and never writes to the organization through them.

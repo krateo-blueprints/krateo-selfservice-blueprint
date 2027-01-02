@@ -1,0 +1,45 @@
+name: console-sign-in-kind
+
+# What a person is asked at the OpenStack console's sign-in when an approved blueprint version sets its level, with a real Keycloak (hack/kind-console-sign-in.sh): without a
+# level, with it, with the level unreadable, with the step-up switched off too early, and both ways back. The cluster lives and dies inside the script.
+on:
+  pull_request:
+    paths:
+      - "chart/templates/parent-sso.yaml"
+      - "chart/templates/_helpers.tpl"
+      - "hack/kind-console-sign-in.sh"
+      - "hack/console-sign-in.py"
+      - ".github/workflows/console-sign-in-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels that pull request's older in-progress runs of this workflow. Every other run (push to main, tag,
+# schedule, manual) has its own group keyed on the run id, so it never waits behind or cancels another run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sign-in:
+    name: Sign-ins with and without the one-time code
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: The sign-ins (hack/kind-console-sign-in.sh)
+        run: bash hack/kind-console-sign-in.sh

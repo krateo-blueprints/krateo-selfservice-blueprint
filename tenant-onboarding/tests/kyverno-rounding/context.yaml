@@ -9,6 +9,18 @@ spec:
   # 4007m to 4006 and 32300m to 32299, so the quota would have read 18006m and 46299m. 1001m through
   # 3000m, which the first version of this fixture used, did not truncate; they were no test at all.
   resources:
+  - apiVersion: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    metadata:
+      name: vclusters.composition.krateo.io
+    spec:
+      group: composition.krateo.io
+      names: {kind: Vcluster, plural: vclusters, singular: vcluster, listKind: VclusterList}
+      scope: Namespaced
+      versions:
+      - {name: vacuum, served: true, storage: true, schema: {openAPIV3Schema: {type: object}}}
+      - {name: v0-1-0, served: false, storage: false, schema: {openAPIV3Schema: {type: object}}}
+      - {name: v0-2-0, served: true, storage: false, schema: {openAPIV3Schema: {type: object}}}
   - apiVersion: v1
     kind: Namespace
     metadata:
@@ -27,10 +39,9 @@ spec:
     kind: StatefulSet
     metadata: {name: child1-etcd, namespace: tenant-round4007}
     spec: {}
-  - apiVersion: v1
-    kind: Secret
-    type: helm.sh/release.v1
-    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-round4007}
+  - apiVersion: composition.krateo.io/v0-2-0
+    kind: Vcluster
+    metadata: {name: child1-vc, namespace: tenant-round4007, labels: {krateo.io/release-name: child1}}
   - apiVersion: v1
     kind: Namespace
     metadata:
@@ -49,7 +60,6 @@ spec:
     kind: StatefulSet
     metadata: {name: child1-etcd, namespace: tenant-round32300}
     spec: {}
-  - apiVersion: v1
-    kind: Secret
-    type: helm.sh/release.v1
-    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-round32300}
+  - apiVersion: composition.krateo.io/v0-2-0
+    kind: Vcluster
+    metadata: {name: child1-vc, namespace: tenant-round32300, labels: {krateo.io/release-name: child1}}

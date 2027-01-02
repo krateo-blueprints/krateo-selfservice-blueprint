@@ -35,12 +35,21 @@
 # an admin the same way (an admin wrongly recorded earlier is released), and only those entries.
 #
 # A trial is a PERSON's. A tenant namespace whose identity is not a person is never a trial and
-# never torn down, whatever the plan, the length or the ledger says: the namespace's
-# <user>-clientconfig Secret (the one whose uid is the namespace's Kyverno trigger-uid) carries
-# authn's strategy annotation, and NON_PERSON_STRATEGIES (default serviceaccount,self) are
-# machines: core-provider, the CDC identities, snowplow-seed, authn itself. Only the Secret's
-# metadata is printed (jsonpath), never its data. When the Secret cannot be read for any reason
-# but NotFound, the namespace is skipped for this pass: an unclassified namespace is not reaped.
+# never torn down, whatever the plan, the length or the ledger says. NON_PERSON_STRATEGIES (default
+# serviceaccount,self) are machines: core-provider, the CDC identities, snowplow-seed, authn itself.
+#
+# WHO the namespace belongs to is read from what authn wrote about the user, in two places:
+#   - the metadata (jsonpath, never the data) of the <user>-clientconfig Secret in CREDIT_NS: strategy and groups;
+#   - the user's Person object in PEOPLE_NAMESPACE (empty = not read): strategy, principal and issued groups.
+# Either one may be the object the namespace was generated from. A record counts as this namespace's when its uid is
+# the namespace's Kyverno trigger-uid, or when it names exactly the user of the annotation krateo.io/tenant-username
+# (a record that was recreated has another uid and is still that user's). Either one saying "administrator" or
+# "machine" is enough to exempt the namespace.
+# ONLY A PROVEN PERSON IS TORN DOWN. When no record proves a person who is not an administrator (it is missing, it is
+# another user's, it does not say how the user signed in, it lists no groups), the namespace is NOT torn down and every pass reports
+# it, with the number of such namespaces at the end of the pass; its
+# LLM credit is still metered. A record that cannot be read for any reason but NotFound skips the namespace for the pass.
+# A namespace with no user at all is one an administrator made by hand: it ends only by its own duration annotation.
 #
 # USD LLM credits (CREDITS_ENABLED=1): for every namespace that is a person's tenant and is not being
 # torn down, the pass hands (namespace, plan, signup, owner) to llm-credit.py, which reads the owner's
@@ -136,18 +145,61 @@ def read_identity(user):
         return None if "NotFound" in r.stderr else False
     uid,strat,uname,groups=(r.stdout.split("\t",3)+["","","",""])[:4]
     return uid,strat,uname,[g for g in groups.split("\n") if g]
-def is_admin(ident,user):
-    """True only on proof: authn wrote the platform-admin group onto this user's own Secret."""
-    return bool(ident) and ident[2] in ("",user) and bool(admin_groups & {norm(g) for g in ident[3]})
+people_ns=os.environ.get("PEOPLE_NAMESPACE","")
+def read_person(user):
+    """The user's Person object: (uid, username, state, strategy, principal, issued groups), None when there is none (or
+    PEOPLE_NAMESPACE is empty), False when it cannot be read (a cluster without the kind included)."""
+    if not people_ns: return None
+    import hashlib
+    # authn's name for it: "person-" and the first 16 hex characters of the SHA-256 of the exact username
+    name="person-"+hashlib.sha256(user.encode()).hexdigest()[:16]
+    r=kubectl("get","people.person.authn.krateo.io",name,"-n",people_ns,"-o",
+          'jsonpath={.metadata.uid}{"\\t"}{.spec.username}{"\\t"}{.status.state}{"\\t"}{.status.strategy}{"\\t"}'
+          '{.status.principal}{"\\t"}{range .status.issuedGroups[*]}{@}{"\\n"}{end}')
+    if r.returncode!=0:
+        return None if "NotFound" in r.stderr else False
+    uid,uname,state,strat,principal,groups=(r.stdout.split("\t",5)+[""]*6)[:6]
+    return uid,uname,state,strat,principal,[g for g in groups.split("\n") if g]
+def has_admin_group(groups):
+    return bool(admin_groups & {norm(g) for g in groups})
+def is_admin(ident,person,user):
+    """True only on proof: authn wrote the platform-admin group onto this user's own Secret or Person."""
+    return (bool(ident) and ident[2] in ("",user) and has_admin_group(ident[3])) or \
+           (bool(person) and person[1]==user and has_admin_group(person[5]))
+def says_how(strat):
+    """The record says how the user signed in. authn writes "unknown" where it could not prove it."""
+    return strat not in ("","unknown")
 def identity_kind(m,user):
-    """(kind, admin): kind '' = a person (or not provably a machine), a strategy name = a machine, None = unreadable."""
-    if not user: return "",False
-    trig=(m.get("labels") or {}).get("generate.kyverno.io/trigger-uid","")
-    ident=read_identity(user)
-    if ident is False: return None,False
-    if ident is None: return "",False
-    if trig and ident[0]!=trig: return "",False   # another Secret under that name: not this namespace's identity
-    return (ident[1] if ident[1] in nonperson else ""), is_admin(ident,user)
+    """(kind, admin, person): kind = a strategy name for a machine, "" for no machine found, None = a record is unreadable.
+    person = True only when a record proves a person who is not an administrator; nothing else may be torn down."""
+    labels=m.get("labels") or {}
+    trig=labels.get("generate.kyverno.io/trigger-uid","")
+    if not user: return "",False,not trig and bool((m.get("annotations") or {}).get("trial.krateo.io/duration-hours"))
+    # The annotation holds the exact username. The older label may hold a rewritten one (john.doe -> johndoe), which is
+    # also the exact name of another user: with it only the uid is proof.
+    exact=bool((m.get("annotations") or {}).get("krateo.io/tenant-username"))
+    ident,person=read_identity(user),read_person(user)
+    if ident is False or person is False: return None,False,False
+    proven=False
+    if ident:
+        uid,strat,uname,groups=ident
+        # a uid match is no proof against a Secret that names somebody else than the exact username
+        own=(trig!="" and uid==trig and not (exact and uname not in ("",user))) or (uname==user and (exact or not trig))
+        if own or (not trig and uname==""):   # the second: by its name only, enough to exempt, never to tear down
+            if strat in nonperson: return strat,False,False
+            if has_admin_group(groups): return "",True,False
+        # authn writes the groups with every session: a Secret without them does not say that the person is no administrator.
+        proven=own and says_how(strat) and bool(groups)
+    if person:
+        uid,uname,state,strat,principal,groups=person
+        if uname==user and ((trig!="" and uid==trig) or exact):
+            if strat in nonperson: return strat,False,False
+            if principal not in ("","human"): return principal,False,False
+            if has_admin_group(groups): return "",True,False
+            # authn keeps the groups only when it is told to, none for a blocked person, and at most 256: an empty or a full
+            # list does not say that the person is no administrator.
+            proven=proven or (state=="Active" and says_how(strat) and 0<len(groups)<256)
+    return "",False,proven
 dry=os.environ["DRY"]=="1"; prefix=os.environ["TENANT_NS_PREFIX"]
 lk,_,lv=os.environ["TENANT_LABEL"].partition("=")
 onboarding,plans,ledger=data("cm-tenant-onboarding"),data("cm-tenant-plans"),data("cm-trial-ledger")
@@ -166,10 +218,10 @@ def override_hours(ns):
     if re.fullmatch(r"[0-9]+(\.[0-9]+)?",v) and 0<float(v)<=87600: return v
     print("[reap] WARN tenant %s: ignoring an invalid tenant-trial-durations entry (want hours, > 0 and <= 87600)" % ns,file=sys.stderr)
     return ""
-children={}; credit_rows=[]; torn=set()
+children={}; credit_rows=[]; torn=set(); kept=set()
 def correct_ledger():
     """Platform admins are never trials: release an admin the ledger wrongly holds. Only an entry whose user's own
-    <user>-clientconfig proves the admin group is removed; every other entry is left as it is."""
+    record proves the admin group is removed; every other entry is left as it is."""
     users={}
     for n in load("ns").get("items",[]):
         nm=n["metadata"]
@@ -178,7 +230,7 @@ def correct_ledger():
             if u: users.setdefault(nm["name"],set()).add(u)
     for key in sorted(ledger):
         for u in sorted(users.get(key,set())|{key}):
-            if not is_admin(read_identity(u),u): continue
+            if not is_admin(read_identity(u),read_person(u),u): continue
             if dry: print("[reap] trial-ledger: an entry of a platform admin -- DRY_RUN (would remove)",file=sys.stderr)
             else:
                 r=kubectl("patch","configmap","trial-ledger","-n",os.environ["CREDIT_NS"],"--type","merge","-p",json.dumps({"data":{key:None}}))
@@ -190,13 +242,20 @@ for i in load("ssk").get("items",[]):
     m=i["metadata"]; spec=i.get("spec") or {}
     cluster=(spec.get("instanceName") or m["name"]).lower()[:40].rstrip("-")
     children.setdefault(m["namespace"],[]).append("%s:%s" % (m["name"],cluster))
-def emit(ns,why):
+def emit(ns,why,person):
+    """Tear ns down, or say so in practice mode. False = its identity is not proven: reported, never torn down."""
     kids=children.get(ns,[])
+    if not person:
+        print("[reap] WARN ns/%s: %s, but nothing proves that its user is a person and not a platform admin or a machine -- NOT torn down, "
+              "an administrator decides" % (ns,why),file=sys.stderr)
+        kept.add(ns)
+        return False
     # Only a tenant that really goes is left out of the credit pass. While tearing down is off the expired trial is still a live customer: its
     # spend is read and its state kept, so it is neither forgotten nor left unblocked.
     if not dry: torn.add(ns)
     print("[reap] ns/%s: %s, %d child(ren) -> %s" % (ns,why,len(kids),"DRY_RUN (would tear down)" if dry else "TEARDOWN"),file=sys.stderr)
     if not dry: print("TEARDOWN %s %s" % (ns," ".join(kids) or "-"))
+    return True
 correct_ledger()
 for n in load("ns").get("items",[]):
     m=n["metadata"]; ns=m["name"]; ann=m.get("annotations") or {}
@@ -208,9 +267,9 @@ for n in load("ns").get("items",[]):
     # the namespace like trial-teardown.sh does; older entries are keyed by the namespace name.
     user=ann.get("krateo.io/tenant-username") or (m.get("labels") or {}).get("krateo.io/tenant-user") or ""
     lkey=user if user in ledger else ns
-    kind,admin=identity_kind(m,user)
+    kind,admin,person=identity_kind(m,user)
     if kind is None:
-        print("[reap] ns/%s: cannot read %s-clientconfig to tell a person from a machine -- skipped this pass" % (ns,user),file=sys.stderr); continue
+        print("[reap] ns/%s: cannot read %s-clientconfig or the Person object to tell a person from a machine -- skipped this pass" % (ns,user),file=sys.stderr); continue
     if admin:
         print("[reap] ns/%s: a platform admin -- exempt: never a trial, never metered, never ledgered" % ns,file=sys.stderr); continue
     if kind:
@@ -220,8 +279,9 @@ for n in load("ns").get("items",[]):
         if lkey in ledger or ann.get("trial.krateo.io/duration-hours"):
             print("[reap] ns/%s: teardown in progress" % ns,file=sys.stderr)
         continue
-    if lkey in ledger:
-        emit(ns,"in trial-ledger as %s (expired %s)" % (lkey,ledger[lkey])); continue
+    # A namespace that stays although it is over (its identity is not proven) goes on to the credit pass like any other live one.
+    held=lkey in ledger and not emit(ns,"in trial-ledger as %s (expired %s)" % (lkey,ledger[lkey]),person)
+    if lkey in ledger and not held: continue
     plan=ann.get("llm.krateo.io/plan") or plans.get(ns) or onboarding.get("default-llm-plan") or "trial"
     # The ledger attributes LLM cost to the OWNER: the namespace label krateo.io/tenant-user, the same one
     # the selfservice chart renders as `owner` on the gateway key. No label, no owner, no metering.
@@ -232,7 +292,7 @@ for n in load("ns").get("items",[]):
         credit_rows.append(crow)
     else: print("[reap] ns/%s: no krateo.io/tenant-user label -- its LLM credit is not metered" % ns,file=sys.stderr)
     dur=ann.get("trial.krateo.io/duration-hours") or ((override_hours(ns) or onboarding.get("trial-duration-hours")) if plan=="trial" else "")
-    if not dur: continue
+    if not dur or held: continue
     try: hours=float(dur)
     except ValueError:
         print("[reap] ns/%s: invalid duration-hours %r -- skip" % (ns,dur),file=sys.stderr); continue
@@ -240,7 +300,8 @@ for n in load("ns").get("items",[]):
     if now < exp:
         print("[reap] ns/%s: plan %s, %d child(ren), expires %s (%.2fh left)" % (ns,plan,len(children.get(ns,[])),exp.isoformat(),(exp-now).total_seconds()/3600),file=sys.stderr)
     else:
-        emit(ns,"EXPIRED %.2fh ago" % ((now-exp).total_seconds()/3600))
+        emit(ns,"EXPIRED %.2fh ago" % ((now-exp).total_seconds()/3600),person)
+print("[reap] pass: %d expired tenant namespace(s) kept because nothing proves a person who is no platform admin" % len(kept),file=sys.stderr)
 if os.environ.get("CREDITS")=="1":
     rows=[r for r in credit_rows if r["namespace"] not in torn]
     allow=data("cm-tenant-credit-allowances") if os.path.exists(f"{tmp}/cm-tenant-credit-allowances.json") else {}

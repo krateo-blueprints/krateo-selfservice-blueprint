@@ -48,6 +48,7 @@ derived below:
 | NetworkPolicy | `<c>-log-shipper-ingress` | `tenant-<o>` | admits the shipper's pods to the ClickHouse pods on TCP 9000 only |
 | Role, RoleBinding | `<c>-log-secret-reader` | `tenant-<o>` | `get` on exactly one Secret, by `resourceNames`: the host copy of `chlog-writer` |
 | ServiceAccount, SecretStore | `<n>-chlog-reader` | `krateo-tenant-logs` | a dedicated reader and the namespaced store that uses it (Kubernetes provider, `remoteNamespace: tenant-<o>`) |
+| Role, RoleBinding | `<n>-chlog-reader-token` | `krateo-tenant-logs` | External Secrets' controller may ask for a token of the reader account, and of no other. The controller's account is the profile's `externalSecretsController` |
 | ExternalSecret, Secret | `<n>-chlog-writer` | `krateo-tenant-logs` | copies key `password` into the Secret the shipper mounts |
 
 The composition's spec, all derived: `hostAgent.enabled: false`,

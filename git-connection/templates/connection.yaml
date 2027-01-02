@@ -262,6 +262,35 @@ subjects:
     name: {{ $base }}
     namespace: {{ $ns }}
 ---
+{{/* The store signs in as its own account with a short-lived token External Secrets asks Kubernetes for. This Role allows exactly that:
+        create on serviceaccounts/token, for that account alone, bound to External Secrets' controller. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $base }}-token
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [{{ $base | quote }}]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $base }}-token
+  namespace: {{ $ns }}
+  labels: {{- include "git-connection.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $base }}-token
+subjects:
+  - kind: ServiceAccount
+    name: {{ $s.controller.name | quote }}
+    namespace: {{ $s.controller.namespace | quote }}
+---
 apiVersion: external-secrets.io/v1
 kind: ClusterSecretStore
 metadata:

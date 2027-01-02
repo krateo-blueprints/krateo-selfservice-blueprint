@@ -1,0 +1,5 @@
+# The groups whose members may read the report krateo-system/critical-actions: `get` on that one object by name, nothing else. Use the same list as `approverGroups` of the
+# blueprint-rollout chart.
+# Neither chart can see the other's list; `hack/check-approver-groups.sh` in the repository compares both on a cluster (docs/gate-writer.md, The report for approvers).
+# Empty: nobody gets the right.
+approverGroups: []

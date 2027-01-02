@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -42,10 +43,27 @@ func InCluster() (kubernetes.Interface, error) { return InClusterWith(0, 5, 10) 
 
 // InClusterWith is InCluster with the time one call may take (0 = no limit), and the rate: requests a second, and the burst.
 func InClusterWith(timeout time.Duration, qps float32, burst int) (kubernetes.Interface, error) {
+	cfg, err := inClusterConfig(timeout, qps, burst)
+	if err != nil {
+		return nil, err
+	}
+	return kubernetes.NewForConfig(cfg)
+}
+
+// InClusterDynamic is InClusterWith for the kinds this module has no types for.
+func InClusterDynamic(timeout time.Duration, qps float32, burst int) (dynamic.Interface, error) {
+	cfg, err := inClusterConfig(timeout, qps, burst)
+	if err != nil {
+		return nil, err
+	}
+	return dynamic.NewForConfig(cfg)
+}
+
+func inClusterConfig(timeout time.Duration, qps float32, burst int) (*rest.Config, error) {
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
 		return nil, fmt.Errorf("in-cluster config: %w", err)
 	}
 	cfg.QPS, cfg.Burst, cfg.Timeout = qps, burst, timeout
-	return kubernetes.NewForConfig(cfg)
+	return cfg, nil
 }

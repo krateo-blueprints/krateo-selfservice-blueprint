@@ -32,6 +32,29 @@
 {{- end }}
 {{- end }}
 {{- end }}
+{{- if and .Values.report.enabled (not .Values.enabled) }}
+{{- fail "gate-writer: report.enabled needs enabled: without the program nobody writes the report" }}
+{{- end }}
+{{- if eq (.Values.consoleLevels.apply | toString) "always" }}
+{{- if not (and .Values.enabled .Values.consoleLevels.enabled) }}
+{{- fail "gate-writer: consoleLevels.apply always needs enabled and consoleLevels.enabled: without them nobody writes the levels that are to be applied" }}
+{{- end }}
+{{- if ne .Values.consoleLevels.namespace "krateo-system" }}
+{{- fail "gate-writer: consoleLevels.apply always needs consoleLevels.namespace krateo-system: the selfservice chart reads the levels there and nowhere else" }}
+{{- end }}
+{{- range .Values.levels }}
+{{- if not (regexMatch "^[A-Za-z0-9._-]{1,64}$" (.acr | toString)) }}
+{{- fail "gate-writer: consoleLevels.apply always needs every acr of levels written with letters, digits, dot, underscore and dash only (at most 64): the selfservice chart writes no other into a console" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $n := 0 }}
+{{- range .Values.consoleReports.writers }}
+{{- $n = add1 $n }}
+{{- if and .customers .reports }}
+{{- fail (printf "gate-writer: consoleReports.writers: entry number %d has customers and reports; it takes one of the two" (int $n)) }}
+{{- end }}
+{{- end }}
 {{- if .Values.check.enabled }}
 {{- $every := int (include "gate-writer.seconds" .Values.interval) }}
 {{- $slow := add $every (int (include "gate-writer.seconds" .Values.roundDeadline)) (int (include "gate-writer.seconds" .Values.clientTimeout)) }}

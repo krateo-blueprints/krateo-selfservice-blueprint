@@ -91,6 +91,15 @@ tests:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: ClusterRoleBinding\nmetadata:\n  name: showback-reader\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole\n  name: showback-reader\nsubjects:\n  - kind: ServiceAccount\n    name: showback-reader\n    namespace: "krateo-system"'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'type: kubernetes.io/service-account-token\nmetadata:\n  name: showback-reader-token-1\n  namespace: "krateo-system"\n  annotations:\n    kubernetes.io/service-account.name: showback-reader\n    vcluster.loft.sh/force-sync: "true"'}
 
+  - it: the Vcluster object carries no Secret with content and no written-out credential, by shape (the token Secret is filled inside the child)
+    documentSelector: {path: kind, value: Vcluster}
+    template: templates/vcluster.yaml
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: Secret\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '(?:kind: Secret\n(?:[^-].*\n|-[^-].*\n|--[^-].*\n|\n)*(?:data|stringData):|(?m:^\s*stringData:))'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '(?im)^\s*(?:password|passwd|token|apiKey|clientSecret|client_secret|secretKey|privateKey)\s*:\s*["'']?[^\s"''{]'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '(?im)^\s*(?:password|passwd|token|apiKey|clientSecret|client_secret|secretKey|privateKey)\s*:\s*["'']?[^\s"''{]'}
+
   - it: adds the Service host to the serving certificate's names, and nothing else under controlPlane.proxy
     documentSelector: {path: kind, value: Vcluster}
     template: templates/vcluster.yaml
@@ -121,7 +130,7 @@ tests:
           path: data.kubeconfig
           value: YXBpVmVyc2lvbjogdjEKY2x1c3RlcnM6Ci0gY2x1c3RlcjoKICAgIGNlcnRpZmljYXRlLWF1dGhvcml0eS1kYXRhOiBZMkV0WkdGMFlRPT0KICAgIHNlcnZlcjogaHR0cHM6Ly9kZXYudGVuYW50LWFjbWUuc3ZjOjQ0MwogIG5hbWU6IGNoaWxkCmNvbnRleHRzOgotIGNvbnRleHQ6CiAgICBjbHVzdGVyOiBjaGlsZAogICAgdXNlcjogc2hvd2JhY2stcmVhZGVyCiAgbmFtZTogc2hvd2JhY2stcmVhZGVyCmN1cnJlbnQtY29udGV4dDogc2hvd2JhY2stcmVhZGVyCmtpbmQ6IENvbmZpZwp1c2VyczoKLSBuYW1lOiBzaG93YmFjay1yZWFkZXIKICB1c2VyOgogICAgdG9rZW46IHRva2VuLW9uZQ==
 
-  - it: lets only the collector's ServiceAccount read that one Secret
+  - it: gives get on that one Secret and nothing else
     template: templates/child-access.yaml
     documentSelector: {path: kind, value: Role}
     asserts:
@@ -133,7 +142,7 @@ tests:
               resourceNames: ["dev-child-access"]
               verbs: ["get"]
 
-  - it: binds that Role to the collector ServiceAccount and to nothing else
+  - it: "with no readers named, the deprecated key's account keeps the right (a profile written before readers existed)"
     template: templates/child-access.yaml
     documentSelector: {path: kind, value: RoleBinding}
     asserts:
@@ -143,7 +152,36 @@ tests:
             - {kind: ServiceAccount, name: cmp-usage-collector, namespace: krateo-system}
       - equal: {path: roleRef.name, value: dev-child-access}
 
-  - it: renders no tenant-facing grant (only one Role and one RoleBinding, both for the collector)
+  - it: the deprecated key set to another account still counts while readers is empty
+    template: templates/child-access.yaml
+    profile:
+      childAccess.collectorServiceAccount: {name: other, namespace: elsewhere}
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: other, namespace: elsewhere}]}
+
+  - it: readers are bound exactly as named, in place of the deprecated key
+    template: templates/child-access.yaml
+    profile:
+      childAccess.readers: [{namespace: usage, name: reader-a}, {namespace: checks, name: reader-b}]
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: reader-a, namespace: usage}
+            - {kind: ServiceAccount, name: reader-b, namespace: checks}
+      - equal: {path: roleRef.name, value: dev-child-access}
+
+  - it: readers change who may read, not what
+    template: templates/child-access.yaml
+    profile:
+      childAccess.readers: [{namespace: usage, name: reader-a}]
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [secrets], resourceNames: [dev-child-access], verbs: [get]}]}
+
+  - it: renders no tenant-facing grant (only one Role and one RoleBinding, both for the readers)
     template: templates/child-access.yaml
     asserts:
       - hasDocuments: {count: 4}

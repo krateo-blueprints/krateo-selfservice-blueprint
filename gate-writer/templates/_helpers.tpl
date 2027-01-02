@@ -46,3 +46,41 @@ app.kubernetes.io/part-of: krateo-blueprint-rollout
 {{- end -}}
 {{- $t -}}
 {{- end -}}
+
+{{- /*
+The spec of the policy krateo-console-reports-writers, as JSON (templates/reports-writers.yaml renders it, the gate check compares the live one with it).
+A composition controller runs as <plural>-v<version with dashes>, so an entry names the namespace and the plural and holds for every version: during an update
+the old and the new controller both write. `unchanged` lets a write pass that touches neither the data nor the labels (owner references, finalizers).
+*/ -}}
+{{- define "gate-writer.reportsPolicy" -}}
+{{- $w := list -}}
+{{- range .Values.consoleReports.writers -}}
+{{- $w = append $w (dict "account" (list (printf "^system:serviceaccount:%s:%s-v[0-9]+(-[0-9]+)*$" .namespace .plural)) "blueprint" (list .blueprint) "consoles" .consoles) -}}
+{{- end -}}
+{{- $names := "%s.?data.blueprint.orValue('') + '/' + %s.?data.console.orValue('')" -}}
+{{- $free := "variables.unchanged || variables.rootCA || " -}}
+{{- $where := printf "ConfigMap in %s" .Values.consoleReports.namespace -}}
+{{- dict
+  "failurePolicy" "Fail"
+  "matchConstraints" (dict
+    "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Values.consoleReports.namespace))
+    "resourceRules" (list (dict "apiGroups" (list "") "apiVersions" (list "v1") "operations" (list "CREATE" "UPDATE") "resources" (list "configmaps") "scope" "*")))
+  "variables" (list
+    (dict "name" "writers" "expression" ($w | toJson))
+    (dict "name" "own" "expression" "variables.writers.filter(w, request.userInfo.username.matches(w.account[0]))")
+    (dict "name" "names" "expression" (printf $names "object" "object"))
+    (dict "name" "unchanged" "expression" "oldObject != null && object.?data.orValue({}) == oldObject.?data.orValue({}) && object.?binaryData.orValue({}) == oldObject.?binaryData.orValue({}) && object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})")
+    (dict "name" "rootCA" "expression" "object.metadata.?name.orValue('') == 'kube-root-ca.crt' && request.userInfo.username in ['system:serviceaccount:kube-system:root-ca-cert-publisher', 'system:kube-controller-manager']"))
+  "validations" (list
+    (dict "reason" "Forbidden" "expression" (printf "%s!request.userInfo.username.matches('^system:serviceaccount:[^:]+:cdc-pool-')" $free)
+      "message" (printf "%s: this controller is a pool that several blueprints share, so its account does not say whose console report this is. The blueprint that writes the report needs a controller of its own (gate-writer, consoleReports.writers)." $where))
+    (dict "reason" "Forbidden" "expression" (printf "%svariables.own.size() > 0" $free)
+      "message" (printf "%s: only the controllers listed in the gate-writer chart (consoleReports.writers) write console reports." $where))
+    (dict "reason" "Forbidden" "expression" (printf "%sobject.metadata.?labels[?'krateo.io/purpose'].orValue('') == 'console-state'" $free)
+      "message" (printf "%s: only console reports are kept here, and each carries the label krateo.io/purpose=console-state." $where))
+    (dict "reason" "Forbidden" "expression" (printf "%svariables.own.size() == 0 || variables.own.exists(w, w.consoles.exists(c, variables.names == w.blueprint[0] + '/' + c))" $free)
+      "message" (printf "%s: this controller may not report on this blueprint and console; consoleReports.writers of the gate-writer chart says which ones it may." $where))
+    (dict "reason" "Forbidden" "expression" (printf "%soldObject == null || variables.names == %s" $free (printf $names "oldObject" "oldObject"))
+      "message" (printf "%s: the blueprint and the console of a report never change; delete the report and write a new one." $where)))
+  | toJson -}}
+{{- end -}}

@@ -1,0 +1,57 @@
+suite: trial-reaper and the Person objects
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/reaper.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: by default no right on them is rendered and the reaper reads none
+    asserts:
+      - hasDocuments: {count: 7}
+      - equal: {path: metadata.name, value: trial-reaper-credit}
+        documentSelector: {path: kind, value: Role, matchMany: true}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: PEOPLE_NAMESPACE, value: ""}
+        documentSelector: {path: kind, value: Deployment}
+  - it: with the namespace set, the reaper may get one by name, in that namespace only
+    set: {peopleNamespace: authn-people}
+    asserts:
+      - hasDocuments: {count: 9}
+      - equal: {path: metadata.namespace, value: authn-people}
+        documentSelector: {path: metadata.name, value: trial-reaper-people, matchMany: true}
+  - it: that right is get, and the Role is the seventh object of the template
+    set: {peopleNamespace: authn-people}
+    documentIndex: 6
+    asserts:
+      - isKind: {of: Role}
+      - equal: {path: metadata.name, value: trial-reaper-people}
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [person.authn.krateo.io]
+              resources: [people]
+              verbs: [get]
+  - it: it is bound to the reaper alone
+    set: {peopleNamespace: authn-people}
+    documentIndex: 7
+    asserts:
+      - isKind: {of: RoleBinding}
+      - equal: {path: metadata.name, value: trial-reaper-people}
+      - equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: trial-reaper, namespace: krateo-system}
+  - it: the script reads that namespace
+    set: {peopleNamespace: authn-people}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: PEOPLE_NAMESPACE, value: authn-people}
+  - it: a value that is no namespace name is refused
+    set: {peopleNamespace: "*"}
+    asserts:
+      - failedTemplate: {errorPattern: peopleNamespace}

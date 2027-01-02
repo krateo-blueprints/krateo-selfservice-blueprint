@@ -31,6 +31,7 @@ tests:
       - equal: {path: spec.childKrateo.exposure.edgeType, value: Gateway}
       - equal: {path: spec.childKrateo.serviceDesk.platform.baseUrl, value: ""}
       - equal: {path: spec.childKrateo.agents.registryPull.username, value: krateo}
+      - equal: {path: spec.externalSecretsController, value: {name: external-secrets, namespace: krateo-system}}
       - equal: {path: spec.etcdSnapshots.keep, value: 28}
       - equal: {path: spec.etcdSnapshots.maxAgeHours, value: 6}
       - equal: {path: spec.etcdSnapshots.alertAfterHours, value: 8}
@@ -68,8 +69,25 @@ tests:
       - equal: {path: spec.childAccess.rotationEpoch, value: 0}
       - equal: {path: spec.childAccess.collectorServiceAccount.name, value: cmp-usage-collector}
       - equal: {path: spec.childAccess.collectorServiceAccount.namespace, value: krateo-system}
+      - equal: {path: spec.childAccess.readers, value: []}
       - equal: {path: spec.childAccess.pluralOverrides, value: {}}
       - equal: {path: spec.childAccess.readResources, value: []}
+
+  - it: a reader is a namespace and a name, exactly
+    set:
+      childAccess.readers: [{namespace: usage, name: reader}]
+    asserts:
+      - equal: {path: spec.childAccess.readers, value: [{namespace: usage, name: reader}]}
+  - it: a reader with a wildcard is refused
+    set:
+      childAccess.readers: [{namespace: usage, name: "*"}]
+    asserts:
+      - failedTemplate: {errorPattern: "readers"}
+  - it: a reader without a namespace is refused
+    set:
+      childAccess.readers: [{name: reader}]
+    asserts:
+      - failedTemplate: {errorPattern: "readers"}
 
   - it: leaves out global, which Helm and the Composition Dynamic Controller inject
     set:

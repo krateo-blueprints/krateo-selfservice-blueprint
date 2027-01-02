@@ -29,6 +29,9 @@ type Approved struct {
 	Gate, Groups, Resource  string
 	HasGateKey              bool
 
+	// Console is the approved mark of the blueprint's console, the JSON text as stored (absent: the approved version has none).
+	Console string
+
 	// SubmittedBy is the submitter recorded at approval time (optional; blank on records approved before it existed).
 	SubmittedBy string
 }
@@ -68,6 +71,15 @@ func (r *Record) IsApproved() bool {
 	return a.Version != "" && a.Digest != "" && a.By != "" && a.At != ""
 }
 
+// Submitter is who submitted the approved version. A record approved before approved.submittedBy existed names them in chart.by, as long as the approved version is
+// still the submitted one. Empty: the record does not say.
+func (r *Record) Submitter() string {
+	if r.Approved.SubmittedBy == "" && r.Approved.Digest == r.ChartDigest {
+		return r.ChartBy
+	}
+	return r.Approved.SubmittedBy
+}
+
 // Reader reads records from one namespace.
 type Reader struct {
 	Core      kubernetes.Interface
@@ -89,7 +101,7 @@ func parse(cm *corev1.ConfigMap, prefix string) *Record {
 		Approved: Approved{
 			Version: d["approved.version"], Digest: d["approved.digest"], By: d["approved.by"], At: d["approved.at"],
 			Gate: d["approved.gate"], Groups: d["approved.groups"], Resource: d["approved.resource"], HasGateKey: hasGate,
-			SubmittedBy: d["approved.submittedBy"],
+			SubmittedBy: d["approved.submittedBy"], Console: d["approved.console"],
 		},
 		Install:       in,
 		ManagedFields: cm.ManagedFields,

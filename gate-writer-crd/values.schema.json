@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema",
+  "type": "object",
+  "title": "Gate writer CRD",
+  "description": "The kind CriticalActionReport and the approvers' right to read its one object.",
+  "additionalProperties": false,
+  "properties": {
+    "approverGroups": {
+      "type": "array",
+      "title": "Approver groups",
+      "description": "The groups that may read the report: the same list as approverGroups of the blueprint-rollout chart. Empty: nobody.",
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$"}
+    },
+    "global": {"type": "object", "title": "Global values"}
+  }
+}

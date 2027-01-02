@@ -25,6 +25,8 @@ SCHEME = {
     "networking.k8s.io/v1/NetworkPolicy": {"gvr": {"group": "networking.k8s.io", "version": "v1", "resource": "networkpolicies"}, "namespaced": True},
     "v1/PersistentVolumeClaim": {"gvr": {"version": "v1", "resource": "persistentvolumeclaims"}, "namespaced": True},
     "storage.k8s.io/v1/StorageClass": {"gvr": {"group": "storage.k8s.io", "version": "v1", "resource": "storageclasses"}, "namespaced": False},
+    "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy": {"gvr": {"group": "admissionregistration.k8s.io", "version": "v1", "resource": "validatingadmissionpolicies"}, "namespaced": False},
+    "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding": {"gvr": {"group": "admissionregistration.k8s.io", "version": "v1", "resource": "validatingadmissionpolicybindings"}, "namespaced": False},
     "apiextensions.k8s.io/v1/CustomResourceDefinition": {"gvr": {"group": "apiextensions.k8s.io", "version": "v1", "resource": "customresourcedefinitions"}, "namespaced": False},
 }
 
@@ -40,6 +42,8 @@ PLACEHOLDERS = [
     {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
     {"apiVersion": "storage.k8s.io/v1", "kind": "StorageClass", "metadata": {"name": "placeholder"}, "provisioner": "placeholder.example.test"},
     {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": {"name": "placeholder.example.test"}},
+    {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicy", "metadata": {"name": "placeholder"}},
+    {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicyBinding", "metadata": {"name": "placeholder"}},
 ]
 
 

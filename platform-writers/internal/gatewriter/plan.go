@@ -43,6 +43,8 @@ type Record struct {
 	State string
 	Caps  []Capability
 	Err   string
+	// Digest is the approved digest, only reported (report.go).
+	Digest string
 }
 
 const (

@@ -42,6 +42,13 @@ spec:
                 - {name: GW_NS, value: {{ .Release.Namespace | quote }}}
                 - {name: REC_NS, value: {{ .Values.recordNamespace | quote }}}
                 - {name: CONSOLE_NS, value: {{ $c.consoleNamespace | quote }}}
+                {{- if and .Values.consoleReports.writers (eq $c.consoleNamespace .Values.consoleReports.namespace) }}
+                # the rule for who may write a report, as this chart renders it: the check compares the live policy with it
+                - {name: REPORTS_POLICY, value: {{ include "gate-writer.reportsPolicy" . | quote }}}
+                {{- end }}
+                {{- if .Values.consoleLevels.enabled }}
+                - {name: CONSOLE_LEVELS_NS, value: {{ .Values.consoleLevels.namespace | quote }}}
+                {{- end }}
                 - {name: LEVELS_JSON, value: {{ include "gate-writer.levels" . | quote }}}
                 - {name: REC_PREFIX, value: {{ .Values.recordPrefix | quote }}}
                 - {name: SLOTS, value: {{ .Values.slots | quote }}}

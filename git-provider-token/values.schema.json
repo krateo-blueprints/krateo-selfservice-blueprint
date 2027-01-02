@@ -82,6 +82,15 @@
         "enabled": {"type": "boolean"}
       }
     },
+    "externalSecretsController": {
+      "type": "object",
+      "description": "The ServiceAccount External Secrets' controller runs as. With tenantStore.enabled=true the chart renders a Role (create on serviceaccounts/token, for the store's own account alone) and a RoleBinding to it. Default: external-secrets in krateo-system, where the platform installer puts External Secrets.",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "description": "Name of the controller's ServiceAccount. Default external-secrets.", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253},
+        "namespace": {"type": "string", "description": "Namespace of the controller's ServiceAccount. Default krateo-system.", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63}
+      }
+    },
     "tokenRefreshInterval": {"type": "string", "description": "How often the token is re-minted. GitHub installation tokens last 60 minutes.", "pattern": "^[0-9]+(s|m|h)$"},
     "privateKeyRefreshInterval": {"type": "string", "description": "How often the private key is re-read from Secret Manager.", "pattern": "^[0-9]+(s|m|h)$"}
   }

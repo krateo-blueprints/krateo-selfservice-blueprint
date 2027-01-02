@@ -87,7 +87,7 @@ Unset by default. One platform value, a level of the step-up ladder, drives thre
 `minimum.acr.value` in the platform's Keycloak, a `KeycloakClientFlowBinding` that binds the same step-up flow the portal's client has, and the federation
 release's `openstack.consoleRequiresAcr`, where Keystone's two browser sign-in locations ask for the level and Horizon accepts only a token. The client
 declares every grant it does not use as off (implicit flow, direct-access, service account, device, CIBA). It carries the label
-`krateo.io/console-client: "horizon"`, and no scope or mapper beyond the groups mapper. The check is at the sign-in of the console, not in the portal.
+`krateo.io/console-client: "keystone"`, and no scope or mapper beyond the groups mapper. The check is at the sign-in of the console, not in the portal.
 The check applies to sign-ins through the console's own sign-in address. Tokens issued by other means, for example to service accounts, are not covered by
 this setting. Switching it on restarts Keystone and Horizon and ends the open Horizon sessions once.
 
@@ -119,3 +119,30 @@ binding: the render stops with a sentence, because removing the key would leave 
 
 **Existing customers.** The child's federation release gets `reconcileConsole: true` whenever the platform key exists, also empty: an empty value puts the
 old text back.
+
+### A level from an approved blueprint version
+
+Off by default. With `consoleLevels.apply: always` of the `gate-writer` chart, an approved version of the OpenStack blueprint that names a level for its console switches it on for
+every tenant with this sign-in, as if the platform key named it: the same minimum level, binding and console check, in the same order. The rules and the way back are in
+[docs/gate-writer.md](gate-writer.md#the-levels-of-the-consoles). The chart reads the key `openstack` of the ConfigMap `krateo-system/blueprint-console-levels`.
+
+| Platform key | The ConfigMap says | The console asks for |
+|---|---|---|
+| a level | anything | the platform key's level |
+| empty or absent | `applies: no` | what the platform key says, as without this feature |
+| empty or absent | `applies: yes` and a level | that level |
+| empty or absent | `applies: yes` and `none` | no level, if an approval had set it; otherwise what the platform key says |
+| empty or absent | nothing usable, or `applies: notSet` | what an approval had set before, unchanged; otherwise what the platform key says |
+
+- **The ConfigMap is usable** only while the policy `krateo-console-levels-writer` of the `gate-writer` chart and its binding are there, and only with an answer written since. The chart reads both kinds as lists; the controller gets no right to
+  change a policy from it.
+- **A level from the platform key needs the key.** If the key is absent while the console still asks for a level that no approval set, the render stops and names the key, whatever the ConfigMap says.
+- The OpenStack client carries the annotation `krateo.io/console-level-from: approval` while its level, or the withdrawal of one, comes from an approval. The annotation belongs to the chart,
+  which reads it at every render.
+- **A level is not applied** while `parent-sso-step-up` is `"false"`, `childKrateo.openstack.version` is below 0.3.83 or `childKrateo.ssoFederation.chart.version` is below 0.5.3. The render goes on without it. Once a level
+  is in force, such a setting stops the render with a sentence instead, because going on would switch the level off: set the value back. Before the step-up is switched off, take the level away first
+  ([the way back](gate-writer.md#the-levels-of-the-consoles)).
+- **Restore the ConfigMap before creating a tenant.** A new tenant gets the approved level with its first render after that.
+
+`hack/kind-console-sign-in.sh` proves the sign-in with a real Keycloak: without a level the password is enough; with an approved one, a person gets no token for the console without the one-time code, somebody already signed in at the
+portal is asked for the code alone, and a person without a code app has to set one up first. It goes through both ways back. It ends at the token: Keystone and Horizon do not run there.

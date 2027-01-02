@@ -23,6 +23,7 @@
 #   tokenUsername          a user name written next to the first token, key username (default: none, only the key token)
 #   repositories           the repositories the first token is limited to, by name (default: empty, all the App is installed on)
 #   tenantStore.enabled    serve the token to tenant namespaces (default true); false renders no store, no Role, no door
+#   externalSecretsController  the ServiceAccount of External Secrets' controller (default external-secrets in krateo-system)
 #   tokenRefreshInterval   how often the token is re-minted; GitHub tokens last 60 minutes, so keep it under that
 #   privateKeyRefreshInterval  how often the private key is re-read from Secret Manager
 # The defaults (administration: write, metadata: read) are applied by the templates, and only with tenantStore.enabled=true.
@@ -45,3 +46,8 @@ tokenRefreshInterval: 50m
 privateKeyRefreshInterval: 1h
 tenantStore:
   enabled: true
+# externalSecretsController: the ServiceAccount External Secrets' controller runs as. With the tenant store on, the chart grants it a token for the
+# store's own account (<tokenSecretName>-reader) alone. The default is where the platform installer puts External Secrets; set it where it runs elsewhere.
+externalSecretsController:
+  name: external-secrets
+  namespace: krateo-system

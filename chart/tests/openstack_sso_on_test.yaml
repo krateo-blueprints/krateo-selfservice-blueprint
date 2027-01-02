@@ -177,7 +177,7 @@ tests:
       - notExists: {path: 'spec.attributes["minimum.acr.value"]'}
       - notExists: {path: spec.serviceAccountsEnabled}
       - equal: {path: 'spec.attributes["oauth2.device.authorization.grant.enabled"]', value: "false"}
-      - equal: {path: 'metadata.labels["krateo.io/console-client"]', value: horizon}
+      - equal: {path: 'metadata.labels["krateo.io/console-client"]', value: keystone}
   - it: no console level, the federation release values carry no consoleRequiresAcr
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}

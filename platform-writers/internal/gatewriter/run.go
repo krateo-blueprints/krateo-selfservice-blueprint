@@ -45,8 +45,13 @@ type Writer struct {
 	RoundDeadline time.Duration
 	// StatusTimeout bounds the write of the status after a round (0 = 10 s).
 	StatusTimeout time.Duration
+	// Consoles are the settings of the consoles' levels (consoles.go); nil: off. They are judged after the gates, and a fault there changes no gate.
+	Consoles *Consoles
+	// Report is the report for approvers (report.go); nil: off. It is written after the status, and a fault there changes no gate.
+	Report *Report
 
-	lastEvent map[string]time.Time
+	lastEvent       map[string]time.Time
+	lastReportError string // why the report of the last round was not written
 }
 
 // Round is the outcome of one reconcile, for the status ConfigMap and for tests.
@@ -56,6 +61,10 @@ type Round struct {
 	Abstained      string
 	AllReleased    string        // the reason, while every gate is released
 	Took           time.Duration // reads and writes of the round, without the status write
+	Consoles       []ConsoleDetail
+	ConsolesError  string // why the levels of the consoles were not judged, or not written, in this round
+
+	seen seen // for the report
 }
 
 func (w *Writer) readSlots(ctx context.Context) ([]Slot, error) {
@@ -136,7 +145,7 @@ func cleanReason(s string) string {
 func (w *Writer) buildRecords(rs []*record.Record) []Record {
 	var out []Record
 	for _, r := range rs {
-		rec := Record{Name: r.Name, UID: r.UID}
+		rec := Record{Name: r.Name, UID: r.UID, Digest: r.Approved.Digest}
 		if !r.IsApproved() {
 			rec.State = StateUnapproved
 			out = append(out, rec)
@@ -161,8 +170,24 @@ func (w *Writer) Reconcile(ctx context.Context) Round {
 		rctx, cancel = context.WithTimeout(ctx, w.RoundDeadline)
 	}
 	start := time.Now()
+	var started time.Time
+	if w.Report != nil {
+		started = w.Report.Now()
+	}
 	rd, slots := w.round(rctx)
+	if w.Consoles != nil {
+		d, err := w.consoles(rctx)
+		rd.Consoles = d
+		if err != nil {
+			rd.ConsolesError = err.Error()
+			serve.Log("warn", "the levels of the consoles were not judged in full", "why", rd.ConsolesError)
+		}
+	}
 	rd.Took = time.Since(start)
+	var ended time.Time
+	if w.Report != nil {
+		ended = w.Report.Now()
+	}
 	if rd.Abstained != "" && w.RoundDeadline > 0 && errors.Is(rctx.Err(), context.DeadlineExceeded) {
 		rd.Abstained = fmt.Sprintf("the round ran into its deadline of %s: %s", w.RoundDeadline, rd.Abstained)
 	}
@@ -174,6 +199,9 @@ func (w *Writer) Reconcile(ctx context.Context) Round {
 	sctx, scancel := context.WithTimeout(ctx, st)
 	defer scancel()
 	w.status(sctx, slots, rd)
+	if w.Report != nil {
+		w.reportRound(sctx, started, ended, rd)
+	}
 	return rd
 }
 
@@ -195,6 +223,10 @@ func (w *Writer) round(ctx context.Context) (Round, []Slot) {
 		rd.Findings = finds
 		w.applyAll(ctx, acts, &rd)
 		w.report(ctx, nil, finds)
+		if w.Report != nil { // only to name the actions that are released: the gates do not wait for the records
+			rs, err := w.Records.List(ctx)
+			rd.seen = seen{slots: slots, records: w.buildRecords(rs), listed: err == nil, released: released}
+		}
 		return rd, slots
 	}
 	rs, err := w.Records.List(ctx)
@@ -215,6 +247,7 @@ func (w *Writer) round(ctx context.Context) (Round, []Slot) {
 	}
 	w.applyAll(ctx, acts, &rd)
 	rd.Findings = finds
+	rd.seen = seen{slots: slots, records: built, listed: true, released: released, acts: acts, finds: finds}
 	w.report(ctx, rs, finds)
 	return rd, slots
 }
@@ -366,10 +399,17 @@ func (w *Writer) status(ctx context.Context, slots []Slot, rd Round) {
 		used = n
 		missing = miss
 	}
-	b, _ := json.Marshal(map[string]any{
+	out := map[string]any{
 		"at": now, "slots": w.Slots, "used": used, "missing": missing, "wrote": rd.Wrote, "cleared": rd.Cleared,
 		"findings": rd.Findings, "abstained": rd.Abstained, "abstainingSince": since, "tookMillis": rd.Took.Milliseconds(), "allReleased": rd.AllReleased, "allReleasedSince": allSince,
-	})
+	}
+	if w.Consoles != nil {
+		out["consoles"], out["consolesError"] = rd.Consoles, rd.ConsolesError
+	}
+	if w.Report != nil {
+		out["reportError"] = w.lastReportError // of the round before: the report is written after the status
+	}
+	b, _ := json.Marshal(out)
 	if cm.Data == nil {
 		cm.Data = map[string]string{}
 	}

@@ -4,6 +4,18 @@ metadata:
   name: context
 spec:
   resources:
+  - apiVersion: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    metadata:
+      name: vclusters.composition.krateo.io
+    spec:
+      group: composition.krateo.io
+      names: {kind: Vcluster, plural: vclusters, singular: vcluster, listKind: VclusterList}
+      scope: Namespaced
+      versions:
+      - {name: vacuum, served: true, storage: true, schema: {openAPIV3Schema: {type: object}}}
+      - {name: v0-1-0, served: false, storage: false, schema: {openAPIV3Schema: {type: object}}}
+      - {name: v0-2-0, served: true, storage: false, schema: {openAPIV3Schema: {type: object}}}
   - apiVersion: v1
     kind: Namespace
     metadata:
@@ -95,20 +107,32 @@ spec:
     kind: StatefulSet
     metadata: {name: odd-etcd, namespace: tenant-sqliteonly}
     spec: {}
+  - apiVersion: composition.krateo.io/v0-2-0
+    kind: Vcluster
+    metadata: {name: child1-vc, namespace: tenant-etcdone, labels: {krateo.io/release-name: child1}}
+  - apiVersion: composition.krateo.io/v0-2-0
+    kind: Vcluster
+    metadata: {name: child1-vc, namespace: tenant-etcdtwo, labels: {krateo.io/release-name: child1}}
+  - apiVersion: composition.krateo.io/v0-2-0
+    kind: Vcluster
+    metadata: {name: child2-vc, namespace: tenant-etcdtwo, labels: {krateo.io/release-name: child2}}
+  # tenant-forged: a Deployment and a <name>-etcd StatefulSet that no Vcluster composition of the namespace names,
+  # the Deployment asking for 1000 CPU. Adds nothing: base quota, and the quota's annotation names it as not counted.
+  # What does not count either: a Helm release Secret of that name, a Vcluster that names another release, a
+  # Vcluster without the label, and a Vcluster of the same release in another namespace.
   - apiVersion: v1
     kind: Secret
     type: helm.sh/release.v1
-    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-etcdone}
-  - apiVersion: v1
-    kind: Secret
-    type: helm.sh/release.v1
-    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-etcdtwo}
-  - apiVersion: v1
-    kind: Secret
-    type: helm.sh/release.v1
-    metadata: {name: sh.helm.release.v1.child2.v1, namespace: tenant-etcdtwo}
-  # tenant-forged: a Deployment and a <name>-etcd StatefulSet that nothing real backs (no Helm release
-  # Secret), the Deployment asking for 1000 CPU. Adds nothing: base quota, and the quota's annotation names it as not counted.
+    metadata: {name: sh.helm.release.v1.x.v1, namespace: tenant-forged}
+  - apiVersion: composition.krateo.io/v0-2-0
+    kind: Vcluster
+    metadata: {name: x, namespace: tenant-forged, labels: {krateo.io/release-name: other}}
+  - apiVersion: composition.krateo.io/v0-2-0
+    kind: Vcluster
+    metadata: {name: a, namespace: tenant-forged}
+  - apiVersion: composition.krateo.io/v0-2-0
+    kind: Vcluster
+    metadata: {name: x, namespace: tenant-elsewhere, labels: {krateo.io/release-name: x}}
   - apiVersion: v1
     kind: Namespace
     metadata:
@@ -135,7 +159,7 @@ spec:
     kind: StatefulSet
     metadata: {name: a-etcd, namespace: tenant-forged}
     spec: {}
-  # tenant-capped: a real child (release Secret) whose template asks for 100 CPU and 100Gi. It adds
+  # tenant-capped: a real child (a Vcluster names it) whose template asks for 100 CPU and 100Gi. It adds
   # exactly the cap: cpu 14000m + 2250m = 16250m; memory 24Gi + 3136Mi = 29058138112; pods 101.
   - apiVersion: v1
     kind: Namespace
@@ -155,10 +179,9 @@ spec:
     kind: StatefulSet
     metadata: {name: child1-etcd, namespace: tenant-capped}
     spec: {}
-  - apiVersion: v1
-    kind: Secret
-    type: helm.sh/release.v1
-    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-capped}
+  - apiVersion: composition.krateo.io/v0-2-0
+    kind: Vcluster
+    metadata: {name: child1-vc, namespace: tenant-capped, labels: {krateo.io/release-name: child1}}
   # tenant-initwins: the init container (1500m, 200Mi) asks for more than the containers sum (500m,
   # 128Mi), so it decides the pod: cpu 14000m + 1500m = 15500m; memory 24Gi + 200Mi = 25979518976.
   - apiVersion: v1
@@ -181,10 +204,9 @@ spec:
     kind: StatefulSet
     metadata: {name: child1-etcd, namespace: tenant-initwins}
     spec: {}
-  - apiVersion: v1
-    kind: Secret
-    type: helm.sh/release.v1
-    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-initwins}
+  - apiVersion: composition.krateo.io/v0-2-0
+    kind: Vcluster
+    metadata: {name: child1-vc, namespace: tenant-initwins, labels: {krateo.io/release-name: child1}}
   # tenant-mixed: two real children, declared child2 before child1, and two uncounted pairs, b before
   # a. The annotation lists every entry sorted by its text, so the order never depends on how the API
   # server or the engine happens to return the lists (it flapped between runs before it was sorted).
@@ -202,10 +224,9 @@ spec:
     kind: StatefulSet
     metadata: {name: child2-etcd, namespace: tenant-mixed}
     spec: {}
-  - apiVersion: v1
-    kind: Secret
-    type: helm.sh/release.v1
-    metadata: {name: sh.helm.release.v1.child2.v1, namespace: tenant-mixed}
+  - apiVersion: composition.krateo.io/v0-2-0
+    kind: Vcluster
+    metadata: {name: child2-vc, namespace: tenant-mixed, labels: {krateo.io/release-name: child2}}
   - apiVersion: apps/v1
     kind: Deployment
     metadata: {name: child1, namespace: tenant-mixed}
@@ -214,10 +235,9 @@ spec:
     kind: StatefulSet
     metadata: {name: child1-etcd, namespace: tenant-mixed}
     spec: {}
-  - apiVersion: v1
-    kind: Secret
-    type: helm.sh/release.v1
-    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-mixed}
+  - apiVersion: composition.krateo.io/v0-2-0
+    kind: Vcluster
+    metadata: {name: child1-vc, namespace: tenant-mixed, labels: {krateo.io/release-name: child1}}
   - apiVersion: apps/v1
     kind: Deployment
     metadata: {name: b, namespace: tenant-mixed}

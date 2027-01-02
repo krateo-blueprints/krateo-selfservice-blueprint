@@ -138,6 +138,18 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "compositionVersion"}
 
+  - it: refuses a controller namespace that is not a namespace name
+    set:
+      externalSecretsController.namespace: Not_A_Name
+    asserts:
+      - failedTemplate: {errorPattern: "externalSecretsController"}
+
+  - it: refuses an unknown key of the controller's account
+    set:
+      externalSecretsController.serviceAccount: eso
+    asserts:
+      - failedTemplate: {errorPattern: "serviceAccount"}
+
   - it: refuses a child access rotation period below one day
     set:
       childAccess.rotationDays: 0

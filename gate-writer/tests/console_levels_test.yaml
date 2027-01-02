@@ -1,0 +1,126 @@
+suite: the levels of the consoles
+templates:
+  - templates/console-levels.yaml
+  - templates/rbac.yaml
+  - templates/deployment.yaml
+  - templates/check-rbac.yaml
+  - templates/check-cronjob.yaml
+  - templates/validate.yaml
+release:
+  name: gw
+  namespace: gw
+tests:
+  - it: off by default, also with the program, the check and the writers on
+    set: {enabled: true, check: {enabled: true}, consoleReports: {writers: [{blueprint: openstack, consoles: [keystone], namespace: krateo-system, plural: selfservicekrateoes}]}}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/console-levels.yaml
+      - notExists: {path: 'spec.template.spec.containers[0].env[?(@.name=="CONSOLE_LEVELS_NAMESPACE")]'}
+        template: templates/deployment.yaml
+      - notExists: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name=="CONSOLE_LEVELS_NS")]'}
+        template: templates/check-cronjob.yaml
+      - lengthEqual: {path: rules, count: 1}
+        template: templates/rbac.yaml
+        documentSelector: {path: kind, value: ClusterRole}
+  - it: on, the ConfigMap is created without data and kept, and a policy that denies guards its data
+    set: &on
+      enabled: true
+      check: {enabled: true}
+      consoleLevels: {enabled: true}
+      consoleReports:
+        writers:
+          - {blueprint: openstack, consoles: [keystone], namespace: krateo-system, plural: selfservicekrateoes, customers: {namespace: krateo-system, configMap: selfservice-platform, key: openstack-sso-tenants}}
+          - {blueprint: identity, consoles: [admin], namespace: krateo-system, plural: realms, reports: [identity-admin]}
+    template: templates/console-levels.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - equal: {path: metadata.name, value: blueprint-console-levels}
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 0
+      - notExists: {path: data}
+        documentIndex: 0
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+        documentIndex: 0
+      - matchRegex: {path: 'metadata.annotations["krateo.io/how-to-read"]', pattern: 'at most 15 minutes old.*Only with applies yes'}
+        documentIndex: 0
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 1
+      - equal: {path: 'spec.matchConstraints.resourceRules[0].operations', value: [CREATE, UPDATE]}
+        documentIndex: 1
+      - matchRegex: {path: 'spec.validations[0].expression', pattern: '^request.userInfo.username == "system:serviceaccount:gw:gate-writer" \|\| '}
+        documentIndex: 1
+      - equal: {path: spec, value: {policyName: krateo-console-levels-writer, validationActions: [Deny]}}
+        documentIndex: 2
+  - it: the program gets the settings, and its rights are by name
+    set: *on
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="CONSOLE_LEVELS_NAMESPACE")].value', value: krateo-system}
+        template: templates/deployment.yaml
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="CONSOLE_REPORTS_NAMESPACE")].value', value: krateo-console-reports}
+        template: templates/deployment.yaml
+      - matchRegex: {path: 'spec.template.spec.containers[0].env[?(@.name=="CONSOLE_WRITERS")].value', pattern: 'openstack-sso-tenants.*identity-admin'}
+        template: templates/deployment.yaml
+      - matchRegex: {path: 'spec.template.spec.containers[0].env[?(@.name=="REPORTS_POLICY")].value', pattern: 'selfservicekrateoes-v'}
+        template: templates/deployment.yaml
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [""], resources: [configmaps], resourceNames: [blueprint-console-levels], verbs: [get, update]}
+            - {apiGroups: [""], resources: [configmaps], resourceNames: [selfservice-platform], verbs: [get]}
+        template: templates/rbac.yaml
+        documentSelector: {path: 'rules[0].resourceNames[0]', value: blueprint-console-levels}
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [configmaps], verbs: [list]}]}
+        template: templates/rbac.yaml
+        documentSelector: {path: 'rules[0].verbs[0]', value: list}
+      - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name=="CONSOLE_LEVELS_NS")].value', value: krateo-system}
+        template: templates/check-cronjob.yaml
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [configmaps], resourceNames: [blueprint-console-levels], verbs: [get]}]}
+        template: templates/check-rbac.yaml
+        documentSelector: {path: 'rules[0].resourceNames[0]', value: blueprint-console-levels}
+  - it: nothing is applied unless it is switched on
+    set: *on
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="CONSOLE_LEVELS_APPLY")].value', value: ""}
+  - it: switched off is a word of its own
+    set: {enabled: true, consoleLevels: {enabled: true, apply: never}}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="CONSOLE_LEVELS_APPLY")].value', value: never}
+  - it: applying needs levels the selfservice chart can write
+    set: {enabled: true, levels: {"urn:krateo:loa:2": {acr: "urn:x"}}, consoleLevels: {enabled: true, apply: always}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'consoleLevels.apply always needs every acr of levels'}
+  - it: without applying such a level is none of its business
+    set: {enabled: true, levels: {"urn:krateo:loa:2": {acr: "urn:x"}}, consoleLevels: {enabled: true}}
+    template: templates/validate.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: switched on, the program gets to know
+    set: {enabled: true, consoleLevels: {enabled: true, apply: always}}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="CONSOLE_LEVELS_APPLY")].value', value: always}
+  - it: applying needs somebody who writes the levels
+    set: {enabled: true, consoleLevels: {enabled: false, apply: always}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'consoleLevels.apply always needs enabled and consoleLevels.enabled'}
+  - it: also the program itself
+    set: {enabled: false, consoleLevels: {enabled: true, apply: always}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'consoleLevels.apply always needs enabled and consoleLevels.enabled'}
+  - it: applying needs the namespace the selfservice chart reads
+    set: {enabled: true, consoleLevels: {enabled: true, apply: always, namespace: elsewhere}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'consoleLevels.apply always needs consoleLevels.namespace krateo-system'}
+  - it: an entry takes one of customers and reports
+    set:
+      consoleReports: {writers: [{blueprint: z, consoles: [b], namespace: c, plural: d, reports: [x]}, {blueprint: a, consoles: [b], namespace: c, plural: d, reports: [x], customers: {namespace: n, configMap: m, key: k}}]}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'entry number 2 has customers and reports; it takes one of the two'}

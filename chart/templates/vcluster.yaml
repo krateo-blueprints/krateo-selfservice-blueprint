@@ -1534,7 +1534,7 @@ openstack:
   underlayMTU: %s
 ` ($osBase | quote) ($childNs | quote) ($osSso.keystoneHost | quote) ($osSso.horizonHost | quote) ($osBase | quote) (include "selfservice-krateo.keystoneImageLine" .) ($osSso.issuer | quote) ($osSso.clientId | quote) ($osSso.group | quote) ($ck.openstack.version | toString | quote) ($osSso.project | quote) (include "selfservice-krateo.osInterface" . | quote) (include "selfservice-krateo.underlayMTU" .) -}}
 {{-   $osf := $ck.ssoFederation.openstack | default dict -}}
-{{/*  consoleRequiresAcr: the level Horizon's console asks for at every sign-in (platform key openstack-console-requires-acr; empty: nothing is passed and
+{{/*  consoleRequiresAcr: the level Horizon's console asks for at every sign-in (platform key openstack-console-requires-acr, or an approved blueprint version: selfservice-krateo.consoleLevel; empty: nothing is passed and
       the release values stay as they were). The SAME value sets the minimum level and the flow binding of the -os Keycloak client (parent-sso.yaml), so
       the mark, the client and the console check cannot disagree. child-sso-federation takes the value from 0.5.3 on. The OpenStack blueprint must be 0.3.83 or later: the level is also
       written as the Openstack object's own setting, which older releases refuse. reconcileConsole is passed whenever the platform key EXISTS, also empty: an empty value puts the old text back. */}}

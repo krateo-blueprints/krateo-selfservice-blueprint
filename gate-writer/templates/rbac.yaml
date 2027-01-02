@@ -4,6 +4,9 @@ What the program may do, and nothing else:
     so the platform's own gated entries are not in its reach through RBAC.
   - the records: get and list ConfigMaps in the records namespace (read only), create Events there.
   - its own namespace: get its releases ConfigMap, get and update its status ConfigMap, create Events.
+  - with consoleLevels.enabled: get and update the one ConfigMap blueprint-console-levels and get each customers' list, by name; with consoleReports.writers also list
+    the console reports and get, by name, the policy for who may write one and its binding.
+  - with report.enabled: get the one object krateo-system/critical-actions and update its status, by name (templates/report.yaml).
 Nothing here writes to a record, a definition, a Secret or a ClusterRole.
 */ -}}
 {{- if .Values.enabled }}
@@ -29,6 +32,12 @@ rules:
       - {{ include "gate-writer.slot" (add1 $i) }}
       {{- end }}
     verbs: [get, update]
+  {{- if and .Values.consoleLevels.enabled .Values.consoleReports.writers }}
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    resourceNames: [krateo-console-reports-writers]
+    verbs: [get]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -96,4 +105,72 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate-writer}
 subjects:
   - {kind: ServiceAccount, name: gate-writer, namespace: {{ .Release.Namespace }}}
+{{- if .Values.consoleLevels.enabled }}
+{{- /* one Role per namespace: the levels, and the ConfigMaps that hold a list of customers */}}
+{{- $names := dict .Values.consoleLevels.namespace (list) }}
+{{- range .Values.consoleReports.writers }}
+{{- with .customers }}
+{{- $_ := set $names .namespace (append (get $names .namespace | default list) .configMap | uniq) }}
+{{- end }}
+{{- end }}
+{{- range $ns, $lists := $names }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gate-writer-levels
+  namespace: {{ $ns }}
+  labels:
+    {{- include "gate-writer.labels" $ | nindent 4 }}
+rules:
+  {{- if eq $ns $.Values.consoleLevels.namespace }}
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [blueprint-console-levels]
+    verbs: [get, update]
+  {{- end }}
+  {{- with $lists }}
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: {{ sortAlpha . | toJson }}
+    verbs: [get]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gate-writer-levels
+  namespace: {{ $ns }}
+  labels:
+    {{- include "gate-writer.labels" $ | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate-writer-levels}
+subjects:
+  - {kind: ServiceAccount, name: gate-writer, namespace: {{ $.Release.Namespace }}}
+{{- end }}
+{{- if .Values.consoleReports.writers }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gate-writer-reports
+  namespace: {{ .Values.consoleReports.namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gate-writer-reports
+  namespace: {{ .Values.consoleReports.namespace }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate-writer-reports}
+subjects:
+  - {kind: ServiceAccount, name: gate-writer, namespace: {{ .Release.Namespace }}}
+{{- end }}
+{{- end }}
 {{- end }}

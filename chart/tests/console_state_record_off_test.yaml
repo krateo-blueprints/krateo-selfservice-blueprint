@@ -58,7 +58,12 @@ kubernetesProvider:
         parent-sso-hook-secret: identity-lifecycle-idp
         parent-sso-hook-secret-key: clientSecret
 tests:
-  - it: a tenant without OpenStack sign-in through the platform's Keycloak has no console-state object
+  - it: a listed tenant with OpenStack sign-in switched off says so - its console is unused, which is not the same as a report that is missing
     template: templates/console-state-record.yaml
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 1}
+      - equal: {path: metadata.name, value: tenant-acme-dev-console-state}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal:
+          path: data
+          value: {blueprint: openstack, console: keystone, clientId: "", found: unused, written: "", confirmed: ""}

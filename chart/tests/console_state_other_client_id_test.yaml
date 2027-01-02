@@ -59,7 +59,7 @@ kubernetesProvider:
         parent-sso-hook-secret-key: clientSecret
     - apiVersion: keycloak.ogen.krateo.io/v1
       kind: KeycloakClient
-      metadata: {"name": "child-acme.dev-os", "namespace": "tenant-acme", "generation": 2.0, "labels": {"krateo.io/console-client": "horizon"}}
+      metadata: {"name": "child-acme.dev-os", "namespace": "tenant-acme", "generation": 2.0, "labels": {"krateo.io/console-client": "keystone"}}
       spec: {"clientId": "somebody-else", "attributes": {"minimum.acr.value": "gold"}}
       status: {"observedGeneration": 2.0, "conditions": [{"type": "Ready", "status": "True"}]}
 tests:

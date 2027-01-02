@@ -7508,8 +7508,852 @@
       ]
      },
      "documentSelector": {
-      "path": "kind",
-      "value": "Role"
+      "path": "rules[0].resources[0]",
+      "value": "secrets"
+     }
+    }
+   ]
+  },
+  {
+   "it": "T15 External Secrets' controller may ask for a token of the store's own account, and of no other",
+   "set": {
+    "customerNamespace": "tenant-a",
+    "github.organization": "acme-org",
+    "github.installationID": "900",
+    "github.challenge": "krateo-connect-abcdefgh12",
+    "confirmed": true
+   },
+   "kubernetesProvider": {
+    "scheme": {
+     "v1/ConfigMap": {
+      "gvr": {
+       "group": "",
+       "version": "v1",
+       "resource": "configmaps"
+      },
+      "namespaced": true
+     },
+     "v1/Namespace": {
+      "gvr": {
+       "group": "",
+       "version": "v1",
+       "resource": "namespaces"
+      },
+      "namespaced": false
+     },
+     "github.krateo.io/v2022-11-28/CustomProperty": {
+      "gvr": {
+       "group": "github.krateo.io",
+       "version": "v2022-11-28",
+       "resource": "customproperties"
+      },
+      "namespaced": true
+     },
+     "github.krateo.io/v2022-11-28/OrgInfo": {
+      "gvr": {
+       "group": "github.krateo.io",
+       "version": "v2022-11-28",
+       "resource": "orginfos"
+      },
+      "namespaced": true
+     },
+     "external-secrets.io/v1/ExternalSecret": {
+      "gvr": {
+       "group": "external-secrets.io",
+       "version": "v1",
+       "resource": "externalsecrets"
+      },
+      "namespaced": true
+     },
+     "external-secrets.io/v1/ClusterSecretStore": {
+      "gvr": {
+       "group": "external-secrets.io",
+       "version": "v1",
+       "resource": "clustersecretstores"
+      },
+      "namespaced": false
+     }
+    },
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "git-connection-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "appID": "77",
+       "keySecretName": "conn-app-key"
+      }
+     },
+     {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+       "name": "tenant-a",
+       "uid": "11112222-3333-4444-5555-666677778888"
+      }
+     },
+     {
+      "apiVersion": "github.krateo.io/v2022-11-28",
+      "kind": "CustomProperty",
+      "metadata": {
+       "name": "git-connection-tenant-a-f1a1c344",
+       "namespace": "krateo-system",
+       "generation": 1.0
+      },
+      "status": {
+       "property_name": "krateo-connect-abcdefgh12",
+       "source_type": "organization",
+       "url": "https://api.github.com/orgs/acme-org/properties/schema/krateo-connect-abcdefgh12",
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "True",
+         "reason": "Available"
+        },
+        {
+         "type": "Synced",
+         "status": "True",
+         "reason": "ReconcileSuccess"
+        },
+        {
+         "type": "Observed",
+         "status": "True",
+         "reason": "ResponseObtained"
+        }
+       ],
+       "observedGeneration": 1.0
+      }
+     },
+     {
+      "apiVersion": "github.krateo.io/v2022-11-28",
+      "kind": "OrgInfo",
+      "metadata": {
+       "name": "git-connection-tenant-a-f1a1c344",
+       "namespace": "krateo-system",
+       "generation": 1.0
+      },
+      "status": {
+       "id": 500.0,
+       "login": "acme-org",
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "True",
+         "reason": "Available"
+        },
+        {
+         "type": "Observed",
+         "status": "True",
+         "reason": "ResponseObtained"
+        }
+       ],
+       "observedGeneration": 1.0
+      }
+     },
+     {
+      "apiVersion": "external-secrets.io/v1",
+      "kind": "ExternalSecret",
+      "metadata": {
+       "name": "git-connection-tenant-a-token",
+       "namespace": "krateo-system"
+      },
+      "status": {
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "True"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "equal": {
+      "path": "rules",
+      "value": [
+       {
+        "apiGroups": [
+         ""
+        ],
+        "resources": [
+         "serviceaccounts/token"
+        ],
+        "resourceNames": [
+         "git-connection-tenant-a"
+        ],
+        "verbs": [
+         "create"
+        ]
+       }
+      ]
+     },
+     "documentSelector": {
+      "path": "rules[0].resources[0]",
+      "value": "serviceaccounts/token"
+     }
+    },
+    {
+     "equal": {
+      "path": "metadata.name",
+      "value": "git-connection-tenant-a-token"
+     },
+     "documentSelector": {
+      "path": "rules[0].resources[0]",
+      "value": "serviceaccounts/token"
+     }
+    },
+    {
+     "equal": {
+      "path": "metadata.namespace",
+      "value": "krateo-system"
+     },
+     "documentSelector": {
+      "path": "rules[0].resources[0]",
+      "value": "serviceaccounts/token"
+     }
+    },
+    {
+     "equal": {
+      "path": "subjects",
+      "value": [
+       {
+        "kind": "ServiceAccount",
+        "name": "external-secrets",
+        "namespace": "krateo-system"
+       }
+      ]
+     },
+     "documentSelector": {
+      "path": "roleRef.name",
+      "value": "git-connection-tenant-a-token"
+     }
+    }
+   ]
+  },
+  {
+   "it": "T15 the controller's account is read from the platform's ConfigMap",
+   "set": {
+    "customerNamespace": "tenant-a",
+    "github.organization": "acme-org",
+    "github.installationID": "900",
+    "github.challenge": "krateo-connect-abcdefgh12",
+    "confirmed": true
+   },
+   "kubernetesProvider": {
+    "scheme": {
+     "v1/ConfigMap": {
+      "gvr": {
+       "group": "",
+       "version": "v1",
+       "resource": "configmaps"
+      },
+      "namespaced": true
+     },
+     "v1/Namespace": {
+      "gvr": {
+       "group": "",
+       "version": "v1",
+       "resource": "namespaces"
+      },
+      "namespaced": false
+     },
+     "github.krateo.io/v2022-11-28/CustomProperty": {
+      "gvr": {
+       "group": "github.krateo.io",
+       "version": "v2022-11-28",
+       "resource": "customproperties"
+      },
+      "namespaced": true
+     },
+     "github.krateo.io/v2022-11-28/OrgInfo": {
+      "gvr": {
+       "group": "github.krateo.io",
+       "version": "v2022-11-28",
+       "resource": "orginfos"
+      },
+      "namespaced": true
+     },
+     "external-secrets.io/v1/ExternalSecret": {
+      "gvr": {
+       "group": "external-secrets.io",
+       "version": "v1",
+       "resource": "externalsecrets"
+      },
+      "namespaced": true
+     },
+     "external-secrets.io/v1/ClusterSecretStore": {
+      "gvr": {
+       "group": "external-secrets.io",
+       "version": "v1",
+       "resource": "clustersecretstores"
+      },
+      "namespaced": false
+     }
+    },
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "git-connection-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "appID": "77",
+       "keySecretName": "conn-app-key",
+       "externalSecretsControllerName": "eso",
+       "externalSecretsControllerNamespace": "external-secrets"
+      }
+     },
+     {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+       "name": "tenant-a",
+       "uid": "11112222-3333-4444-5555-666677778888"
+      }
+     },
+     {
+      "apiVersion": "github.krateo.io/v2022-11-28",
+      "kind": "CustomProperty",
+      "metadata": {
+       "name": "git-connection-tenant-a-f1a1c344",
+       "namespace": "krateo-system",
+       "generation": 1.0
+      },
+      "status": {
+       "property_name": "krateo-connect-abcdefgh12",
+       "source_type": "organization",
+       "url": "https://api.github.com/orgs/acme-org/properties/schema/krateo-connect-abcdefgh12",
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "True",
+         "reason": "Available"
+        },
+        {
+         "type": "Synced",
+         "status": "True",
+         "reason": "ReconcileSuccess"
+        },
+        {
+         "type": "Observed",
+         "status": "True",
+         "reason": "ResponseObtained"
+        }
+       ],
+       "observedGeneration": 1.0
+      }
+     },
+     {
+      "apiVersion": "github.krateo.io/v2022-11-28",
+      "kind": "OrgInfo",
+      "metadata": {
+       "name": "git-connection-tenant-a-f1a1c344",
+       "namespace": "krateo-system",
+       "generation": 1.0
+      },
+      "status": {
+       "id": 500.0,
+       "login": "acme-org",
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "True",
+         "reason": "Available"
+        },
+        {
+         "type": "Observed",
+         "status": "True",
+         "reason": "ResponseObtained"
+        }
+       ],
+       "observedGeneration": 1.0
+      }
+     },
+     {
+      "apiVersion": "external-secrets.io/v1",
+      "kind": "ExternalSecret",
+      "metadata": {
+       "name": "git-connection-tenant-a-token",
+       "namespace": "krateo-system"
+      },
+      "status": {
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "True"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "equal": {
+      "path": "subjects",
+      "value": [
+       {
+        "kind": "ServiceAccount",
+        "name": "eso",
+        "namespace": "external-secrets"
+       }
+      ]
+     },
+     "documentSelector": {
+      "path": "roleRef.name",
+      "value": "git-connection-tenant-a-token"
+     }
+    }
+   ]
+  },
+  {
+   "it": "T15 one of the two keys alone keeps the other's default",
+   "set": {
+    "customerNamespace": "tenant-a",
+    "github.organization": "acme-org",
+    "github.installationID": "900",
+    "github.challenge": "krateo-connect-abcdefgh12",
+    "confirmed": true
+   },
+   "kubernetesProvider": {
+    "scheme": {
+     "v1/ConfigMap": {
+      "gvr": {
+       "group": "",
+       "version": "v1",
+       "resource": "configmaps"
+      },
+      "namespaced": true
+     },
+     "v1/Namespace": {
+      "gvr": {
+       "group": "",
+       "version": "v1",
+       "resource": "namespaces"
+      },
+      "namespaced": false
+     },
+     "github.krateo.io/v2022-11-28/CustomProperty": {
+      "gvr": {
+       "group": "github.krateo.io",
+       "version": "v2022-11-28",
+       "resource": "customproperties"
+      },
+      "namespaced": true
+     },
+     "github.krateo.io/v2022-11-28/OrgInfo": {
+      "gvr": {
+       "group": "github.krateo.io",
+       "version": "v2022-11-28",
+       "resource": "orginfos"
+      },
+      "namespaced": true
+     },
+     "external-secrets.io/v1/ExternalSecret": {
+      "gvr": {
+       "group": "external-secrets.io",
+       "version": "v1",
+       "resource": "externalsecrets"
+      },
+      "namespaced": true
+     },
+     "external-secrets.io/v1/ClusterSecretStore": {
+      "gvr": {
+       "group": "external-secrets.io",
+       "version": "v1",
+       "resource": "clustersecretstores"
+      },
+      "namespaced": false
+     }
+    },
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "git-connection-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "appID": "77",
+       "keySecretName": "conn-app-key",
+       "externalSecretsControllerNamespace": "external-secrets"
+      }
+     },
+     {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+       "name": "tenant-a",
+       "uid": "11112222-3333-4444-5555-666677778888"
+      }
+     },
+     {
+      "apiVersion": "github.krateo.io/v2022-11-28",
+      "kind": "CustomProperty",
+      "metadata": {
+       "name": "git-connection-tenant-a-f1a1c344",
+       "namespace": "krateo-system",
+       "generation": 1.0
+      },
+      "status": {
+       "property_name": "krateo-connect-abcdefgh12",
+       "source_type": "organization",
+       "url": "https://api.github.com/orgs/acme-org/properties/schema/krateo-connect-abcdefgh12",
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "True",
+         "reason": "Available"
+        },
+        {
+         "type": "Synced",
+         "status": "True",
+         "reason": "ReconcileSuccess"
+        },
+        {
+         "type": "Observed",
+         "status": "True",
+         "reason": "ResponseObtained"
+        }
+       ],
+       "observedGeneration": 1.0
+      }
+     },
+     {
+      "apiVersion": "github.krateo.io/v2022-11-28",
+      "kind": "OrgInfo",
+      "metadata": {
+       "name": "git-connection-tenant-a-f1a1c344",
+       "namespace": "krateo-system",
+       "generation": 1.0
+      },
+      "status": {
+       "id": 500.0,
+       "login": "acme-org",
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "True",
+         "reason": "Available"
+        },
+        {
+         "type": "Observed",
+         "status": "True",
+         "reason": "ResponseObtained"
+        }
+       ],
+       "observedGeneration": 1.0
+      }
+     },
+     {
+      "apiVersion": "external-secrets.io/v1",
+      "kind": "ExternalSecret",
+      "metadata": {
+       "name": "git-connection-tenant-a-token",
+       "namespace": "krateo-system"
+      },
+      "status": {
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "True"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "equal": {
+      "path": "subjects",
+      "value": [
+       {
+        "kind": "ServiceAccount",
+        "name": "external-secrets",
+        "namespace": "external-secrets"
+       }
+      ]
+     },
+     "documentSelector": {
+      "path": "roleRef.name",
+      "value": "git-connection-tenant-a-token"
+     }
+    }
+   ]
+  },
+  {
+   "it": "T15 a controller namespace that is not one name is refused",
+   "set": {
+    "customerNamespace": "tenant-a",
+    "github.organization": "acme-org",
+    "github.installationID": "900",
+    "github.challenge": "krateo-connect-abcdefgh12",
+    "confirmed": true
+   },
+   "kubernetesProvider": {
+    "scheme": {
+     "v1/ConfigMap": {
+      "gvr": {
+       "group": "",
+       "version": "v1",
+       "resource": "configmaps"
+      },
+      "namespaced": true
+     },
+     "v1/Namespace": {
+      "gvr": {
+       "group": "",
+       "version": "v1",
+       "resource": "namespaces"
+      },
+      "namespaced": false
+     },
+     "github.krateo.io/v2022-11-28/CustomProperty": {
+      "gvr": {
+       "group": "github.krateo.io",
+       "version": "v2022-11-28",
+       "resource": "customproperties"
+      },
+      "namespaced": true
+     },
+     "github.krateo.io/v2022-11-28/OrgInfo": {
+      "gvr": {
+       "group": "github.krateo.io",
+       "version": "v2022-11-28",
+       "resource": "orginfos"
+      },
+      "namespaced": true
+     },
+     "external-secrets.io/v1/ExternalSecret": {
+      "gvr": {
+       "group": "external-secrets.io",
+       "version": "v1",
+       "resource": "externalsecrets"
+      },
+      "namespaced": true
+     },
+     "external-secrets.io/v1/ClusterSecretStore": {
+      "gvr": {
+       "group": "external-secrets.io",
+       "version": "v1",
+       "resource": "clustersecretstores"
+      },
+      "namespaced": false
+     }
+    },
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "git-connection-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "appID": "77",
+       "keySecretName": "conn-app-key",
+       "externalSecretsControllerNamespace": "a, b"
+      }
+     },
+     {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+       "name": "tenant-a",
+       "uid": "11112222-3333-4444-5555-666677778888"
+      }
+     },
+     {
+      "apiVersion": "github.krateo.io/v2022-11-28",
+      "kind": "CustomProperty",
+      "metadata": {
+       "name": "git-connection-tenant-a-f1a1c344",
+       "namespace": "krateo-system",
+       "generation": 1.0
+      },
+      "status": {
+       "property_name": "krateo-connect-abcdefgh12",
+       "source_type": "organization",
+       "url": "https://api.github.com/orgs/acme-org/properties/schema/krateo-connect-abcdefgh12",
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "True",
+         "reason": "Available"
+        },
+        {
+         "type": "Synced",
+         "status": "True",
+         "reason": "ReconcileSuccess"
+        },
+        {
+         "type": "Observed",
+         "status": "True",
+         "reason": "ResponseObtained"
+        }
+       ],
+       "observedGeneration": 1.0
+      }
+     },
+     {
+      "apiVersion": "github.krateo.io/v2022-11-28",
+      "kind": "OrgInfo",
+      "metadata": {
+       "name": "git-connection-tenant-a-f1a1c344",
+       "namespace": "krateo-system",
+       "generation": 1.0
+      },
+      "status": {
+       "id": 500.0,
+       "login": "acme-org",
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "True",
+         "reason": "Available"
+        },
+        {
+         "type": "Observed",
+         "status": "True",
+         "reason": "ResponseObtained"
+        }
+       ],
+       "observedGeneration": 1.0
+      }
+     },
+     {
+      "apiVersion": "external-secrets.io/v1",
+      "kind": "ExternalSecret",
+      "metadata": {
+       "name": "git-connection-tenant-a-token",
+       "namespace": "krateo-system"
+      },
+      "status": {
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "True"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "failedTemplate": {
+      "errorPattern": "externalSecretsControllerNamespace of the ConfigMap"
+     }
+    }
+   ]
+  },
+  {
+   "it": "T15 without a store there is no token Role",
+   "set": {
+    "customerNamespace": "tenant-a",
+    "github.organization": "acme-org",
+    "github.installationID": "900",
+    "github.challenge": "krateo-connect-abcdefgh12"
+   },
+   "kubernetesProvider": {
+    "scheme": {
+     "v1/ConfigMap": {
+      "gvr": {
+       "group": "",
+       "version": "v1",
+       "resource": "configmaps"
+      },
+      "namespaced": true
+     },
+     "v1/Namespace": {
+      "gvr": {
+       "group": "",
+       "version": "v1",
+       "resource": "namespaces"
+      },
+      "namespaced": false
+     },
+     "github.krateo.io/v2022-11-28/CustomProperty": {
+      "gvr": {
+       "group": "github.krateo.io",
+       "version": "v2022-11-28",
+       "resource": "customproperties"
+      },
+      "namespaced": true
+     },
+     "github.krateo.io/v2022-11-28/OrgInfo": {
+      "gvr": {
+       "group": "github.krateo.io",
+       "version": "v2022-11-28",
+       "resource": "orginfos"
+      },
+      "namespaced": true
+     },
+     "external-secrets.io/v1/ExternalSecret": {
+      "gvr": {
+       "group": "external-secrets.io",
+       "version": "v1",
+       "resource": "externalsecrets"
+      },
+      "namespaced": true
+     },
+     "external-secrets.io/v1/ClusterSecretStore": {
+      "gvr": {
+       "group": "external-secrets.io",
+       "version": "v1",
+       "resource": "clustersecretstores"
+      },
+      "namespaced": false
+     }
+    },
+    "objects": [
+     {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+       "name": "git-connection-platform",
+       "namespace": "krateo-system"
+      },
+      "data": {
+       "appID": "77",
+       "keySecretName": "conn-app-key"
+      }
+     },
+     {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+       "name": "tenant-a",
+       "uid": "11112222-3333-4444-5555-666677778888"
+      }
+     }
+    ]
+   },
+   "asserts": [
+    {
+     "containsDocument": {
+      "kind": "Role",
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "name": "git-connection-tenant-a-token",
+      "any": true
+     },
+     "not": true
+    },
+    {
+     "containsDocument": {
+      "kind": "ConfigMap",
+      "apiVersion": "v1",
+      "name": "git-connection-tenant-a",
+      "any": true
      }
     }
    ]

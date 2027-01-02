@@ -1,0 +1,60 @@
+{{- /*
+The levels of the consoles (docs/gate-writer.md, The levels of the consoles): one ConfigMap, one key per blueprint record, written by the program each time it judges a
+record. The chart creates it without data and keeps it on uninstall; the program has no right to create it. The policy below lets nobody but the program's
+account write its data: creating it empty, a write that leaves the data as it is (labels, annotations) and a delete pass, so whoever installs this chart needs no name
+here, and an object that is gone reads as notVerified.
+*/ -}}
+{{- if .Values.consoleLevels.enabled }}
+{{- $ns := .Values.consoleLevels.namespace }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blueprint-console-levels
+  namespace: {{ $ns }}
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    krateo.io/how-to-read: >-
+      enforced counts only with a checkedAt that is at most 15 minutes old and at most one minute ahead of the reader's clock; otherwise, and for a missing key, read it
+      as notVerified. mark, version and digest say what was approved last. Only with applies yes is the mark applied to every customer of the console; with no and notSet
+      it is recorded only. Whether a customer's console asks for it is never concluded from mark or applies, only from enforced.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-console-levels-writer
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns | quote }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+  matchConditions:
+    - name: the-levels
+      expression: "object.metadata.?name.orValue('') == 'blueprint-console-levels'"
+  validations:
+    - expression: >-
+        request.userInfo.username == {{ printf "system:serviceaccount:%s:gate-writer" .Release.Namespace | toJson }}
+        || (object.?data.orValue({}) == (oldObject == null ? {} : oldObject.?data.orValue({}))
+        && object.?binaryData.orValue({}) == (oldObject == null ? {} : oldObject.?binaryData.orValue({})))
+      reason: Forbidden
+      message: {{ printf "ConfigMap blueprint-console-levels in %s: only the gate writer writes the levels of the consoles." $ns | quote }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-console-levels-writer
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+spec:
+  policyName: krateo-console-levels-writer
+  validationActions: [Deny]
+{{- end }}

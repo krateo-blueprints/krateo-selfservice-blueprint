@@ -102,7 +102,7 @@ kind: ResourceQuota
 metadata:
   name: tenant-quota
   annotations:
-    krateo.io/etcd-surge: 'a: not counted (no Helm release Secret); x: not counted (no Helm release Secret)'
+    krateo.io/etcd-surge: 'a: not counted (no Vcluster composition); x: not counted (no Vcluster composition)'
   namespace: tenant-forged
 spec:
   hard:

@@ -1,0 +1,59 @@
+suite: the report for approvers
+templates:
+  - templates/report.yaml
+  - templates/deployment.yaml
+  - templates/validate.yaml
+release:
+  name: gw
+  namespace: gw
+tests:
+  - it: off by default, also with the program on
+    set: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/report.yaml
+      - notExists: {path: 'spec.template.spec.containers[0].env[?(@.name=="REPORT")]'}
+        template: templates/deployment.yaml
+  - it: on, the object has no status, and only the program writes one
+    set: &on {enabled: true, report: {enabled: true}}
+    template: templates/report.yaml
+    asserts:
+      - hasDocuments: {count: 5}
+      - isKind: {of: CriticalActionReport}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: critical-actions}
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 0
+      - notExists: {path: status}
+        documentIndex: 0
+      - notExists: {path: metadata.annotations}
+        documentIndex: 0
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 1
+      - equal: {path: 'spec.matchConstraints.resourceRules[0].resources', value: [criticalactionreports/status]}
+        documentIndex: 1
+      - equal: {path: 'spec.validations[0].expression', value: 'request.userInfo.username == "system:serviceaccount:gw:gate-writer"'}
+        documentIndex: 1
+      - equal: {path: spec, value: {policyName: krateo-critical-action-report, validationActions: [Deny]}}
+        documentIndex: 2
+  - it: the program may read the one object and write its status, and do nothing else with the kind
+    set: *on
+    template: templates/report.yaml
+    documentIndex: 3
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [blueprints.krateo.io], resources: [criticalactionreports], resourceNames: [critical-actions], verbs: [get]}
+            - {apiGroups: [blueprints.krateo.io], resources: [criticalactionreports/status], resourceNames: [critical-actions], verbs: [update]}
+  - it: on, the program gets to know
+    set: *on
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="REPORT")].value', value: "true"}
+  - it: a report needs somebody who writes it
+    set: {report: {enabled: true}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'report.enabled needs enabled'}

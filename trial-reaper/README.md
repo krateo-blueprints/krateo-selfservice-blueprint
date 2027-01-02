@@ -194,7 +194,7 @@ A member of a platform-admin group is never reaped, metered or ledgered, and the
 signal is the annotation `authn.krateo.io/groups` on the user's own `<user>-clientconfig` Secret in `creditNamespace`:
 authn writes it on every Secret write from the groups of the client certificate it issues in that same request (the
 certificate's `O=`, one group per line). Tenants hold no rights in that namespace, so they cannot edit it. A group listed
-in `adminGroups` makes the user an admin; an absent annotation means not an admin. Only Secret metadata is read, never data.
+in `adminGroups` makes the user an admin; an absent or empty annotation says nothing, so such a namespace is kept and reported. Only Secret metadata is read, never data.
 
 - Reaper: an admin's namespace is skipped (no teardown, no credit metering, no ledger write) and the skip is logged
   with the namespace name only. Each pass also removes from `trial-ledger` every entry whose user's own clientconfig
@@ -202,9 +202,14 @@ in `adminGroups` makes the user an admin; an absent annotation means not an admi
   alone. A wrongly recorded admin is released without hand-editing the ledger. In a dry run it only reports.
 - Policy: decides on `object` (the groups of this sign-in), never on `oldObject`. A ledgered admin can sign in again,
   which writes a fresh clientconfig, after which the next reaper pass removes the stale ledger entry.
-- Limit: if the clientconfig is absent (for example a teardown of an earlier version deleted it and the refused sign-in never
-  recreated it), admin status cannot be told, so a namespace then follows the trial rules as before and an existing
-  ledger entry stays until the admin signs in once (the policy lets them).
+- Second source: with `peopleNamespace` set (authn's own `people.namespace`) the reaper also reads the user's Person object
+  (`status.issuedGroups`, `status.principal`, `status.strategy`). Either source is enough to recognise an administrator or a
+  machine, whichever of the two the namespace was generated from, also when that object was recreated since (another uid).
+- **Only a proven person is torn down.** If neither source proves a person who is no administrator (the Secret is missing, it is
+  another user's, it does not say how the user signed in or lists no groups, the Person is blocked), the namespace stays and
+  every pass logs `WARN ns/<namespace>: ... NOT torn down, an administrator decides`. Its LLM credit is still metered and a
+  ledger entry stays. To settle it: let the user sign in once, or delete the namespace by hand. A namespace without any user
+  (made by hand) ends only by its own annotation `trial.krateo.io/duration-hours`.
 - `adminGroups` must be a non-empty list; `""`, `*`, entries with a newline and `system:*` groups are refused at render.
   The reaper receives it as env `ADMIN_GROUPS` (newline-separated; an empty value disables the exemption).
 - Tests: `bash trial-reaper/tests/run.sh` (the real scripts against a recording kubectl), `bash trial-reaper/hack/kyverno-test.sh`

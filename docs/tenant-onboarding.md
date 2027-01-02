@@ -183,23 +183,21 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
 - **How the policy knows a child is on etcd.** From what is deployed in the tenant namespace, not
   from the composition's `datastore` field (an older served version prunes that field; the
   selfservice chart already lets the namespace decide). An etcd child is a Deployment `<child>` with
-  a StatefulSet `<child>-etcd` beside it, **and** a Helm release Secret `sh.helm.release.v1.<child>.vN`
-  in the same namespace. A SQLite child is only a StatefulSet.
+  a StatefulSet `<child>-etcd` beside it, **and** a `Vcluster` composition (`vclusters.composition.krateo.io`) in the
+  same namespace whose label `krateo.io/release-name` is `<child>`. The selfservice chart sets that label on every
+  child, and the composition controller installs the control plane under that name. A SQLite child is only a
+  StatefulSet.
 - **Why a tenant can't fake one.** Names alone would let anyone who can create a Deployment raise the
   quota (a template asking for 1000 CPU, no replicas, plus an empty `<child>-etcd` StatefulSet), so a
-  child counts only when a Helm release Secret named for it exists. A tenant holds no verb on Secrets
-  (`role.rules`), and the tenant reader guard refuses any grant of them, so only the composition
-  controller (which installs the control plane through Helm) writes that Secret. Measured on the
-  demo cluster with access reviews as a tenant user in its own namespace: create, get, list, patch,
-  update and delete on secrets are all refused, while `create selfservicekrateoes`, the control,
-  is allowed. Only its type and name
-  are read, never its data. The composition object (`vclusters.composition.krateo.io`) is not used:
-  a tenant cannot create one (it is not on `tenantRole.compositionResources`; the controller creates it), and listing it
-  needs its served version (a version bump would silently stop counting) and its CRD (on a parent
-  without it every sign-in would fail). **To verify on a live cluster:** a real etcd child has a Secret
-  of type `helm.sh/release.v1` named `sh.helm.release.v1.<child>.v<N>` in its namespace; if the
-  composition controller stores releases elsewhere the surge never applies and the quota stays at the
-  reserve (one control plane).
+  child counts only when a `Vcluster` names it. A tenant may not write that kind: it is on
+  `tenantRole.refusedCompositionResources`, and the render refuses a tenant Role that would allow it. No Secret is
+  read for this. A platform that gives tenants the right to write `vclusters` by other means also lets them raise
+  their quota, by at most `resourceQuota.etcdSurge.max` per child.
+- **Which version is read.** The kind gets a new version with each new chart version, so the policy reads the kind's
+  CustomResourceDefinition first and lists through a version it serves (any served version lists every object; the
+  placeholder version `vacuum` is never used). On a cluster without the kind there is no child, and sign-ins work as usual.
+  **To check on a cluster:** `kubectl get vclusters.composition.krateo.io -n <tenant namespace> -L krateo.io/release-name`
+  shows the name of the control-plane Deployment for every child.
 - **Per etcd child, not per tenant.** Children can roll at the same time, and each needs its own
   surge pod. A tenant with N etcd children gets N surge pods, and every tenant at least the reserve.
 - **How much.** One pod per etcd child, sized by reading the control-plane Deployment's own pod
@@ -221,7 +219,7 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
   (RBAC missing, API down) errors the whole evaluation: nothing is generated or changed on that scan,
   existing objects stay as they are, and the next sign-in or scan retries. That is visible in
   Kyverno's policy reports and logs rather than folded into a base quota. It also means a missing
-  `apps` or Secret read grant stops onboarding of new tenants until it is fixed, which is why the
+  `apps`, `vclusters` or CustomResourceDefinition read grant stops onboarding of new tenants until it is fixed, which is why the
   grants ship in this chart.
 - **An under-grant is visible.** When a live control plane asks for more than the cap, the quota
   grows by less than its pod needs and the rollout stalls at a quota refusal. The generated
@@ -231,10 +229,9 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
   an etcd child, or a pair described next, does. Its entries are sorted by text, so the
   annotation is the same on every scan: the lists the policy reads come back in no fixed order, and an
   unsorted report flapped in CI, which would have updated the quota on every scan.
-- **Helm is the only supported arrival path.** Every child is a composition, which core-provider
-  installs through Helm, so its control plane always has a release Secret. If a Deployment `<x>` and
-  a StatefulSet `<x>-etcd` exist without one, they are not counted and get no surge. The annotation
-  says so, as `<x>: not counted (no Helm release Secret)`, so a roll that stalls at a quota refusal
+- **A composition is the only supported arrival path.** Every child is one, so a `Vcluster` always names its control
+  plane. If a Deployment `<x>` and a StatefulSet `<x>-etcd` exist without one, they are not counted and get no surge. The annotation
+  says so, as `<x>: not counted (no Vcluster composition)`, so a roll that stalls at a quota refusal
   can be traced to it instead of staying silent.
 - **A tenant with no etcd child** (no platform yet, or one on SQLite) has the same room: 750m CPU, 3Gi of memory and 1 pod more
   than `resourceQuota.hard`, which it does not need. An existing quota is never made smaller by this. `resourceQuota.etcdSurge.enabled: false` turns the growth
@@ -249,8 +246,8 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
   invisible to the node autoscaler, while a surge pod that passes the quota and finds no node is
   Pending and makes the autoscaler add one. The rollout then completes on capacity the platform
   provisions, instead of failing quietly at the quota.
-- **Needs** get/list/watch on `apps` Deployments and StatefulSets (granted in `templates/rbac.yaml`;
-  the Secret read was already there), still no delete verb.
+- **Needs** get/list/watch on `apps` Deployments and StatefulSets, `list` on `vclusters.composition.krateo.io` and `get` on
+  that kind's CustomResourceDefinition by name (granted in `templates/rbac.yaml`), still no delete verb.
 
 ### The name the portal shows for a tenant
 

@@ -1,0 +1,30 @@
+{{- /*
+Who may write a console report (docs/gate-writer.md, Who may write a report). Rendered only with entries in consoleReports.writers. Every ConfigMap that is created
+or changed in consoleReports.namespace, whatever its labels, has to be a report by a listed controller about a console of its own blueprint; the two names in it
+never change. Deletes are not matched: removing a customer goes on, and a report that is gone counts as unreported. The rule is made in one place
+(gate-writer.reportsPolicy), so that the gate check compares the live policy with what this chart renders.
+*/}}
+{{- if .Values.consoleReports.writers }}
+{{- $ns := .Values.consoleReports.namespace }}
+{{- if or (has $ns (list "krateo-system" "kube-system" "default")) (eq $ns .Release.Namespace) (eq $ns .Values.recordNamespace) }}
+{{- fail "gate-writer: consoleReports.writers needs a consoleReports.namespace that holds the reports and nothing else: the rule refuses every other ConfigMap there" }}
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-console-reports-writers
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+spec:
+  {{- include "gate-writer.reportsPolicy" . | fromJson | toYaml | nindent 2 }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-console-reports-writers
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+spec:
+  policyName: krateo-console-reports-writers
+  validationActions: [Deny]
+{{- end }}

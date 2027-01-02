@@ -8,7 +8,7 @@ the profile's childAccess.enabled.
     re-rendered from its own current content, so a transient gap never withdraws the credential.
   - ConfigMap <cluster>-child-access-state: no secret material. The rotation state, and what the
     selfservice-status RESTAction projects into status.childAccess.
-  - Role + RoleBinding: get on exactly that one Secret, for the collector's ServiceAccount only. The tenant
+  - Role + RoleBinding: get on exactly that one Secret, for the profile's childAccess.readers only. The tenant
     roles (tenant-access) hold no Secret verb in a host namespace, and this chart grants them none.
 
 The server is the child's in-cluster Service, <cluster>.<namespace>.svc:443, which a parent workload
@@ -86,9 +86,11 @@ roleRef:
   kind: Role
   name: {{ $st.secretName }}
 subjects:
+{{- range $cfg.readers }}
   - kind: ServiceAccount
-    name: {{ $cfg.saName | quote }}
-    namespace: {{ $cfg.saNamespace | quote }}
+    name: {{ .name | quote }}
+    namespace: {{ .namespace | quote }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap

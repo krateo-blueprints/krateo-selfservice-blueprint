@@ -1,0 +1,71 @@
+{{- /*
+The report for approvers (docs/gate-writer.md, The report for approvers): the one object of the kind CriticalActionReport, whose status the program writes after every
+round. The kind and the approvers' right to read it come with the gate-writer-crd chart, which has to be there first. The object is made without a status; the program
+has no right to create it. The policy lets nobody but the program's account write the status, administrators included: a report says what the program saw or nothing.
+*/ -}}
+{{- if .Values.report.enabled }}
+apiVersion: blueprints.krateo.io/v1alpha1
+kind: CriticalActionReport
+metadata:
+  name: critical-actions
+  namespace: krateo-system
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-critical-action-report
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [blueprints.krateo.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [criticalactionreports/status]
+  validations:
+    - expression: request.userInfo.username == {{ printf "system:serviceaccount:%s:gate-writer" .Release.Namespace | toJson }}
+      reason: Forbidden
+      message: only the gate writer writes the report of the critical actions.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-critical-action-report
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+spec:
+  policyName: krateo-critical-action-report
+  validationActions: [Deny]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gate-writer-report
+  namespace: krateo-system
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [blueprints.krateo.io]
+    resources: [criticalactionreports]
+    resourceNames: [critical-actions]
+    verbs: [get]
+  - apiGroups: [blueprints.krateo.io]
+    resources: [criticalactionreports/status]
+    resourceNames: [critical-actions]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gate-writer-report
+  namespace: krateo-system
+  labels:
+    {{- include "gate-writer.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate-writer-report}
+subjects:
+  - {kind: ServiceAccount, name: gate-writer, namespace: {{ .Release.Namespace }}}
+{{- end }}

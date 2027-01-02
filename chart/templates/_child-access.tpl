@@ -22,8 +22,10 @@ and writes the kubeconfig Secret from it.
 The platform's child access settings, as JSON: (include "selfservice-krateo.childAccessConfig" .) | fromJson. They are the platform's, never
 the composition's: they come from the cluster-scoped ChildPlatformProfile named default (selfservice.krateo.io/v1alpha1),
 .spec.childAccess. With no profile, or no childAccess in it, or enabled not true, the feature is off. Only enabled and rotationDays are
-required of the profile; the others are optional and default as shown (rotationEpoch 0, collectorServiceAccount cmp-usage-collector in
-krateo-system, pluralOverrides empty, readResources empty).
+required of the profile; the others are optional and default as shown (rotationEpoch 0, readers empty, pluralOverrides empty, readResources
+empty). readers is who may read the parent Secret, a list of {namespace, name}. DEPRECATED, for this version only: while readers is empty the
+one account of collectorServiceAccount (default cmp-usage-collector in krateo-system) keeps the right, so a profile written before readers
+existed loses nothing. The next version drops that key, and an empty list then means nobody.
 */}}
 {{- define "selfservice-krateo.childAccessConfig" -}}
 {{- /* A lookup of a kind the API server does not serve is an error in a real install, not an empty answer, so it is guarded by what the cluster serves. */ -}}
@@ -32,8 +34,12 @@ krateo-system, pluralOverrides empty, readResources empty).
 {{-   $p = lookup "selfservice.krateo.io/v1alpha1" "ChildPlatformProfile" "" "default" | default dict -}}
 {{- end -}}
 {{- $ca := (($p.spec | default dict).childAccess | default dict) -}}
-{{- $sa := $ca.collectorServiceAccount | default dict -}}
-{{- dict "enabled" (eq (toString $ca.enabled) "true") "days" (int ($ca.rotationDays | default 90)) "epoch" (int ($ca.rotationEpoch | default 0)) "saName" ($sa.name | default "cmp-usage-collector") "saNamespace" ($sa.namespace | default "krateo-system") "pluralOverrides" ($ca.pluralOverrides | default dict) "readResources" ($ca.readResources | default list) | toJson -}}
+{{- $readers := $ca.readers | default list -}}
+{{- if not $readers -}}
+{{-   $sa := $ca.collectorServiceAccount | default dict -}}
+{{-   $readers = list (dict "namespace" ($sa.namespace | default "krateo-system") "name" ($sa.name | default "cmp-usage-collector")) -}}
+{{- end -}}
+{{- dict "enabled" (eq (toString $ca.enabled) "true") "days" (int ($ca.rotationDays | default 90)) "epoch" (int ($ca.rotationEpoch | default 0)) "readers" $readers "pluralOverrides" ($ca.pluralOverrides | default dict) "readResources" ($ca.readResources | default list) | toJson -}}
 {{- end -}}
 
 {{/*

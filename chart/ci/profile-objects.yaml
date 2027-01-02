@@ -63,6 +63,7 @@ spec:
     enabled: false
     pluralOverrides: {}
     readResources: []
+    readers: []
     rotationDays: 90
     rotationEpoch: 0
   childKrateo:
@@ -368,6 +369,9 @@ spec:
     keep: 28
     maxAgeHours: 6
     schedule: ''
+  externalSecretsController:
+    name: external-secrets
+    namespace: krateo-system
   logShipper:
     compositionVersion: v0-1-43
   vcluster:

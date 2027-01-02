@@ -6,12 +6,16 @@ on:
   pull_request:
     paths:
       - "platform-writers/**"
+      - "hack/test-console-levels-faults.sh"
+      - "hack/test-report-faults.sh"
       - ".github/workflows/platform-writers.yaml"
   push:
     branches:
       - main
     paths:
       - "platform-writers/**"
+      - "hack/test-console-levels-faults.sh"
+      - "hack/test-report-faults.sh"
       - ".github/workflows/platform-writers.yaml"
   workflow_dispatch:
 
@@ -44,6 +48,10 @@ jobs:
           go vet ./...
           go test -count=1 -race ./...
           for c in $(ls cmd); do CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/$c; done
+      - name: The planted faults of the console levels, each turning exactly its own tests red
+        run: bash hack/test-console-levels-faults.sh
+      - name: The planted faults of the report for approvers, each turning exactly its own tests red
+        run: bash hack/test-report-faults.sh
       - name: A command's own code is imported by no other command
         working-directory: platform-writers
         run: |

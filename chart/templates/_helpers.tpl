@@ -1255,6 +1255,82 @@ No text here carries an id, an issuer or a name.
 {{- end -}}
 
 {{/*
+The level the OpenStack console asks for, and where it comes from. Takes (list <root> <platform key's level> <platform key present> <parentSSO settings>), emits
+JSON {level, keyPresent, fromApproval}. The platform key openstack-console-requires-acr always wins when it names a level. Otherwise an approved version of the
+blueprint may set it, for every tenant alike: key `openstack` of krateo-system/blueprint-console-levels (written by the gate-writer chart), only while it says
+applies yes, and only for the console `keystone`.
+  applies no                        the platform key alone, exactly as without this feature
+  a mark that is a level            that level
+  mark none (version and digest)    a level an approval set goes, in the order of selfservice-krateo.osClientPair; any other one is the platform key's business
+  no mark, and never one            the platform key alone
+  anything else                     unknown (no ConfigMap, no key, not readable, another console, applies notSet): what an approval set on the live client stays as it is;
+                                    without that, the platform key alone
+The same when the rule that protects the ConfigMap, or its binding, is not there, or the answer is older than either.
+A live level that no approval set, with the platform key gone: the render stops as without this feature, whatever the ConfigMap says.
+The live -os client remembers that its level came from an approval (annotation krateo.io/console-level-from). Without it a missing ConfigMap could not be told from
+a level that was never approved, and the code would be switched off.
+An approval must not stop a tenant's update: with the step-up off, or an OpenStack or federation release too old for a level, a mark is not applied for the first time.
+Once it is in force the render stops instead, as it does for the platform key, because going on would switch the level off.
+*/}}
+{{- define "selfservice-krateo.consoleLevel" -}}
+{{- $root := index . 0 -}}{{- $acr := index . 1 -}}{{- $keyPresent := index . 2 -}}{{- $sso := index . 3 -}}
+{{- $platform := dict "level" $acr "keyPresent" $keyPresent "fromApproval" false -}}
+{{- $out := $platform -}}
+{{- $entry := dict -}}
+{{- /* read in every render, also when the platform key decides, so that the right to read it is there before it is needed */ -}}
+{{- with (lookup "v1" "ConfigMap" "krateo-system" "blueprint-console-levels") -}}
+{{-   $entry = index (.data | default dict) "openstack" | default "" | toString | fromJson -}}
+{{- end -}}
+{{- /* The rule that keeps everybody but the gate writer from the ConfigMap's data, and its binding. Collection reads, filtered here: such a read never brings a right to change a
+       policy. Both are read in every render, for the reason above. An answer counts only when it was written under the rule. */ -}}
+{{- $rule := "krateo-console-levels-writer" -}}{{- $ruleSince := "" -}}{{- $boundSince := "" -}}
+{{- range (lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicy" "" "").items | default list -}}
+{{-   if and (eq .metadata.name $rule) (not .metadata.deletionTimestamp) (ne (dig "spec" "failurePolicy" "Fail" .) "Ignore") -}}{{- $ruleSince = .metadata.creationTimestamp | default "" | toString -}}{{- end -}}
+{{- end -}}
+{{- range (lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicyBinding" "" "").items | default list -}}
+{{-   if and (eq .metadata.name $rule) (not .metadata.deletionTimestamp) (eq (dig "spec" "policyName" "" .) $rule) (has "Deny" (dig "spec" "validationActions" list .)) (not (dig "spec" "matchResources" dict .)) -}}{{- $boundSince = .metadata.creationTimestamp | default "" | toString -}}{{- end -}}
+{{- end -}}
+{{- $written := index $entry "checkedAt" | default "" | toString -}}
+{{- if not (and $ruleSince $boundSince (ge $written $ruleSince) (ge $written $boundSince)) -}}{{- $entry = dict -}}{{- end -}}
+{{- if not $acr -}}
+{{-   $live := dict -}}{{- $liveBinding := dict -}}
+{{-   if $root.Capabilities.APIVersions.Has "keycloak.ogen.krateo.io/v1/KeycloakClient" -}}
+{{-     $live = lookup "keycloak.ogen.krateo.io/v1" "KeycloakClient" $root.Release.Namespace (printf "%s-os" $sso.objectName) | default dict -}}
+{{-   end -}}
+{{-   if $root.Capabilities.APIVersions.Has "keycloak.ogen.krateo.io/v1/KeycloakClientFlowBinding" -}}
+{{-     $liveBinding = lookup "keycloak.ogen.krateo.io/v1" "KeycloakClientFlowBinding" $root.Release.Namespace (printf "%s-os-stepup" $sso.objectName) | default dict -}}
+{{-   end -}}
+{{-   $was := eq (dig "metadata" "annotations" "krateo.io/console-level-from" "" $live | toString) "approval" -}}
+{{-   $liveLevel := dig "spec" "attributes" "minimum.acr.value" "" $live | toString -}}
+{{-   $kept := $platform -}}
+{{-   if $was -}}{{- $kept = dict "level" $liveLevel "keyPresent" true "fromApproval" true -}}{{- end -}}
+{{-   $applies := index $entry "applies" | default "" | toString -}}
+{{-   $mark := index $entry "mark" | default "" | toString -}}
+{{-   $ours := eq (index $entry "clientId" | default "" | toString) "keystone" -}}
+{{-   $out = $kept -}}
+{{-   if eq $applies "no" -}}
+{{-     $out = $platform -}}
+{{-   else if and (not $was) (not $keyPresent) (or $liveLevel $liveBinding) -}}
+{{-     $out = $platform -}}{{- /* the platform's own level, and its key is lost: the render stops (osClientPair), whatever was approved */ -}}
+{{-   else if and (eq $applies "yes") $ours (eq $mark "none") (index $entry "version") (index $entry "digest") -}}
+{{-     if $was -}}{{- $out = dict "level" "" "keyPresent" true "fromApproval" true -}}{{- end -}}
+{{-   else if and (eq $applies "yes") $ours (ne $mark "none") (regexMatch "^[A-Za-z0-9._-]{1,64}$" $mark) -}}
+{{-     $out = dict "level" $mark "keyPresent" true "fromApproval" true -}}
+{{-   end -}}
+{{-   if and $out.fromApproval $out.level -}}
+{{-     $ck := $root.Values.childKrateo -}}
+{{-     if or (ne $sso.stepUp "true") (semverCompare "<0.3.83" ($ck.openstack.version | toString)) (semverCompare "<0.5.3" ($ck.ssoFederation.chart.version | toString)) -}}
+{{-       if and $was $liveLevel -}}
+{{-         fail "the OpenStack console of this tenant asks for a level that an approved blueprint version set, and this render could not keep it: it needs parent-sso-step-up \"true\" in krateo-system/selfservice-platform, childKrateo.openstack.version 0.3.83 or later and childKrateo.ssoFederation.chart.version 0.5.3 or later. The console still asks for the level. What to do now: set the value that is off or too old back. To switch the step-up off later, take the level away first: openstack-console-requires-acr set to an empty string, then consoleLevels.apply of the gate-writer chart set to never, then wait until no tenant's OpenStack client holds a minimum level; only then set parent-sso-step-up to \"false\"" -}}
+{{-       end -}}
+{{-       $out = $kept -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $out | toJson -}}
+{{- end -}}
+
+{{/*
 OpenStack sign-in through the platform's own Keycloak, for ONE dedicated tenant (childKrateo.openstackSso, platform key
 openstack-sso-tenants). Emits the resolved settings as YAML (fromYaml it), or nothing when this tenant does not use it.
   tenant: childKrateo.openstackSso.enabled, false by default. Off => nothing here, the render is exactly as without the feature.
@@ -1292,6 +1368,7 @@ openstack-sso-tenants). Emits the resolved settings as YAML (fromYaml it), or no
 {{-   if and $acr (not (regexMatch "^[A-Za-z0-9._-]{1,64}$" $acr)) -}}
 {{-     fail "krateo-system/selfservice-platform openstack-console-requires-acr may hold only letters, digits, dot, underscore and dash (at most 64): it is written into the console's Apache configuration" -}}
 {{-   end -}}
+{{-   $console := include "selfservice-krateo.consoleLevel" (list . $acr (hasKey ($p | default dict) "openstack-console-requires-acr") $sso) | fromJson -}}
 tenant: {{ $tn | quote }}
 project: {{ $project | quote }}
 clientId: {{ printf "%s-os" $sso.clientId | quote }}
@@ -1302,8 +1379,9 @@ keystoneHost: {{ printf "keystone.%s" $base | quote }}
 horizonHost: {{ printf "horizon.%s" $base | quote }}
 redirectURI: {{ printf "https://keystone.%s/v3/auth/OS-FEDERATION/identity_providers/platform/protocols/openid/redirect_uri" $base | quote }}
 backchannelLogoutURL: {{ printf "https://horizon.%s/auth/backchannel-logout/" $base | quote }}
-consoleRequiresAcr: {{ $acr | quote }}
-consoleKeyPresent: {{ hasKey ($p | default dict) "openstack-console-requires-acr" | toString | quote }}
+consoleRequiresAcr: {{ $console.level | quote }}
+consoleKeyPresent: {{ $console.keyPresent | toString | quote }}
+consoleFromApproval: {{ $console.fromApproval | toString | quote }}
 {{- end -}}
 {{- end -}}
 

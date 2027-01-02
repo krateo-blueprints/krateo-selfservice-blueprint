@@ -104,6 +104,96 @@
     "resources": {
       "type": "object"
     },
+    "consoleReports": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "writers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "blueprint",
+              "consoles",
+              "namespace",
+              "plural"
+            ],
+            "properties": {
+              "blueprint": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                "maxLength": 63
+              },
+              "consoles": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"
+                }
+              },
+              "namespace": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                "maxLength": 63
+              },
+              "plural": {
+                "type": "string",
+                "description": "The plural of the kind whose controller writes the reports, letters and digits only. A pool of controllers (cdc-pool-...) is not accepted: its account does not say which blueprint it works for.",
+                "pattern": "^[a-z][a-z0-9]*$",
+                "maxLength": 63
+              },
+              "customers": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "namespace",
+                  "configMap",
+                  "key"
+                ],
+                "description": "The list of the customers that have the console: a comma-separated list of <owner>.<instance>.",
+                "properties": {
+                  "namespace": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                    "maxLength": 63
+                  },
+                  "configMap": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+                    "maxLength": 253
+                  },
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[-._a-zA-Z0-9]+$",
+                    "maxLength": 253
+                  }
+                }
+              },
+              "reports": {
+                "type": "array",
+                "minItems": 1,
+                "description": "The names of the reports there have to be, for a console that does not come with each customer.",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+                  "maxLength": 253
+                }
+              }
+            }
+          }
+        },
+        "create": {
+          "type": "boolean"
+        },
+        "namespace": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63
+        }
+      }
+    },
     "check": {
       "type": "object",
       "additionalProperties": false,
@@ -194,6 +284,30 @@
               ]
             }
           }
+        }
+      }
+    },
+    "report": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "consoleLevels": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "apply": {"type": "string", "enum": ["", "always", "never"]},
+        "namespace": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63
         }
       }
     }
